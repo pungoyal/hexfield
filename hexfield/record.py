@@ -25,6 +25,9 @@ from .game import DICE_MODES, LAYOUTS, GameState, Luck
 
 VERSION = 3  # 2: the renamed actions (bandit, ranger, hoard, windfall); 3: the Luck
 READS = (2, 3)
+# A rolled-back release must open what a newer one saved, so a format is read one release
+# before new games are written in it.
+WRITES = 2
 
 
 def to_action(raw):
@@ -49,7 +52,7 @@ class Record:
         self.entries = []
         self.reviews = []  # coach verdicts: dicts with "at" (entry index of the decision) and "seat"
         self.meta = {"created": time.time(), **(meta or {})}
-        self.luck = Luck() if luck is True else luck
+        self.luck = (Luck() if WRITES >= 3 else None) if luck is True else luck
 
     # ------------------------------------------------------------ building
     @property

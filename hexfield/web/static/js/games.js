@@ -133,8 +133,13 @@ async function onGamesClick(e) {
 
 async function importGame(file) {
   try {
-    const record = JSON.parse(await file.text());
-    await api("import", { record });
+    const text = await file.text();
+    JSON.parse(text); // a clear message for a file that isn't JSON
+    // the file's own text goes to the server: JSON.parse would round its seed and dice
+    // (numbers past 2**53) and the game would no longer replay
+    const res = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: `{"record":${text}}` });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     toast("Game imported", "It is in your saved games.", "var(--good)");
     openGames("saved");
   } catch (e) {

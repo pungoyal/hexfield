@@ -137,7 +137,8 @@ class Board:
     def _large_tiles(self, rng):
         """Three each of 6 and 8: seat them first, on hexes that don't touch, then deal the
         other numbers until no equal pair touches."""
-        for _ in range(10000):
+        # uniform takes about 1,000 tries; old seeds always stopped well inside 10,000
+        for _ in range(10**6 if self.uniform else 10000):
             tiles = LARGE_TILE_BAG[:]
             rng.shuffle(tiles)
             land = [h for h, t in enumerate(tiles) if t != BADLANDS]

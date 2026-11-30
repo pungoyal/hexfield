@@ -10,7 +10,8 @@
   board and the table, and shows once the game is over: **Play this board again** deals
   the same board with new dice. Games saved before still replay exactly.
 * Online games: resuming one no longer hands the host the other players' seat keys, a
-  replay of an unfinished game shows only your own seat (**All cards** waits for the end),
+  replay of an unfinished game shows only your own seat (**All cards** waits for the end;
+  an online game's export and **Play on from here** too),
   and after a server restart guests get back in with their own key.
 * The server holds at most 8 long polls per network and gives each IPv6 /64 one request
   allowance; only the host may send a large request body.
