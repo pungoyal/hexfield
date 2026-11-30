@@ -59,6 +59,7 @@ MAX_LIVE_EACH = 4  # of them, an account's own: one host can't push everyone els
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 LOCAL = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 MAX_CONN = 200  # requests in flight; more are turned away instead of piling up threads
+MAX_WAITS_EACH = 8  # long polls one remote network may hold open: a few can't take every slot
 RATE, BURST = 100.0, 300.0  # requests a second one remote address may make, and its allowance
 MIN_HOST_KEY = 16
 COOKIE = "hexfield_host"
@@ -104,6 +105,8 @@ class App:
         self.replays = {}  # (owner, gid) -> Replay
         self.latest = {}  # owner -> their newest game: what a request without ?g= means
         self.lock = threading.Lock()
+        self.loading = threading.Lock()  # one copy of a game comes back from disk, never two
+        self.waits = {}  # remote network -> its long polls open now
         self.persist = True
         self.lan = None  # this machine's network address when others can reach the server
         self.host_key = None  # sha256 of the host key; when set, it is the only way to be the host
@@ -184,16 +187,24 @@ class App:
 
     def get(self, gid, owner=None):
         """A live game by id. For an owner (see Handler.owner), their newest game when no
-        id is given, and one of their games that is only on disk, brought back first."""
+        id is given. A game that is only on disk comes back first: one of the owner's, or
+        for anyone else an online game (its guests return after a restart with their keys)."""
         if not gid:
             return self.latest.get(owner) if owner is not None else None
         g = self.games.get(gid)
-        if g is None and self.persist and owner is not None:
-            try:
-                g = WebGame.resume(gid, owner=owner)
-            except (OSError, ValueError, KeyError):
-                return None
-            self.add(g)
+        if g is not None or not self.persist:
+            return g
+        with self.loading:
+            g = self.games.get(gid)
+            if g is None:
+                on_disk = owner if owner is not None else store.online_owner(gid)
+                if on_disk is None:
+                    return None
+                try:
+                    g = WebGame.resume(gid, owner=on_disk)
+                except (OSError, ValueError, KeyError):
+                    return None
+                self.add(g)
         return g
 
     def forget(self, owner):
@@ -367,6 +378,10 @@ class Handler(BaseHTTPRequestHandler):
     def proxied(self):
         return any(self.headers.get(h) for h in PROXY_HEADERS)
 
+    def remote_peer(self):
+        """Not this machine: request allowances apply."""
+        return self.client_address[0] not in LOCAL or self.proxied()
+
     def remote(self):
         """Who is asking: the peer, or the client a reverse proxy names (one on this machine,
         or with --behind-proxy, the one every request comes through)."""
@@ -441,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             if not o or (o != name and o not in APP.hosts):
                 self._send(403, {"error": "cross-site request refused"})
                 return False
-        if (self.client_address[0] not in LOCAL or self.proxied()) and not APP.allow(self.remote()):
+        if self.remote_peer() and not APP.allow(self.client()):
             self._send(429, {"error": "too many requests, slow down"}, headers=[("Retry-After", "1")])
             return False
         return True
@@ -615,7 +630,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         route = url.path[5:]
         try:
-            body = self._body(MAX_IMPORT if route == "import" else MAX_BODY)
+            # only the host may import, so only the host may send a body that big
+            body = self._body(MAX_IMPORT if route == "import" and self.owner() is not None else MAX_BODY)
         except ValueError as ex:
             return self._send(400, {"error": f"bad request body: {ex}"})
         if route == "host":
@@ -663,9 +679,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"nogame": True})
             if route == "wait":  # long poll: answer when the game has moved on
                 try:
-                    g.wait(int(q("v", "-1")))
+                    v = int(q("v", "-1"))
                 except ValueError:
                     raise IllegalAction("v must be a number")
+                who = self.client() if self.remote_peer() else None
+                with APP.lock:
+                    if who is not None and APP.waits.get(who, 0) >= MAX_WAITS_EACH:
+                        return self._send(429, {"error": "too many open waits"}, headers=[("Retry-After", "2")])
+                    APP.waits[who] = APP.waits.get(who, 0) + 1
+                try:
+                    g.wait(v)
+                finally:
+                    with APP.lock:
+                        APP.waits[who] -= 1
+                        if not APP.waits[who]:
+                            del APP.waits[who]
             with g.lock:
                 extra = {}
                 if isinstance(g, WebGame):
@@ -816,7 +844,9 @@ class Handler(BaseHTTPRequestHandler):
                         APP.latest[owner] = g
                 with g.lock:
                     seat = g.humans[0]
-                    return self._send(200, {**g.view(seat, 0), "board": g.geometry, "tokens": g.tokens_of(g.humans)})
+                    # online, the other seats' keys are their players' alone, as when the game began
+                    mine = g.humans[:1] if g.mode == "online" and route == "resume" else g.humans
+                    return self._send(200, {**g.view(seat, 0), "board": g.geometry, "tokens": g.tokens_of(mine)})
             if route in ("replay", "replay_hint"):
                 r = APP.replay(gid, owner)
                 with r.lock:
@@ -827,6 +857,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise IllegalAction("k and seat must be numbers")
                     if seat not in range(r.s.n):
                         raise IllegalAction("no such seat")
+                    finished = bool(r.rec.meta.get("result"))
+                    if not finished and (seat != r.human or q("reveal") == "1"):
+                        # mid-game the others' cards are still hidden, from the host too
+                        raise Forbidden("the other hands show once the game is over")
                     r.seek(k)
                     if route == "replay_hint":
                         return self._send(200, {"hint": r.hint_here(seat)})

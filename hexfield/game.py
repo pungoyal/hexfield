@@ -17,6 +17,7 @@ Options (all off by default, so a seed replays the classic game):
 """
 
 import random
+import secrets
 
 from .board import Board
 from .constants import (
@@ -52,6 +53,32 @@ PRE_ROLL, MAIN, DISCARD, BANDIT, FREE_TRAILS, OVER = (
 )
 SPECIAL = "special_build"  # 5-6 players: after each turn the others may build (no trading)
 
+# Seeds from here up (every new game's) deal the board from the whole seed, so every fair
+# board can come up. Smaller seeds deal the board they always dealt.
+WIDE_SEED = 1 << 32
+
+
+def new_seed():
+    """A fresh 128-bit seed for the board and the table."""
+    return WIDE_SEED + secrets.randbits(128)
+
+
+class Luck:
+    """The dice, the steals and the venture deck of a game, drawn from the system's secure
+    random source the moment they happen and written down, so a replay or an undo gets
+    the same outcome again. Nothing decides them in advance: there is no seed to learn.
+    One stream each, so a different steal leaves the dice as they were."""
+
+    STREAMS = ("dice", "steal", "deck")
+
+    def __init__(self, drawn=None):
+        drawn = drawn or {}
+        self.drawn = {k: [int(x) for x in drawn.get(k, [])] for k in self.STREAMS}
+
+    def to_dict(self):
+        return {k: v[:] for k, v in self.drawn.items()}
+
+
 DICE_MODES = ("random", "balanced")
 LAYOUTS = ("random", "beginner")
 # balanced dice: all 36 combinations in a deck; it is reshuffled when this few are left,
@@ -65,15 +92,27 @@ class IllegalAction(Exception):
 
 class GameState:
     def __init__(
-        self, n_players=4, seed=None, board=None, names=None, dice="random", layout="random", special_build=None
+        self,
+        n_players=4,
+        seed=None,
+        board=None,
+        names=None,
+        dice="random",
+        layout="random",
+        special_build=None,
+        luck=None,
     ):
+        """With `luck` (a Luck), chance comes from it; without, from streams the seed
+        decides (the games saved before Luck, and reproducible bot matches)."""
         if not 2 <= n_players <= 6:
             raise ValueError("2 to 6 players")
         if dice not in DICE_MODES or layout not in LAYOUTS:
             raise ValueError("unknown dice mode or layout")
         master = random.Random(seed)
+        wide = seed is None or abs(seed) >= WIDE_SEED
+        draw = (lambda: master.getrandbits(128)) if wide else (lambda: master.randrange(1 << 30))
         large = n_players >= LARGE_FROM
-        self.board = board or Board(master.randrange(1 << 30), large=large, layout=layout)
+        self.board = board or Board(draw(), large=large, layout=layout, uniform=wide)
         b = self.board
         self.n = n_players
         self.dice_mode = dice
@@ -85,13 +124,16 @@ class GameState:
         self.names = names or [f"P{i}" for i in range(n_players)]
         # independent random streams so a replay with the same seed gets the same
         # dice / deck even if decisions differ
-        self.dice_rng = random.Random(master.randrange(1 << 30))
-        self.steal_rng = random.Random(master.randrange(1 << 30))
-        deck_rng = random.Random(master.randrange(1 << 30))
+        self.luck = luck
+        self.luck_at = dict.fromkeys(Luck.STREAMS, 0)
+        self.dice_rng = random.Random(draw())
+        self.steal_rng = random.Random(draw())
+        deck_rng = random.Random(draw())
         self.deck = []
         for t, c in enumerate(self.venture_counts):
             self.deck += [t] * c
-        deck_rng.shuffle(self.deck)
+        if luck is None:
+            deck_rng.shuffle(self.deck)  # with Luck, each card is picked from what is left when it is bought
 
         self.hands = [[0] * 5 for _ in range(n_players)]
         self.ventures = [[0] * 6 for _ in range(n_players)]  # playable (owned before this turn)
@@ -160,7 +202,11 @@ class GameState:
             c.deck_len = self.deck_size()
             c.dice_rng = None
             c.steal_rng = None
+            c.luck = None
         else:
+            # shared, not copied: an undo back to this copy must get the same outcomes again
+            c.luck = self.luck
+            c.luck_at = dict(self.luck_at)
             c.belief = [[b[:] for b in row] for row in self.belief]
             c.deck = self.deck[:]
             c.events = self.events[:]
@@ -172,6 +218,14 @@ class GameState:
 
     def deck_size(self):
         return len(self.deck) if self.deck is not None else self.deck_len
+
+    def chance(self, stream, n):
+        """A uniform pick from range(n): the next outcome of that stream of the game's Luck."""
+        drawn, i = self.luck.drawn[stream], self.luck_at[stream]
+        if i == len(drawn):
+            drawn.append(secrets.randbits(64))
+        self.luck_at[stream] = i + 1
+        return drawn[i] % n  # a 64-bit draw: the bias of % is below 1 in 10**17
 
     # ------------------------------------------------------------- helpers
     def log(self, msg, kind="info", player=None):
@@ -523,7 +577,7 @@ class GameState:
             self.deck_len -= 1
             self.new_ventures[p][UNKNOWN_VENTURE] += 1
         else:
-            card = self.deck.pop()
+            card = self.deck.pop(self.chance("deck", len(self.deck)) if self.luck is not None else -1)
             self.new_ventures[p][card] += 1
             self.log(f"{self.names[p]} buys a venture", "venture", p)
             self.log(f"(you drew: {VENTURE_NAMES[card]})", "private", p)
@@ -535,6 +589,15 @@ class GameState:
         if forced is not None:
             total = forced
             d1 = d2 = None
+        elif self.dice_bag is not None and self.luck is not None:
+            if len(self.dice_bag) < BALANCED_RESHUFFLE:
+                self.dice_bag = [(a, b) for a in range(1, 7) for b in range(1, 7)]
+            d1, d2 = self.dice_bag.pop(self.chance("dice", len(self.dice_bag)))
+            total = d1 + d2
+        elif self.luck is not None:
+            d1 = 1 + self.chance("dice", 6)
+            d2 = 1 + self.chance("dice", 6)
+            total = d1 + d2
         elif self.dice_bag is not None and self.dice_rng is not None:
             if len(self.dice_bag) < BALANCED_RESHUFFLE:
                 self.dice_bag = [(a, b) for a in range(1, 7) for b in range(1, 7)]
@@ -630,7 +693,7 @@ class GameState:
             # deterministic expectation proxy: take the victim's most common card
             r = max(range(5), key=lambda i: hand[i])
         else:
-            k = self.steal_rng.randrange(tot)
+            k = self.chance("steal", tot) if self.luck is not None else self.steal_rng.randrange(tot)
             r = 0
             while k >= hand[r]:
                 k -= hand[r]

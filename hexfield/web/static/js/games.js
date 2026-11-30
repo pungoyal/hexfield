@@ -259,6 +259,8 @@ export function renderReplay() {
   $("#rp-nextd").disabled = !marks.some((m) => m.k > k);
   $("#rp-play").textContent = playing ? "Pause" : k >= total ? "Restart" : "Play";
   $("#rp-reveal").checked = !!session.replay.reveal;
+  // the other hands stay hidden until the game is over, from the host too
+  $("#rp-reveal").parentElement.hidden = !rp.finished;
   // "Play on" only makes sense for a seat that can still move
   $("#rp-branch").hidden = S.phase === "game_over";
   // the decision made at this point, with the coach's verdict

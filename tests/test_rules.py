@@ -1,3 +1,4 @@
+import random
 import unittest
 
 from hexfield.ai import AIPlayer
@@ -15,7 +16,9 @@ from hexfield.game import (
     SETUP_TRAIL,
     GameState,
     IllegalAction,
+    Luck,
     great_trail,
+    new_seed,
 )
 from hexfield.match import play_headless
 
@@ -514,7 +517,128 @@ class AITests(unittest.TestCase):
         self.assertLess(sorted(spreads)[len(spreads) // 2], 0.5)
 
 
+class ChanceTests(unittest.TestCase):
+    def test_old_seeds_deal_what_they_dealt(self):
+        # a format 2 save is a seed and a list of moves: its board, deck and dice must never change
+        s = GameState(4, seed=1234)
+        self.assertEqual(s.board.hex_number, [3, 9, 11, 0, 4, 8, 4, 5, 9, 10, 11, 8, 6, 3, 6, 10, 2, 12, 5])
+        self.assertEqual(s.board.docks[:3], [(32, 3), (61, 2), (70, "any")])
+        self.assertEqual(s.deck[:6], [0, 3, 0, 0, 1, 1])
+        rolls = []
+        for _ in range(8):
+            s.phase = PRE_ROLL
+            s.apply(("roll",))
+            rolls.append(s.last_roll[2])
+        self.assertEqual(rolls, [9, 4, 5, 10, 8, 11, 5, 6])
+        self.assertEqual(GameState(6, seed=99).board.hex_number[:10], [5, 4, 6, 10, 8, 5, 11, 4, 9, 10])
+
+    def test_new_seeds_deal_fair_boards(self):
+        for n in (4, 6):
+            for _ in range(30):
+                b = GameState(n, seed=new_seed()).board
+                self.assertTrue(b._fair_numbers(b.hex_number))
+
+    def test_the_dice_come_from_the_luck_not_the_seed(self):
+        seed = new_seed()
+        games = [GameState(3, seed=seed, luck=Luck()) for _ in range(2)]
+        self.assertEqual(games[0].board.hex_number, games[1].board.hex_number)
+        rolls = [[], []]
+        for s, out in zip(games, rolls):
+            for _ in range(20):
+                s.phase = PRE_ROLL
+                s.apply(("roll",))
+                out.append(s.last_roll[:2])
+            self.assertEqual(len(s.luck.drawn["dice"]), 40)
+        self.assertNotEqual(rolls[0], rolls[1])  # equal by chance once in 36**20
+
+    def test_the_dice_are_fair(self):
+        s = GameState(3, luck=Luck())
+        for n, draws in ((6, 60000), (36, 72000)):
+            counts = [0] * n
+            for _ in range(draws):
+                counts[s.chance("dice", n)] += 1
+            mean = draws / n
+            for c in counts:  # 5 standard deviations
+                self.assertLess(abs(c - mean), 5 * (mean * (1 - 1 / n)) ** 0.5)
+
+    def test_an_undo_gets_the_same_dice_card_and_steal_again(self):
+        s = GameState(3, seed=new_seed(), luck=Luck())
+        to_main(s, 0)
+        s.hands[0] = [0, 0, 3, 3, 3]
+        s.hands[1] = [2, 2, 1, 0, 0]
+        before = s.clone(sim=False)
+        outcomes = []
+        for t in (s, before.clone(sim=False)):
+            t.apply(("buy_venture",))
+            t.phase = PRE_ROLL
+            t.apply(("roll",))
+            t._steal(0, 1)
+            outcomes.append((t.new_ventures[0][:], t.last_roll, t.hands[0][:]))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(len(s.luck.drawn["deck"]), 1, "the undone line drew nothing new")
+
+    def test_a_balanced_game_still_deals_every_combination(self):
+        s = GameState(3, dice="balanced", luck=Luck())
+        seen = []
+        for _ in range(24):  # the bag is refilled below 13, so 24 rolls come from one bag
+            s.phase = PRE_ROLL
+            s.apply(("roll",))
+            seen.append(s.last_roll[:2])
+        self.assertEqual(len(set(seen)), 24, "no combination twice from one bag")
+
+
+def hide_differently(s, viewer, rnd):
+    """`s` with everything `viewer` can't see changed: the dice and cards still to come,
+    the others' hands (same sizes) and their ventures (same counts)."""
+    t = s.clone(sim=False)
+    t.luck = Luck()
+    t.luck_at = dict.fromkeys(Luck.STREAMS, 0)
+    for q in range(s.n):
+        if q == viewer:
+            continue
+        hand = [0] * 5
+        for _ in range(sum(t.hands[q])):
+            hand[rnd.randrange(5)] += 1
+        t.hands[q] = hand
+        for ventures in (t.ventures, t.new_ventures):
+            dealt = [0] * len(ventures[q])
+            for _ in range(sum(ventures[q])):
+                dealt[rnd.randrange(5)] += 1
+            ventures[q] = dealt
+    return t
+
+
 class HiddenInfoTests(unittest.TestCase):
+    def test_bots_decide_the_same_whatever_is_hidden(self):
+        """No bot ever looks at what a player at the table couldn't see: change all of it,
+        at every decision of whole games, and every decision stays the same."""
+        rnd = random.Random(5)
+        checked = 0
+        for game in range(2):
+            s = GameState(4, seed=new_seed(), luck=Luck())
+            bots = [AIPlayer(s.board, "hard", seed=game * 10 + p) for p in range(4)]
+            while s.phase != OVER and s.turn < 30:
+                p = s.actor()
+                hidden = hide_differently(s, p, rnd)
+                rng, proposed = bots[p].rng.getstate(), bots[p]._proposed
+                a, _ = bots[p].decide(s)
+                after = bots[p].rng.getstate()
+                bots[p].rng.setstate(rng)
+                bots[p]._proposed = proposed
+                self.assertEqual(bots[p].decide(hidden)[0], a, f"turn {s.turn}, {s.phase}")
+                self.assertEqual(bots[p].rng.getstate(), after)
+                checked += 1
+                if a[0] == "propose":  # the others judge the offer from what they can see, too
+                    for q in range(4):
+                        if q != p:
+                            seen = bots[q].evaluate_offer(s, q, p, a[1], a[2])
+                            self.assertEqual(
+                                bots[q].evaluate_offer(hide_differently(s, q, rnd), q, p, a[1], a[2]), seen
+                            )
+                    continue
+                s.apply(a)
+        self.assertGreater(checked, 150)
+
     def test_offer_judged_without_the_proposers_hidden_cards(self):
         """A bot judging an offer sees only how many ventures the proposer holds."""
         gains = []

@@ -31,7 +31,10 @@ def backup(source, dest, days=30, keep=7):
                         continue
                     path = os.path.join(root, f)
                     try:
-                        tar.add(path, arcname=os.path.relpath(path, source))
+                        # size and bytes from one open file: a save replaces the file whole, so
+                        # this copy stays complete even if the server saves while it is read
+                        with open(path, "rb") as fh:
+                            tar.addfile(tar.gettarinfo(arcname=os.path.relpath(path, source), fileobj=fh), fh)
                     except FileNotFoundError:  # the running server deleted it a moment ago
                         pass
             db = os.path.join(source, ACCOUNTS)

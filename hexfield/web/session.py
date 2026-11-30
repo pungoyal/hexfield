@@ -36,6 +36,7 @@ from ..game import (
     SPECIAL,
     IllegalAction,
     fmt_cards,
+    new_seed,
 )
 from ..match import AI_NAMES, bot_counters, clean_name, pick_partner, public_reason, seat_plan
 from ..record import Record
@@ -254,7 +255,8 @@ class Table:
         revs = [r for r in self.reviews if r.get("seat") == h]
         out = {
             "gid": self.gid,
-            "seed": self.seed,
+            # once the game is over: an unfinished format 2 game's dice come from it
+            "seed": str(self.seed) if s.phase == OVER else None,
             "level": self.level,
             "human": h,
             "n": s.n,
@@ -555,7 +557,7 @@ class WebGame(Table):
         owner="",
     ):
         if record is None:
-            seed = seed if seed is not None else random.randrange(1, 10**6)
+            seed = seed if seed is not None else new_seed()
             if level not in LEVELS or (styles != "mixed" and styles not in STYLES):
                 raise IllegalAction("unknown level or style")
             if mode not in MODES or dice not in DICE_MODES or layout not in LAYOUTS:
@@ -778,13 +780,14 @@ class WebGame(Table):
         self.bump()
         self.save(force=s.phase == OVER)
 
-    def _note(self, kind, p, msg):
-        self.rec.note(self.s, kind, p, msg)
+    def _note(self, kind, p, msg, why=None):
+        self.rec.note(self.s, kind, p, msg, why)
+        if why:
+            self.reasons[len(self.s.events) - 1] = why
 
     def _bot_propose(self, p, give, get, why):
         s = self.s
-        self._note("offer", p, f"{s.names[p]} offers {fmt_cards(give)} for {fmt_cards(get)}")
-        self.reasons[len(s.events) - 1] = public_reason(why)
+        self._note("offer", p, f"{s.names[p]} offers {fmt_cards(give)} for {fmt_cards(get)}", public_reason(why))
         answers = {}
         for q in range(s.n):
             if q == p:

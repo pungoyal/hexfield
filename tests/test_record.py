@@ -34,6 +34,28 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(fingerprint(again.replay()), fingerprint(s))
         self.assertEqual([e[3] for e in again.replay().events], [e[3] for e in s.events])
 
+    def test_the_dice_are_part_of_the_record(self):
+        rec, s = self.game(seed=29)
+        self.assertGreater(len(rec.luck.drawn["dice"]), 20)
+        again = Record.loads(rec.dumps())
+        self.assertEqual(again.luck.drawn, rec.luck.drawn)
+        self.assertEqual(fingerprint(again.replay()), fingerprint(s))
+        # the same seed and the same table, played again: the same board, other dice
+        rec2, _ = self.game(seed=29)
+        self.assertEqual(rec2.new_state().board.hex_number, rec.new_state().board.hex_number)
+        self.assertNotEqual(rec2.luck.drawn["dice"][:20], rec.luck.drawn["dice"][:20])
+
+    def test_a_format_2_game_still_replays_and_stays_format_2(self):
+        # before the Luck, the dice, the deck and the steals came from the seed
+        rec = Record(31, bot_seats(3), luck=None)
+        s, _ = play_headless(31, ["medium"] * 3, record=rec)
+        d = json.loads(rec.dumps())
+        self.assertEqual(d["version"], 2)
+        self.assertNotIn("luck", d)
+        again = Record.from_dict(d)
+        self.assertIsNone(again.luck)
+        self.assertEqual(fingerprint(again.replay()), fingerprint(s))
+
     def test_replay_does_not_depend_on_the_bots(self):
         # a record holds actions, not decisions: changing how bots think can't change a replay
         rec, s = self.game(seed=23)
@@ -67,7 +89,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(rec.reviews, [{"at": 3, "seat": 0}], "reviews of undone moves go with them")
 
     def test_bad_files_are_refused(self):
-        for bad in ({}, {"version": 99}, {"version": 2, "seed": 1, "seats": []}, [1, 2]):
+        lost = {"version": 3, "seed": 1, "seats": bot_seats(3)}  # format 3 without its dice
+        for bad in ({}, {"version": 99}, {"version": 2, "seed": 1, "seats": []}, lost, [1, 2]):
             with self.assertRaises((ValueError, KeyError, TypeError)):
                 Record.from_dict(bad)
         with self.assertRaises(ValueError):
@@ -112,7 +135,7 @@ class StoreTests(unittest.TestCase):
         before = store.other_versions()
         self.assertGreaterEqual(before, 1)
         self.assertNotIn(gid, [g["id"] for g in store.list_games()])
-        with self.assertRaisesRegex(ValueError, "older version of Hexfield.*format 1.*format 2"):
+        with self.assertRaisesRegex(ValueError, "older version of Hexfield.*format 1.*formats 2 to 3"):
             store.load(gid)
         with self.assertRaisesRegex(ValueError, "newer version"):
             Record.from_dict({**old, "version": 99})
