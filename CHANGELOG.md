@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Hosting: a deploy no longer takes the server down while the backup runs; the old server
+  serves until the new one replaces it. A failed deploy goes back to the last release that
+  turned healthy, and a dropped SSH connection rolls nothing back.
 * Dice, steals and venture cards are drawn from the system's secure random source as they
   happen and written into the save, instead of following from the seed: nobody, not even
   whoever reads the seed, can know a roll before it is made. An undo still gets the same
@@ -9,10 +12,10 @@
   come up (the 5-6 player board's 6s and 8s are now dealt evenly too). The seed deals the
   board and the table, and shows once the game is over: **Play this board again** deals
   the same board with new dice. Games saved before still replay exactly.
-* Online games: resuming one no longer hands the host the other players' seat keys, a
-  replay of an unfinished game shows only your own seat (**All cards** waits for the end;
-  an online game's export and **Play on from here** too),
-  and after a server restart guests get back in with their own key.
+* Online games: resuming one no longer hands the host the other players' seat keys; until
+  the game is over its replay shows only your own seat, and its export, **All cards** and
+  **Play on from here** wait for the end. After a server restart guests get back in with
+  their own key.
 * The server holds at most 8 long polls per network and gives each IPv6 /64 one request
   allowance; only the host may send a large request body.
 * A bot's reasons for its trade offers survive a resume, and a backup taken while the

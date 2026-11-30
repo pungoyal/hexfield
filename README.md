@@ -274,13 +274,17 @@ attestation), and deploys it. The deploy is two files and one command:
 1. CI writes `.env` from the `oracle-cloud` environment: one single-quoted line for each key
    in [`.env.example`](.env.example), the first being `APP_IMAGE`, the image of this commit.
    A missing value stops the deploy before the server is touched.
-2. It keeps the serving release's `compose.yaml` and `.env` as `*.previous`, copies the new
-   two over, pulls the image, and runs `docker compose up --wait`. The `backup` service runs
-   first and the server starts only once it has finished; the app's health check decides
-   whether the deploy passed.
-3. If the pull fails or the new release never turns healthy, CI puts the kept files back,
-   brings the previous release up again, and fails the run.
+2. It copies the two files over, pulls the image, runs `backup` while the old server keeps
+   serving, then replaces the server with `docker compose up --wait --no-deps`; the app's
+   health check decides whether the deploy passed. A good release's files are kept as
+   `*.good`.
+3. If the pull, the backup or the health check fails, CI puts the `*.good` files back,
+   brings that release up again, and fails the run. If the SSH connection itself fails,
+   nobody knows how far the deploy got, so CI rolls nothing back: re-run the job.
 4. Only after a good deploy does it remove older `ghcr.io/pungoyal/hexfield` images.
+
+A plain `docker compose up --wait` (as you run it locally) would also run `backup` first,
+but it stops the old server before that, so nothing would serve until the new one is healthy.
 
 `GET https://hex.vaari.dev/healthz` names the commit that is serving (`build`). To go back
 to an older release, re-run the `deploy` job of a good commit's run on `main`: GHCR still
@@ -294,7 +298,7 @@ The server is shared with other apps, so a deploy touches only `/opt/hexfield`, 
 or changing it. No script, registry login or other logic lives on the server: the
 package `ghcr.io/pungoyal/hexfield` is public, so the server pulls it without a login.
 
-**Backups.** Before every start, `backup` (`python -m hexfield.backup /data /backups`)
+**Backups.** Before every deploy, and before every plain `docker compose up`, `backup` (`python -m hexfield.backup /data /backups`)
 writes `hexfield-<UTC time>.tar.gz` to the `hexfield_backups` volume: every saved game and
 a consistent copy of `accounts.db`, taken while the old server keeps running. Backups from
 the last 30 days are kept, and never fewer than the newest 7. They are on the server's own
@@ -338,22 +342,27 @@ openssl rand -hex 32 | gh secret set HEXFIELD_HOST_KEY --env oracle-cloud
 Before the first deploy, once: the edge must be running (it creates the network),
 `hex.vaari.dev` needs a DNS-only `A` record pointing at the VM (edge's `scripts/dns.sh`),
 the package must be public (it appears after the first push to `main`; then *Package
-settings* on GitHub, *Change visibility*), and the server needs the
-deploy directory with a first pair of files to keep:
+settings* on GitHub, *Change visibility*), and the server needs the deploy directory:
 
 ```sh
-sudo install -d -o ubuntu -g ubuntu -m 700 /opt/hexfield && touch /opt/hexfield/compose.yaml /opt/hexfield/.env
+sudo install -d -o ubuntu -g ubuntu -m 700 /opt/hexfield
 ```
+
+A first deploy that fails has no `*.good` release to go back to; it fails the run and leaves
+the server as it is.
 
 The server runs with [accounts](#accounts) and `--behind-proxy`: open
 `https://hex.vaari.dev/#host=<HEXFIELD_HOST_KEY>` once to be the admin.
 
-Once, after the first good deploy of this layout, remove what the older deploy left on the
-server: its `*.prev` files (one holds a copy of the host key) and the images from before the
-repository moved from `vaari-dev`:
+Once, before the first deploy that keeps `*.good` files, mark the release serving now as
+good, and remove what older deploys left on the server: `*.prev` and `*.previous` files (each
+`.env` copy holds the host key), the exited backup container (the deploy now runs the backup
+with `--rm`) and the images from before the repository moved from `vaari-dev`:
 
 ```sh
-cd /opt/hexfield && rm -f compose.yaml.prev .env.prev
+cd /opt/hexfield && cp compose.yaml compose.yaml.good && cp .env .env.good && chmod 600 .env.good
+rm -f compose.yaml.prev .env.prev compose.yaml.previous .env.previous
+docker compose rm -f backup
 docker image ls --format '{{.Repository}}:{{.Tag}}' ghcr.io/vaari-dev/hexfield | xargs -r docker image rm
 ```
 

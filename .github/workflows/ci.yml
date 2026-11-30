@@ -192,15 +192,26 @@ jobs:
           fi
       # The pull ignores any registry login stored on the shared server: another app's
       # expired token there gets "denied" even for this public image.
-      - name: Deploy, or bring the previous release back
+      # The backup runs on its own first: `up` on the server alone would stop the old server
+      # before its dependency ran, and nothing would serve until the new one was healthy.
+      - name: Deploy, or bring the last good release back
         run: |
-          up='docker compose up -d --no-build --wait hexfield || { docker compose logs --tail=50; exit 1; }'
-          ssh server "cd $DEPLOY_DIR && cp compose.yaml compose.yaml.previous && cp .env .env.previous"
-          { scp compose.yaml .env "server:$DEPLOY_DIR/" && ssh server "cd $DEPLOY_DIR && docker --config /nonexistent compose pull -q hexfield && chmod 600 .env && $up"; } || {
-            ssh server "cd $DEPLOY_DIR && mv compose.yaml.previous compose.yaml && mv .env.previous .env && $up"
+          up='docker compose up -d --no-build --wait'
+          run='docker compose run -T --rm --no-deps'
+          app="$up --no-deps --remove-orphans hexfield || { docker compose logs --tail=50 hexfield; exit 1; }"
+          release="docker --config /nonexistent compose pull -q hexfield && $run backup && $app"
+          keep='cp compose.yaml compose.yaml.good && cp .env .env.good'
+          scp compose.yaml .env "server:$DEPLOY_DIR/"
+          ssh server "cd $DEPLOY_DIR && chmod 600 .env && $release && $keep" || {
+            code=$?
+            if (( code == 255 )); then
+              echo "::error::ssh failed, so the outcome is unknown: nothing was rolled back. Re-run this job." >&2
+              exit 1
+            fi
+            ssh server "cd $DEPLOY_DIR && cp compose.yaml.good compose.yaml && cp .env.good .env && $app"
             exit 1
           }
           echo "Deployed \`$APP_IMAGE\` to https://${{ vars.HEXFIELD_DOMAIN }}" >> "$GITHUB_STEP_SUMMARY"
-      # Only after a good deploy: a failed one rolls back to the previous image.
+      # Only after a good deploy: a failed one rolls back to the last good image.
       - name: Remove older images
         run: ssh server "docker image ls --filter dangling=false --format '{{.Repository}}:{{.Tag}}' ghcr.io/${{ github.repository }} | grep -vxF '$APP_IMAGE' | xargs -r docker image rm"
