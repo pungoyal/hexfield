@@ -730,7 +730,9 @@ class OnlineTests(unittest.TestCase):
         started = c.call(f"start?g={gid}", {}, seat=key)
         self.assertFalse(started["lobby"])
         self.assertEqual(sum(pl["bot"] for pl in started["players"]), 2)
+        self.assertEqual(c.call(f"export?id={gid}")["status"], 403)  # online, it waits for the end
         # saved games, export, import, replay, delete
+        gid = c.call("new", {"mode": "hotseat", "humans": 2, "opponents": 1, "seed": 53})["gid"]
         game = server.APP.games[gid]
         play_until(game, lambda g: g.s.turn >= 2)
         game.save()
@@ -949,6 +951,9 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(c.call(f"replay?id={gid}&k=5&reveal=1")["status"], 403)
         self.assertEqual(c.call(f"replay?id={gid}&k=5&seat={guest_seat}")["status"], 403)
         self.assertEqual(c.call(f"replay_hint?id={gid}&k=5&seat={guest_seat}")["status"], 403)
+        # nor through a file or a copy of the game: either would hold the guest's cards
+        self.assertEqual(c.call(f"export?id={gid}")["status"], 403)
+        self.assertEqual(c.call("branch", {"id": gid, "entry": 3})["status"], 403)
         # after a restart (the game only on disk), the guest's key still gets them back in
         with server.APP.lock:
             g = server.APP.games.pop(gid)
@@ -957,6 +962,11 @@ class HardeningTests(unittest.TestCase):
         code, back = self.guest(f"/api/state?g={gid}", guest_key)
         self.assertEqual((code, back.get("human")), (200, int(guest_seat)))
         self.assertIsNot(server.APP.games[gid], g)
+        # ... and so does a guest whose account may host games of its own
+        with server.APP.lock:
+            g = server.APP.games.pop(gid)
+        g.close()
+        self.assertEqual(server.APP.get(gid, owner="0" * 32).gid, gid)
         c.call("delete", {"id": gid})
 
     def test_only_the_host_may_send_a_big_body(self):

@@ -53,8 +53,9 @@ PRE_ROLL, MAIN, DISCARD, BANDIT, FREE_TRAILS, OVER = (
 )
 SPECIAL = "special_build"  # 5-6 players: after each turn the others may build (no trading)
 
-# Seeds from here up (every new game's) deal the board from the whole seed, so every fair
-# board can come up. Smaller seeds deal the board they always dealt.
+# In a game with Luck, seeds from here up (every new one's) deal the board from the whole
+# seed, so every fair board can come up. Smaller seeds, and every game saved before Luck
+# (whatever its seed), deal the board they always dealt.
 WIDE_SEED = 1 << 32
 
 
@@ -73,6 +74,8 @@ class Luck:
 
     def __init__(self, drawn=None):
         drawn = drawn or {}
+        if not all(isinstance(drawn.get(k, []), list) for k in self.STREAMS):
+            raise ValueError("bad luck in this game file")
         self.drawn = {k: [int(x) for x in drawn.get(k, [])] for k in self.STREAMS}
 
     def to_dict(self):
@@ -109,7 +112,7 @@ class GameState:
         if dice not in DICE_MODES or layout not in LAYOUTS:
             raise ValueError("unknown dice mode or layout")
         master = random.Random(seed)
-        wide = seed is None or abs(seed) >= WIDE_SEED
+        wide = luck is not None and (seed is None or abs(seed) >= WIDE_SEED)
         draw = (lambda: master.getrandbits(128)) if wide else (lambda: master.randrange(1 << 30))
         large = n_players >= LARGE_FROM
         self.board = board or Board(draw(), large=large, layout=layout, uniform=wide)
@@ -122,7 +125,7 @@ class GameState:
         self.venture_counts = LARGE_VENTURE_DECK_COUNTS if large else VENTURE_DECK_COUNTS
         self.bank_start = LARGE_BANK_START if large else BANK_START
         self.names = names or [f"P{i}" for i in range(n_players)]
-        # independent random streams so a replay with the same seed gets the same
+        # without Luck: independent streams, so a replay with the same seed gets the same
         # dice / deck even if decisions differ
         self.luck = luck
         self.luck_at = dict.fromkeys(Luck.STREAMS, 0)

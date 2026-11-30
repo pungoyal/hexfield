@@ -6,7 +6,7 @@ import os
 import unittest
 
 from hexfield import cli, store
-from hexfield.game import OVER
+from hexfield.game import OVER, Luck
 from hexfield.match import play_headless
 from hexfield.record import Record
 
@@ -21,7 +21,7 @@ def fingerprint(s):
 
 class RecordTests(unittest.TestCase):
     def game(self, seed=17, n=3, **options):
-        rec = Record(seed, bot_seats(n), options)
+        rec = Record(seed, bot_seats(n), options, luck=Luck())
         s, _ = play_headless(seed, ["medium"] * n, record=rec)
         return rec, s
 

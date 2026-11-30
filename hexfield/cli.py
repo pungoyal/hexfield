@@ -330,7 +330,7 @@ class Game:
             self.save()
         except Quit:
             self.save()
-            # the seed would tell the rest of the dice and the deck: it is shown once the game is over
+            # the seed is shown once the game is over (an unfinished format 2 game's dice come from it)
             how = f"Pick it up again with: python3 -m hexfield --resume {self.gid}" if self.save_on else ""
             self.out("\n  Bye!" + ("\n  " + how if how else ""))
 

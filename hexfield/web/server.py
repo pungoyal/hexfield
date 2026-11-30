@@ -195,17 +195,22 @@ class App:
         if g is not None or not self.persist:
             return g
         with self.loading:
-            g = self.games.get(gid)
-            if g is None:
-                on_disk = owner if owner is not None else store.online_owner(gid)
-                if on_disk is None:
-                    return None
-                try:
-                    g = WebGame.resume(gid, owner=on_disk)
-                except (OSError, ValueError, KeyError):
-                    return None
-                self.add(g)
-        return g
+            g = self.games.get(gid)  # another request may have brought it back meanwhile
+            if g is not None:
+                return g
+            if owner is not None:
+                g = self._load(gid, owner)
+            if g is None:  # an online game anyone may hold a seat key for, an owner of other games too
+                other = store.online_owner(gid)
+                g = self._load(gid, other) if other is not None and other != owner else None
+            return self.add(g) if g is not None else None
+
+    @staticmethod
+    def _load(gid, owner):
+        try:
+            return WebGame.resume(gid, owner=owner)
+        except (OSError, ValueError, KeyError):
+            return None
 
     def forget(self, owner):
         """A deleted account: its live games and its saved ones go."""
@@ -790,6 +795,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host(self, route, post, q, body, owner):
         """Saved games, replays and statistics: the host's own (an account's own)."""
+
+        def hidden(rec):
+            # an export or a new game from any point of it would hold the other players' cards
+            if rec.meta.get("mode") == "online" and not rec.meta.get("result"):
+                raise Forbidden("an online game can be exported or played on once it is over")
+
         gid = body.get("id") or q("id")
         if route == "games":
             live = {g.gid for g in APP.games.values() if g.owner == owner}
@@ -824,6 +835,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"id": gid})
             if route == "export":
                 rec, _ = store.load(gid, owner)
+                hidden(rec)
                 return self._send(
                     200,
                     rec.dumps().encode(),
@@ -834,6 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                     entry = body.get("entry")
                     if not isinstance(entry, int) or entry < 0:
                         raise IllegalAction("entry must be a number")
+                    hidden(store.load(gid, owner)[0])
                     g = APP.add(WebGame.resume(gid, upto=entry, owner=owner))
                     g.save()
                 else:

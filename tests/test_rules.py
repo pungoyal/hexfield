@@ -531,11 +531,14 @@ class ChanceTests(unittest.TestCase):
             rolls.append(s.last_roll[2])
         self.assertEqual(rolls, [9, 4, 5, 10, 8, 11, 5, 6])
         self.assertEqual(GameState(6, seed=99).board.hex_number[:10], [5, 4, 6, 10, 8, 5, 11, 4, 9, 10])
+        # a seed typed in by hand could be any size: without Luck it deals as it always did
+        self.assertEqual(GameState(6, seed=1 << 40).board.hex_number, GameState(6, seed=1 << 40).board.hex_number)
+        self.assertFalse(GameState(6, seed=1 << 40).board.uniform)
 
     def test_new_seeds_deal_fair_boards(self):
         for n in (4, 6):
             for _ in range(30):
-                b = GameState(n, seed=new_seed()).board
+                b = GameState(n, seed=new_seed(), luck=Luck()).board
                 self.assertTrue(b._fair_numbers(b.hex_number))
 
     def test_the_dice_come_from_the_luck_not_the_seed(self):

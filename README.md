@@ -134,7 +134,9 @@ game move by move (`←` `→`; `[` `]` jump between your own decisions; `Space`
 each of your decisions it shows what you played, the coach's verdict and the engine's line.
 **All cards** turns every hand face up once the game is over. **Play on from here** starts a new game from that
 position with the same board and dice, so you can find out where the other line would
-have gone. Games can be exported to a file and imported.
+have gone. Games can be exported to a file and imported. An online game can be replayed
+from your own seat while it runs; its other hands, its export and playing on from it wait
+until it is over.
 
 **Your progress** (or `--stats`) adds up your finished solo games: accuracy game by game,
 win rate, and where the lost points go (opening, building and trading, bandit, discards,
