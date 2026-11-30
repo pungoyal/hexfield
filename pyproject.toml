@@ -30,7 +30,7 @@ classifiers = [
 ]
 
 [dependency-groups]
-dev = ["build==1.6.1", "ruff==0.17.5", "twine==7.0.0"]
+dev = ["build==1.6.1", "ruff==0.17.6", "twine==7.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/pungoyal/hexfield"
