@@ -51,10 +51,12 @@ HEX_LABELS = list(HEX_LETTERS) + ["A" + c for c in HEX_LETTERS]
 class Board:
     """Immutable (after generation) topology + tile layout."""
 
-    def __init__(self, seed=None, large=False, layout="random"):
+    def __init__(self, seed=None, large=False, layout="random", uniform=False):
         """`large` is the 30-hex board for 5-6 players; layout "beginner" is the fixed
-        starting map (standard size only)."""
+        starting map (standard size only). `uniform` deals the large board so that every
+        fair layout is equally likely (off for old seeds, which must deal what they did)."""
         rng = random.Random(seed)
+        self.uniform = uniform
         self.large = bool(large)
         self.layout = "random" if large else layout
         self.coords = axial_coords(large)
@@ -133,19 +135,24 @@ class Board:
         self.badlands = self.badlands_hexes[0]
 
     def _large_tiles(self, rng):
-        """Three each of 6 and 8 rarely land apart by chance: seat them first, on hexes
-        that don't touch, then deal the other numbers until no equal pair touches."""
+        """Three each of 6 and 8: seat them first, on hexes that don't touch, then deal the
+        other numbers until no equal pair touches."""
         for _ in range(10000):
             tiles = LARGE_TILE_BAG[:]
             rng.shuffle(tiles)
             land = [h for h, t in enumerate(tiles) if t != BADLANDS]
             rng.shuffle(land)
-            red = []
-            for h in land:
-                if len(red) < 6 and not any(n in red for n in self.hex_neighbors[h]):
-                    red.append(h)
-            if len(red) < 6:
-                continue
+            if self.uniform:
+                red = land[:6]
+                if any(n in red for h in red for n in self.hex_neighbors[h]):
+                    continue
+            else:
+                red = []
+                for h in land:
+                    if len(red) < 6 and not any(n in red for n in self.hex_neighbors[h]):
+                        red.append(h)
+                if len(red) < 6:
+                    continue
             numbers = [0] * self.H
             for h, n in zip(red, rng.sample([6, 6, 6, 8, 8, 8], 6)):
                 numbers[h] = n

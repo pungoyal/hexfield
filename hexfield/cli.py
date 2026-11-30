@@ -1,7 +1,6 @@
 """The terminal game: you against 2 to 5 bots, with the coach, saves and replays."""
 
 import argparse
-import random
 import re
 import textwrap
 import time
@@ -22,6 +21,7 @@ from .game import (
     SPECIAL,
     IllegalAction,
     fmt_cards,
+    new_seed,
 )
 from .match import public_reason, resolve_proposal, seat_plan
 from .record import Record
@@ -140,7 +140,7 @@ class Game:
         where it stopped."""
         self.args = args
         if record is None:
-            seed = args.seed if args.seed is not None else random.randrange(1, 10**6)
+            seed = args.seed if args.seed is not None else new_seed()
             layout = getattr(args, "layout", "random") if args.opponents + 1 < 5 else "random"
             seats = seat_plan(
                 args.opponents, args.level, seed, args.seat, args.name, None, getattr(args, "styles", "mixed")
@@ -294,10 +294,6 @@ class Game:
         st = self.st
         you = PLAYER_COLOR_NAMES[self.human]
         self.out(self.banner())
-        self.out(
-            f"  Seed {st(str(self.seed), bold=True)}  ·  replay this exact board and dice with "
-            f"{st(self.replay(), fg=117)}"
-        )
         order = " → ".join(self.r.pname(p) for p in range(self.s.n))
         self.out(
             f"  You are {st(you, fg=PLAYER_COLORS[self.human], bold=True)} (seat {self.human + 1}).  "
@@ -334,8 +330,9 @@ class Game:
             self.save()
         except Quit:
             self.save()
-            how = f"  Pick it up again with: python3 -m hexfield --resume {self.gid}" if self.save_on else ""
-            self.out("\n  Bye! Seed was " + str(self.seed) + ("\n" + how if how else ""))
+            # the seed would tell the rest of the dice and the deck: it is shown once the game is over
+            how = f"Pick it up again with: python3 -m hexfield --resume {self.gid}" if self.save_on else ""
+            self.out("\n  Bye!" + ("\n  " + how if how else ""))
 
     def step(self):
         """One decision: yours, a bot's, or your answer to a bot's offer."""
@@ -1111,7 +1108,7 @@ class Game:
                     self.out(f"    turn {turn:>3} {ph.replace('_', ' '):<16} you: {mine}")
                     self.out(st(clip(f"             −{delta:.2f}  engine: {best}", term_width() - 1), dim=True))
         self.out("")
-        self.out(f"  Replay: {self.replay()}")
+        self.out(f"  This board again (with new dice): {self.replay()}")
 
 
 def main(argv=None):
@@ -1143,7 +1140,7 @@ def main(argv=None):
         default="random",
         help="beginner: the fixed starting map (up to 4 players)",
     )
-    ap.add_argument("--seed", type=int, help="board/dice seed (replays are exact)")
+    ap.add_argument("--seed", type=int, help="deals the same board and table again (the dice are always new)")
     ap.add_argument("--seat", type=int, choices=(1, 2, 3, 4, 5, 6), help="your seat (1 = goes first)")
     ap.add_argument(
         "--resume", nargs="?", const="last", metavar="ID", help="pick up a saved game (default: the latest)"

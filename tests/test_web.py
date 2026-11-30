@@ -928,6 +928,73 @@ class HardeningTests(unittest.TestCase):
             g.view = old
             c.call("delete", {"id": gid})
 
+    def guest(self, path, key=None, body=None, addr="203.0.113.7"):
+        """A request from another machine (through a proxy on this one): never the host."""
+        auth = {"Authorization": f"Bearer {key}"} if key else {}
+        code, _, raw = self.req(path, body, X_Forwarded_For=addr, **auth)
+        return code, json.loads(raw)
+
+    def test_seat_keys_and_hidden_hands_stay_with_their_players(self):
+        c = Client(self.port)
+        made = c.call("new", {"mode": "online", "humans": 2, "opponents": 1, "name": "Host"})
+        gid, ((host_seat, _),) = made["gid"], made["tokens"].items()
+        self.assertIsNone(made["seed"], "the seed is shown once the game is over")
+        code, joined = self.guest(f"/api/join?g={gid}", body={"name": "Guest"})
+        ((guest_seat, guest_key),) = joined["tokens"].items()
+        play_until(server.APP.games[gid], lambda g: g.s.turn >= 2)
+        # resuming hands the host back their own key, never the guest's
+        self.assertEqual(set(c.call("resume", {"id": gid})["tokens"]), {host_seat})
+        # mid-game the replay shows the host's own seat and nothing more
+        self.assertNotIn("error", c.call(f"replay?id={gid}&k=5"))
+        self.assertEqual(c.call(f"replay?id={gid}&k=5&reveal=1")["status"], 403)
+        self.assertEqual(c.call(f"replay?id={gid}&k=5&seat={guest_seat}")["status"], 403)
+        self.assertEqual(c.call(f"replay_hint?id={gid}&k=5&seat={guest_seat}")["status"], 403)
+        # after a restart (the game only on disk), the guest's key still gets them back in
+        with server.APP.lock:
+            g = server.APP.games.pop(gid)
+            server.APP.latest.pop(g.owner, None)
+        g.close()
+        code, back = self.guest(f"/api/state?g={gid}", guest_key)
+        self.assertEqual((code, back.get("human")), (200, int(guest_seat)))
+        self.assertIsNot(server.APP.games[gid], g)
+        c.call("delete", {"id": gid})
+
+    def test_only_the_host_may_send_a_big_body(self):
+        big = {"record": "x" * (server.MAX_BODY + 1)}
+        code, _, body = self.req("/api/import", big, X_Forwarded_For="203.0.113.8")
+        self.assertEqual(code, 400)
+        self.assertIn(b"Content-Length", body)  # refused before reading it
+        code, _, body = self.req("/api/import", big)  # this machine is the host: read, then refused
+        self.assertEqual(code, 400)
+        self.assertNotIn(b"Content-Length", body)
+
+    def test_one_network_holds_a_few_long_polls_and_one_allowance(self):
+        c = Client(self.port)
+        gid = c.call("new", {"mode": "online", "humans": 2, "opponents": 1})["gid"]
+        g = server.APP.games[gid]
+        path = f"/api/wait?g={gid}&v={g.version}"
+        held = [threading.Thread(target=self.guest, args=(path,)) for _ in range(server.MAX_WAITS_EACH)]
+        for t in held:
+            t.start()
+        for _ in range(200):
+            if server.APP.waits.get("203.0.113.7") == server.MAX_WAITS_EACH:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.guest(path)[0], 429)
+        stale = f"/api/wait?g={gid}&v={g.version - 1}"  # answered at once
+        self.assertEqual(self.guest(stale, addr="203.0.113.99")[0], 200, "another network still gets in")
+        with g.lock:
+            g.bump()
+        for t in held:
+            t.join(10)
+        self.assertEqual(server.APP.waits, {})
+        # every address of one IPv6 /64 spends the same allowance
+        for i in (1, 2, 0xBEEF):
+            self.req("/healthz", X_Forwarded_For=f"2001:db8::{i:x}")
+        self.assertIn("2001:db8::/64", server.APP.buckets)
+        self.assertFalse(any(str(a).startswith("2001:db8::") and "/" not in str(a) for a in server.APP.buckets))
+        c.call("delete", {"id": gid})
+
     def test_bad_requests_get_a_clean_answer(self):
         self.assertEqual(self.req("/api/act", method="POST", Content_Length="-5")[0], 400)
         self.assertEqual(self.req("/api/state", method="HEAD")[0], 405)

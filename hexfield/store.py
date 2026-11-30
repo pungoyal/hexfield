@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import time
 
-from .record import VERSION, Record
+from .record import READS, Record
 
 KEEP = 200  # saved games kept; the oldest finished ones go first
 ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
@@ -77,6 +77,23 @@ def save(gid, record, owner="", **live):
         raise
 
 
+def online_owner(gid):
+    """Whose saved online game `gid` is, or None: what lets its guests back in after a restart."""
+    if not ID_RE.match(gid or ""):
+        return None
+    users = os.path.join(home(), "games", "users")
+    owners = [""] + sorted(o for o in (os.listdir(users) if os.path.isdir(users) else []) if OWNER_RE.match(o))
+    for owner in owners:
+        try:
+            with open(_path(gid, owner)) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and (d.get("meta") or {}).get("mode") == "online":
+            return owner
+    return None
+
+
 def load(gid, owner=""):
     """-> (Record, live dict)."""
     with open(_path(gid, owner)) as f:
@@ -103,7 +120,8 @@ def _summary(gid, d):
     seats = d.get("seats", [])
     return {
         "id": gid,
-        "seed": d.get("seed"),
+        # shown once the game is over: an unfinished format 2 game's dice come from it
+        "seed": str(d.get("seed")) if meta.get("result") else None,
         "created": meta.get("created"),
         "updated": meta.get("updated"),
         "mode": meta.get("mode", "solo"),
@@ -160,10 +178,10 @@ def list_games(limit=60, owner=""):
         if len(out) >= limit:
             break
         key = (path, mtime, size)
-        if _versions.get(key, VERSION) != VERSION:
+        if _versions.get(key, READS[-1]) not in READS:
             continue  # known to be another format: no need to read it again
         data = _read(key)
-        if data is not None and data.get("version") == VERSION:
+        if data is not None and data.get("version") in READS:
             out.append(_summary(gid, data))
     return out
 
@@ -176,7 +194,7 @@ def other_versions(owner=""):
         key = (path, mtime, size)
         if key not in _versions:
             _read(key)
-        n += isinstance(_versions[key], int) and _versions[key] != VERSION
+        n += isinstance(_versions[key], int) and _versions[key] not in READS
     return n
 
 

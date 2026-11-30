@@ -1,15 +1,18 @@
 """A game as data.
 
-A `Record` is the seed, the table (who sits where, which options) and every decision
-in order. Replaying it on a fresh `GameState` gives back the exact game: the board,
-the dice, the deck and the steals all come from the seed, so nothing else needs to be
-stored. Saved games, resuming after a restart, the replay viewer and "play on from
-here" are all this one list.
+A `Record` is the seed, the table (who sits where, which options), every decision in
+order and the game's `Luck`: every die rolled, card stolen and venture drawn. Replaying
+it on a fresh `GameState` gives back the exact game: the seed deals the board, and the
+dice, the deck and the steals come from the Luck. Saved games, resuming after a
+restart, the replay viewer and "play on from here" are all this one record.
+
+Format 2 had no Luck: its dice, deck and steals came from the seed, and it still
+replays (and is saved again) that way.
 
 Entries are small JSON lists:
 
     ["a", action, why]         an action applied to the state (why: a bot's reasoning)
-    ["l", kind, player, msg]   a log line written outside the engine (offers, replies)
+    ["l", kind, player, msg, why]  a log line written outside the engine (offers, replies)
     ["m", seat, label, extra]  a decision point of a human player: where undo returns to
 
 Nothing here depends on the bots, so a record stays valid when they change.
@@ -18,9 +21,10 @@ Nothing here depends on the bots, so a record stays valid when they change.
 import json
 import time
 
-from .game import DICE_MODES, LAYOUTS, GameState
+from .game import DICE_MODES, LAYOUTS, GameState, Luck
 
-VERSION = 2  # 2: the renamed actions (bandit, ranger, hoard, windfall)
+VERSION = 3  # 2: the renamed actions (bandit, ranger, hoard, windfall); 3: the Luck
+READS = (2, 3)
 
 
 def to_action(raw):
@@ -33,9 +37,10 @@ def from_action(a):
 
 
 class Record:
-    def __init__(self, seed, seats, options=None, meta=None):
+    def __init__(self, seed, seats, options=None, meta=None, luck=True):
         """seats: one dict per player, in turn order:
-        {"name": str, "kind": "human" | "bot", "level": str, "style": str}"""
+        {"name": str, "kind": "human" | "bot", "level": str, "style": str}.
+        luck: True for a new game, a Luck to go on with, None for a format 2 game."""
         self.seed = int(seed)
         self.seats = [dict(x) for x in seats]
         self.options = {"dice": "random", "layout": "random", **(options or {})}
@@ -44,6 +49,7 @@ class Record:
         self.entries = []
         self.reviews = []  # coach verdicts: dicts with "at" (entry index of the decision) and "seat"
         self.meta = {"created": time.time(), **(meta or {})}
+        self.luck = Luck() if luck is True else luck
 
     # ------------------------------------------------------------ building
     @property
@@ -56,7 +62,12 @@ class Record:
 
     def new_state(self):
         return GameState(
-            len(self.seats), seed=self.seed, names=self.names, dice=self.options["dice"], layout=self.options["layout"]
+            len(self.seats),
+            seed=self.seed,
+            names=self.names,
+            dice=self.options["dice"],
+            layout=self.options["layout"],
+            luck=self.luck,
         )
 
     def act(self, s, action, why=None):
@@ -64,9 +75,9 @@ class Record:
         s.apply(action)
         self.entries.append(["a", from_action(action), why] if why else ["a", from_action(action)])
 
-    def note(self, s, kind, player, msg):
+    def note(self, s, kind, player, msg, why=None):
         s.log(msg, kind, player)
-        self.entries.append(["l", kind, player, msg])
+        self.entries.append(["l", kind, player, msg, why] if why else ["l", kind, player, msg])
 
     def mark(self, seat, label, extra=None):
         self.entries.append(["m", seat, label, extra] if extra is not None else ["m", seat, label])
@@ -83,7 +94,7 @@ class Record:
         kind = entry[0]
         if kind == "l":
             s.log(entry[3], entry[1], entry[2])
-            return None
+            return (len(s.events) - 1, entry[4]) if len(entry) > 4 and entry[4] else None
         if kind != "a":
             return None
         n0 = len(s.events)
@@ -109,13 +120,14 @@ class Record:
     # --------------------------------------------------------------- json
     def to_dict(self, **extra):
         return {
-            "version": VERSION,
+            "version": VERSION if self.luck is not None else 2,
             "seed": self.seed,
             "seats": self.seats,
             "options": self.options,
             "meta": self.meta,
             "entries": self.entries,
             "reviews": self.reviews,
+            **({"luck": self.luck.to_dict()} if self.luck is not None else {}),
             **extra,
         }
 
@@ -127,16 +139,18 @@ class Record:
         if not isinstance(d, dict) or "seed" not in d or "seats" not in d:
             raise ValueError("not a Hexfield game file")
         v = d.get("version")
-        if v != VERSION:  # say which way it is off, so the player knows what would open it
+        if v not in READS:  # say which way it is off, so the player knows what would open it
             older = isinstance(v, int) and v < VERSION
             raise ValueError(
                 f"this game was saved by {'an older' if older else 'a newer'} version of Hexfield "
-                f"(save format {v}; this version reads format {VERSION}), so it can't be opened here"
+                f"(save format {v}; this version reads formats {READS[0]} to {VERSION}), so it can't be opened here"
             )
         seats = d["seats"]
         if not isinstance(seats, list) or not 2 <= len(seats) <= 6:
             raise ValueError("bad seat list")
-        rec = cls(d["seed"], seats, d.get("options"), d.get("meta"))
+        if v >= 3 and not isinstance(d.get("luck"), dict):
+            raise ValueError("this game file has lost its dice")
+        rec = cls(d["seed"], seats, d.get("options"), d.get("meta"), Luck(d["luck"]) if v >= 3 else None)
         rec.entries = list(d.get("entries", []))
         rec.reviews = list(d.get("reviews", []))
         return rec
@@ -147,7 +161,8 @@ class Record:
 
     def copy(self, upto=None):
         """An independent copy, cut after `upto` entries (for "play on from here")."""
-        rec = Record(self.seed, self.seats, self.options, dict(self.meta))
+        luck = Luck(self.luck.to_dict()) if self.luck is not None else None  # the same dice from here on
+        rec = Record(self.seed, self.seats, self.options, dict(self.meta), luck)
         n = len(self.entries) if upto is None else upto
         rec.entries = [list(e) for e in self.entries[:n]]
         rec.reviews = [dict(r) for r in self.reviews if r.get("at", 0) < n]

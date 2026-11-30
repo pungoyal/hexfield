@@ -251,7 +251,7 @@ export function render() {
   renderBank();
   renderEcon();
   renderReviews();
-  $("#seed").textContent = `seed ${S.seed}`;
+  $("#seed").textContent = S.seed ? `seed ${S.seed}` : ""; // the server sends it once the game is over
   // alone, undo is always there; in a shared game it appears while your last decision can still be taken back
   const shared = S.mode !== "solo";
   $("#btn-undo").hidden = !!session.replay || (shared && !S.can_undo);
@@ -305,8 +305,8 @@ export function wireUI() {
   // however the confirmation goes away (the pass curtain closes every dialog), the undo that asked gets its answer
   $("#dlg-takeback").addEventListener("close", () => { tbAnswer?.(false); tbAnswer = null; });
   $("#seed").onclick = () => {
-    if (!S) return;
-    navigator.clipboard?.writeText(String(S.seed)).then(() => toast("Seed copied", `Start a new game with seed ${S.seed} to replay this board and dice.`, "var(--muted)", 2600), () => {});
+    if (!S?.seed) return;
+    navigator.clipboard?.writeText(S.seed).then(() => toast("Seed copied", `Start a new game with seed ${S.seed} to play this board again.`, "var(--muted)", 2600), () => {});
   };
 
   const vh = $("#venturehand");

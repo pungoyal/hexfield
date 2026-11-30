@@ -87,7 +87,8 @@ h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
 .brand-sub { font-size: 11px; color: var(--muted); }
 .status { flex: 1; min-width: 0; display: flex; justify-content: center; }
 .top-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-.seed { font: 12px var(--mono); color: var(--faint); margin-right: 6px; cursor: copy; }
+/* a seed is up to 39 digits: the header shows its start, a click copies all of it */
+.seed { font: 12px var(--mono); color: var(--faint); margin-right: 6px; cursor: copy; display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .seed:hover { color: var(--muted); }
 
 /* ------------------------------------------------------------ buttons */

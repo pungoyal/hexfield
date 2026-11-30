@@ -10,8 +10,9 @@ Python with no dependencies, plus a plain HTML/CSS/JS client with no build step.
 * **A coach.** It gives hints for the current decision, scores every player, reviews each
   move you make and writes an end-of-game report. Statistics across games show where your
   points go.
-* **Fair hidden information.** The bots and the coach see only what a player at the table
-  could see.
+* **Fair dice, fair bots.** Every roll, steal and venture card is drawn from the system's
+  secure random source the moment it happens: nothing decides it in advance, so nobody
+  can work it out. The bots and the coach see only what a player at the table could see.
 * **Saves and replays.** Every game is saved as you play. Undo any decision, resume
   later, replay a game move by move, or play on from any position.
 * **Multiplayer.** Play pass-and-play on one screen, or online with one device each. The
@@ -32,7 +33,7 @@ just as well. Hexfield needs Python 3.11 or newer.
 hexfield -o 2                          # you + 2 bots
 hexfield -o 5                          # six players: the large board and the special building phase
 hexfield -l medium                     # easier bots (easy | medium | hard)
-hexfield --seed 1234 --seat 1          # replay the exact board and dice, you go first
+hexfield --seed 1234 --seat 1          # the same board and table again (new dice), you go first
 hexfield --dice balanced --layout beginner   # dealt dice, the fixed beginner map
 hexfield --fast                        # no pause between bot actions
 hexfield --no-review --no-reasoning    # play "blind"
@@ -113,7 +114,7 @@ before and after. Hints show the command to type, e.g. `→ t wool clay`.
 | `h` / `hint` | the engine's top 5 options for the current decision, with reasons |
 | `eval` | engine evaluation of every player, plus production (pips per resource) |
 | `review on/off`, `reason on/off` | post-move review / bot reasoning (bare `review` shows the setting) |
-| `undo` | take back your last decision, at any prompt. Dice and the deck stay the same, so you can try another line |
+| `undo` | take back your last decision, at any prompt. The dice, cards and steals already drawn stay the same, so you can try another line but not reroll |
 | `b`, `ids`, `log 30`, `stats`, `cost`, `help`, `q` | view and help commands |
 
 Hexes have fixed letters for the bandit, e.g. `F` or `F vera`. The letters never clash
@@ -124,14 +125,14 @@ prompt and a hex letter at the bandit prompt. At the discard prompt, card names 
 ## Saved games, replays and progress
 
 Every game is saved as you play, in `~/.hexfield/games` (set `HEXFIELD_HOME` to move it).
-A save stores the seed, the table and the list of decisions, so it stays valid when the
-bots change. Quit at any point and resume later, in the terminal or the browser, with your
+A save stores the seed (it deals the board), the table, the list of decisions and every
+die, steal and card drawn, so it stays valid when the bots change. Quit at any point and resume later, in the terminal or the browser, with your
 undo history intact.
 
 In the browser, **Games** (`Shift+G`) lists your saved games. **Replay** steps through a
 game move by move (`←` `→`; `[` `]` jump between your own decisions; `Space` plays). At
 each of your decisions it shows what you played, the coach's verdict and the engine's line.
-**All cards** turns every hand face up. **Play on from here** starts a new game from that
+**All cards** turns every hand face up once the game is over. **Play on from here** starts a new game from that
 position with the same board and dice, so you can find out where the other line would
 have gone. Games can be exported to a file and imported.
 
@@ -375,7 +376,7 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' ghcr.io/vaari-dev/hexfield |
   make offers to the bots, and bots make offers to you and to each other.
 * The first player to reach 10 fame **on their own turn** wins. Hidden landmarks count.
 
-Options (all off unless you ask, so an old seed still deals the same game):
+Options (all off unless you ask, so an old seed still deals the same board):
 
 * **5 or 6 players.** A large board of 30 hexes in rows of 3-4-5-6-5-4-3, with two
   badlands, 28 number tokens, 11 docks, 24 cards of each resource and a 34-card
@@ -405,9 +406,13 @@ Options (all off unless you ask, so an old seed still deals the same game):
   five biggest misses with the engine's preferred line.
 * **Across games.** `--stats` (or **Your progress** in the browser) shows accuracy over
   time and which kinds of decision cost you the most.
-* **Seeds.** The board, dice, venture deck and steals each use their own random
-  stream, so the same `--seed` replays the same board and dice even if you play
-  differently. Undo uses the same mechanism inside a game.
+* **Chance.** The seed deals the board and seats the table; every new game gets a fresh
+  128-bit one, so every fair board can come up. It is shown once the game is over:
+  `--seed` (or **Play this board again**) deals that board again, with new dice. The dice,
+  the venture deck and the steals are drawn from the system's secure random source as
+  they happen, each its own stream, and written into the save: a replay, an undo or **Play
+  on from here** gets the same ones again, and a different steal leaves the dice alone.
+  Older saves (format 2) drew them from the seed and still replay that way.
 
 ## How the bots think
 
@@ -494,7 +499,7 @@ hexfield/board.py       geometry (screen-coordinate vertices), board and dock ge
 hexfield/game.py        state, legal moves, transitions, great trail, rule options
 hexfield/ai.py          evaluation weights and styles, beam search, setup lookahead, trading
 hexfield/match.py       seating, trade resolution with counter-offers, headless games
-hexfield/record.py      a game as data: seed + decisions, replayed exactly
+hexfield/record.py      a game as data: seed + decisions + every chance outcome, replayed exactly
 hexfield/store.py       saved games on disk, statistics across games
 hexfield/backup.py      a Hexfield home as one .tar.gz, run before every deploy
 hexfield/render.py      ANSI board and panel
