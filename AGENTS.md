@@ -40,7 +40,11 @@ from them, it is on purpose:
   loopback port for local use and is never copied to the server.
 - The app's compose healthcheck is the deploy gate. Never add a curl loop to CI.
 - `backup` runs before the server on every `up`. Keep it: updates merge and deploy
-  themselves, so a manual backup step would be skipped.
+  themselves, so a manual backup step would be skipped. The deploy runs it on its own
+  (`run --rm --no-deps backup`) and then `up --no-deps hexfield`, because `up` alone stops the
+  old server before running its dependencies.
+- The rollback goes to the `*.good` files, kept only after a healthy release. An ssh exit
+  of 255 means the outcome is unknown: fail without rolling back.
 - A change to what is stored (accounts.db's schema, the saved-game format) must not break
   the release running now: the old server keeps serving while the new one starts, and a
   rolled-back image runs on whatever the new one wrote. Stop reading something in one
