@@ -36,8 +36,8 @@ export function effects(evs) {
       if (victim >= 0) flash($("#players").children[victim], "shake", 450);
     }
     if (e.kind === "award") toast(e.msg, "", pc(e.p ?? 0));
-    if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "#9c88e0");
-    if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "#e59cf2");
+    if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "var(--brass)");
+    if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
   }
 }
 
@@ -171,9 +171,9 @@ export function raiseToasts(force = false) {
 export function placeToasts() {
   const b = $("#toasts");
   b.style.inset = b.style.width = b.style.translate = "";
-  // beside or above an open dialog, never across it
+  // desktop trade/offer drawers leave the board visible, so keep toasts over the sea instead of the hand
   const dlg = [...document.querySelectorAll("dialog[open]")].at(-1);
-  if (dlg) {
+  if (dlg && !(dlg.matches(".trade, .botoffer") && innerWidth >= 900)) {
     const d = dlg.getBoundingClientRect();
     if (d.left >= 230) { b.style.inset = `auto auto 14px 10px`; b.style.width = `${Math.min(300, d.left - 20)}px`; b.style.translate = "none"; return; }
     // no room beside it: under it, or over it, wherever a toast fits (toast() holds them back otherwise)

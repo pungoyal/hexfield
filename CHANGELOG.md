@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* Browser UI: light cartographic theme (zero external fonts or assets) with a matte
+  woodblock island, round parchment number discs, an obsidian-ink fourth seat, and a
+  surveyor-pawn bandit. Live desktop turns hide the right rail until **Coach** / **Log**,
+  `H`, or a replay opens it alongside a position balance bar, board hint badges, and
+  verdict ticks on the replay scrubber.
+* Trade and offer dialogs dock beside the board on desktop (and as bottom sheets below
+  900px) so the island stays visible while negotiating; incoming offers note when your own
+  dock covers a requested card, and **Your progress** highlights your biggest leak.
+
 * Hosting: a deploy no longer takes the server down while the backup runs; the old server
   serves until the new one replaces it. A failed deploy goes back to the last release that
   turned healthy, and a dropped SSH connection rolls nothing back.

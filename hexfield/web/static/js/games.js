@@ -2,7 +2,8 @@
 // and pass-and-play.
 
 import { apply, enter, pump } from "./app.js";
-import { clearGlow, glowFor } from "./board.js";
+import { clearGlow, glowCompare } from "./board.js";
+import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { fmtWhen, replayStep, sparkPoints } from "./logic.js";
@@ -72,17 +73,21 @@ function progressHTML(st) {
   const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
   const recent = rated.slice(-5), before = rated.slice(-10, -5);
   const trend = recent.length && before.length ? mean(recent.map((g) => g.accuracy)) - mean(before.map((g) => g.accuracy)) : null;
-  const W = 640, H = 150;
-  const AX = 38; // room for the axis labels on the left
+  const W = 640, H = 160;
+  const AX = 42; // room for the axis labels on the left
   const pts = sparkPoints(rated.map((g) => g.accuracy), W - AX, H, 40, 100).map(([x, y]) => [x + AX, y]);
+  const targetY = sparkPoints([85], W, H, 40, 100)[0][1];
   const chart = rated.length < 2 ? "" : `<svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Accuracy in each of your last ${rated.length} games: ${rated.map((g) => Math.round(g.accuracy) + "%").join(", ")}">
       ${[50, 75, 100].map((v) => { const y = sparkPoints([v], W, H, 40, 100)[0][1]; return `<line class="grid" x1="${AX}" x2="${W}" y1="${y}" y2="${y}"/><text class="axis" x="4" y="${y + 3}">${v}%</text>`; }).join("")}
+      <line class="target" x1="${AX}" x2="${W}" y1="${targetY}" y2="${targetY}"/><text class="axis target-lbl" x="4" y="${targetY + 3}">85%</text>
       <polyline class="line" points="${pts.map((p) => p.join(",")).join(" ")}"/>
-      ${pts.map(([x, y], i) => `<circle class="${rated[i].won ? "won" : ""}" cx="${x}" cy="${y}" r="4"><title>${fmtWhen(rated[i].when)}: ${Math.round(rated[i].accuracy)}% accuracy, ${rated[i].won ? "won" : "lost"}</title></circle>`).join("")}
-    </svg><p class="muted spark-key">Accuracy per game, oldest to newest. Filled dots are wins.</p>`;
+      ${pts.map(([x, y], i) => `<circle class="${rated[i].won ? "won" : ""}" cx="${x}" cy="${y}" r="4.5"><title>${fmtWhen(rated[i].when)}: ${Math.round(rated[i].accuracy)}% accuracy, ${rated[i].won ? "won" : "lost"}</title></circle>`).join("")}
+    </svg><p class="muted spark-key">Accuracy per game, oldest to newest. Filled dots are wins · dashed line is 85% target.</p>`;
   const groups = Object.entries(st.groups).sort((a, b) => b[1].lost - a[1].lost);
   const top = Math.max(0.001, ...groups.map(([, t]) => t.lost));
-  const rows = groups.map(([k, t]) => `<tr><td>${esc(k)}</td><td class="num">${t.n}</td><td class="num">${Math.round(t.accuracy)}%</td>
+  const lead = groups[0];
+  const focus = lead && lead[1].lost >= 0.2 ? `<div class="coach-focus"><span class="cf-tag">Coach focus</span><p>Your biggest leak is <b>${esc(lead[0])}</b> — <b>${lead[1].lost.toFixed(1)}</b> fame given up across ${lead[1].n} decisions (${Math.round(lead[1].accuracy)}% accuracy, ${lead[1].per.toFixed(2)} each).</p></div>` : "";
+  const rows = groups.map(([k, t], idx) => `<tr class="${idx === 0 ? "top-leak" : ""}"><td>${esc(k)}${idx === 0 ? ` <span class="roi-tag">Top ROI</span>` : ""}</td><td class="num">${t.n}</td><td class="num">${Math.round(t.accuracy)}%</td>
       <td class="num">${t.per.toFixed(3)}</td><td class="num"><b>${t.lost.toFixed(1)}</b></td>
       <td class="bar-cell"><span class="bar"><i style="width:${(100 * t.lost) / top}%"></i></span></td></tr>`).join("");
   return `<div class="stat-tiles">
@@ -91,7 +96,7 @@ function progressHTML(st) {
       <div><b>${rated.length ? Math.round(mean(rated.map((g) => g.accuracy))) + "%" : "–"}</b><span>average accuracy</span></div>
       <div><b>${rated.length ? mean(rated.map((g) => g.lost)).toFixed(1) : "–"}</b><span>fame given up per game</span></div>
       ${trend === null ? "" : `<div><b class="${trend >= 0 ? "up" : "down"}">${trend >= 0 ? "+" : "−"}${Math.abs(trend).toFixed(0)}</b><span>last 5 games against the 5 before</span></div>`}
-    </div>${chart}
+    </div>${focus}${chart}
     ${rows ? `<h3>Where the points go</h3>
     <div class="table-scroll"><table class="info-table"><thead><tr><th>Kind of decision</th><th>Decisions</th><th>Accuracy</th><th>Lost each</th><th>Lost in all</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="muted">Lost = the fame your choices gave up against the engine's best line (1.00 is about one village), summed over your finished solo games. The top row is where practice pays most.</p>` : ""}`;
@@ -153,6 +158,7 @@ let live = null;      // the session to return to when the replay closes
 
 export async function openReplay(id, k = 0) {
   if (!session.replay) live = { gid: session.gid, tokens: session.tokens, seat: session.seat };
+  setStudy(false);
   stopPlaying();
   for (const d of $$("dialog[open]")) d.close();
   session.replay = { id, k, seat: null, reveal: false };
@@ -215,6 +221,7 @@ export function leaveReplay() {
   stopPlaying();
   session.replay = null;
   $("#replay-bar").hidden = true;
+  document.body.classList.remove("replaying");
   if (live) setSession(live.gid, live.tokens, live.seat);
   live = null;
   return true;
@@ -257,6 +264,10 @@ export function renderReplay() {
   slider.max = total;
   if (document.activeElement !== slider) slider.value = k;
   slider.setAttribute("aria-valuetext", `move ${k} of ${total}`);
+  const ticks = $("#rp-ticks");
+  if (ticks && total > 0) {
+    setHTML(ticks, (marks || []).map((m) => `<i class="tk ${m.verdict ? `v-${m.verdict}` : ""}" style="left:${((100 * m.k) / total).toFixed(2)}%"></i>`).join(""));
+  }
   $("#rp-pos").textContent = `move ${k} of ${total} · ${S.round ? `round ${S.round}` : "setup"}`;
   $("#rp-first").disabled = $("#rp-prev").disabled = k === 0;
   $("#rp-last").disabled = $("#rp-next").disabled = k === total;
@@ -284,14 +295,7 @@ export function renderReplay() {
     : `<div class="rp-decision"><p class="coach-note">${esc(who)} decision here</p><p><b>${esc(plain(decision.label)) || "a move"}</b> <span class="muted">(not reviewed)</span></p>
       <button class="btn ghost" id="rp-hint">What would the engine do?</button></div>`;
   if (setHTML(out, html)) out.dataset.replay = "1";
-  if (rv && els.glow) {
-    if (rv.best_action) glowFor(rv.best_action, true);
-    if (rv.action && JSON.stringify(rv.action) !== JSON.stringify(rv.best_action)) {
-      const before = els.glow.children.length;
-      glowFor(rv.action, true);
-      [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
-    }
-  }
+  if (rv && els.glow) glowCompare(rv.best_action, rv.action);
 }
 
 async function replayHint() {

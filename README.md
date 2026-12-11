@@ -44,10 +44,12 @@ hexfield --stats                       # accuracy across your finished games, an
 
 ## In the browser
 
-The browser client uses the same engine, bots and coach. It has an SVG board drawn as
-vector art (every hex is its own small landscape, and there are no image files), animated
-dice and production, a card tray, trade dialogs for the bank, docks and players, and a
-coach panel. Reloading the page resumes the game, and so does restarting the server.
+The browser client uses the same engine, bots and coach. It renders an SVG board as
+vector art (no image files or external webfonts), animated dice and production, a card
+tray, board-visible trade drawers for the bank, docks and players, and a collapsible
+**Coach** / **Log** study rail (open on demand, on `H`, or in replays, with a position
+balance bar on the board edge). Reloading the page resumes the game, and so does
+restarting the server.
 
 * **What you can do stands out.** On your move, everything you can press is drawn larger:
   the Roll button, the builds you can afford, a playable venture, the spots on the
@@ -146,8 +148,8 @@ trade offers, rangers).
 
 A new game can seat several humans, with bots in the other chairs (3 to 6 players in all).
 
-* **Pass and play**: one screen. It goes dark between players, and the next player
-  confirms before their cards show.
+* **Pass and play**: one screen. A privacy screen hides the board between players, and the
+  next player confirms before their cards show.
 * **Online**: one device each. Start the server with `hexfield-web --lan`, create the
   game and send the others the invite link from the lobby. Each seat has its own secret
   key, kept in that browser. A player only ever receives their own hand. Only the machine

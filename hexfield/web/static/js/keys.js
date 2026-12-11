@@ -2,7 +2,7 @@
 
 import { act, render, undo } from "./app.js";
 import { moveBandit, banditHits, targetsNow } from "./board.js";
-import { closeCoach } from "./coach.js";
+import { closeCoach, setStudy } from "./coach.js";
 import { toast } from "./effects.js";
 import { replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
@@ -227,11 +227,23 @@ export function onKey(e) {
     else if (G.mode) { G.mode = null; render(); }
     else if ($("#coach-out").children.length) closeCoach();
     else if ($("#recap").classList.contains("show")) $("#recap").classList.remove("show");
+    else if (document.body.classList.contains("study-open") && !session.replay) setStudy(false);
     else return;
     e.preventDefault();
     return;
   }
   if (label === "↵" && e.target.closest("button, a")) return;
   const el = keyTarget(document, label);
-  if (el) { e.preventDefault(); press(el); }
+  if (el) { e.preventDefault(); press(el); return; }
+  // exclude #coach-out so hidden hint Play buttons can't fire while .right is collapsed
+  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out"));
+  if (tucked) {
+    e.preventDefault();
+    const cb = tucked.querySelector("input[type=checkbox]");
+    press(tucked);
+    if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {
+      const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning", autoroll: "Auto-roll", "mute-offers": "No bot offers" }[cb.id];
+      toast(`${name}: ${cb.checked ? "on" : "off"}`, "", "var(--muted)", 1400);
+    }
+  }
 }

@@ -21,8 +21,20 @@ export function buildBoard() {
   resetTextCaches();
   resetKeyCaches();
   svg("defs", {}, board).innerHTML = boardDefs();
-  // waves over the whole stage, well past the viewBox, so the sea has no edge at any window shape
   svg("rect", { x: -3000, y: -3000, width: 6000, height: 6000, fill: "url(#waves)", "pointer-events": "none" }, board);
+  const gChart = svg("g", { class: "chart-lines", "pointer-events": "none" }, board);
+  const maxR = Math.max(box.w, box.h) * 0.56;
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 6) * i;
+    svg("line", {
+      class: "rhumb",
+      x1: f1(box.cx - Math.cos(a) * 1800), y1: f1(box.cy - Math.sin(a) * 1800),
+      x2: f1(box.cx + Math.cos(a) * 1800), y2: f1(box.cy + Math.sin(a) * 1800),
+    }, gChart);
+  }
+  for (const k of [0.82, 0.96, 1.12, 1.32]) {
+    svg("circle", { class: "bathy", cx: f1(box.cx), cy: f1(box.cy), r: f1(maxR * k) }, gChart);
+  }
 
   const hexPts = (cx, cy, k = 1) => hexPoints(cx, cy, R * k);
 
@@ -250,20 +262,41 @@ export function renderTargets() {
   }
 }
 
-export function glowFor(a, keep = false) {
+export function glowFor(a, keep = false, badge = "", badgeDy = 0) {
   if (!keep) clearGlow();
-  if (!a || a[0] === "macro") return;
+  if (!a || a[0] === "macro") return false;
   const g = els.glow;
+  let bx = null, by = null;
   if ((a[0] === "settle" || a[0] === "town") && B.vertices[a[1]]) {
     const p = B.vertices[a[1]];
-    svg("circle", { class: "glow-mark", cx: p.x, cy: p.y, r: 15 }, g);
+    svg("circle", { class: "glow-mark", cx: p.x, cy: p.y, r: 17 }, g);
+    bx = p.x; by = p.y - 26;
   } else if (a[0] === "trail" && B.edges[a[1]]) {
     const [p, q] = B.edges[a[1]].map((v) => B.vertices[v]);
     svg("line", { class: "glow-mark", x1: p.x, y1: p.y, x2: q.x, y2: q.y, "stroke-width": 9, "stroke-linecap": "round" }, g);
+    bx = (p.x + q.x) / 2; by = (p.y + q.y) / 2 - 18;
   } else if (a[0] === "bandit") {
     const h = B.hexes[a[1]];
     svg("polygon", { class: "glow-mark", points: els.hexPts(h.x, h.y, 0.88) }, g);
+    bx = h.x; by = h.y - 34;
   }
+  if (bx === null) return false;
+  if (badge) {
+    const bg = svg("g", { class: "glow-badge", transform: `translate(${f1(bx)} ${f1(by + badgeDy)})` }, g);
+    const w = 14 + badge.length * 6.5;
+    svg("rect", { x: -w / 2, y: -9, width: w, height: 18, rx: 9 }, bg);
+    const tx = svg("text", { y: 3.5 }, bg);
+    tx.textContent = badge;
+  }
+  return true;
+}
+export function glowCompare(best, mine) {
+  if (best) glowFor(best, true, "Best");
+  if (!mine || JSON.stringify(mine) === JSON.stringify(best)) return;
+  const sameSpot = best && mine[0] === best[0] && mine[1] === best[1];
+  const before = els.glow.children.length;
+  glowFor(mine, true, "Yours", sameSpot ? 20 : 0);
+  [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
 }
 export function clearGlow() { els.glow?.replaceChildren(); }
 
