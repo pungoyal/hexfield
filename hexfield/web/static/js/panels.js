@@ -326,7 +326,7 @@ export function renderEcon() {
       <span class="ec-ratio ${ratio < 4 ? "dock" : ""}">${ratio}:1</span></div>`;
   }).join("");
   setHTML($("#econ"), rows);
-  $("#econ-sum").textContent = `≈ ${(pr.total / 36).toFixed(1)} cards / roll`;
+  $("#econ-sum").textContent = `≈ ${(pr.total / 36).toFixed(1)} / roll`;
 }
 
 // ------------------------------------------------------------------ log

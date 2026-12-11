@@ -5,8 +5,8 @@ import { loadMe, openAccount, wireAccount } from "./account.js";
 import { installSprites } from "./art.js";
 import { buildBoard, clearGlow, glowFor, onBoardClick, onBoardHover, onBoardKey, renderPieces, renderTargets } from "./board.js";
 import {
-  closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, playHint, renderReviews,
-  selectOpt, showEval, showFullReview, showHint,
+  closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, playHint, renderEvalBar, renderReviews,
+  selectOpt, setStudy, showEval, showFullReview, showHint,
 } from "./coach.js";
 import {
   newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade, renderTrade,
@@ -251,6 +251,7 @@ export function render() {
   renderBank();
   renderEcon();
   renderReviews();
+  renderEvalBar();
   $("#seed").textContent = S.seed ? `seed ${S.seed}` : ""; // the server sends it once the game is over
   // alone, undo is always there; in a shared game it appears while your last decision can still be taken back
   const shared = S.mode !== "solo";
@@ -286,6 +287,15 @@ export function wireUI() {
   $("#btn-hint-tray").onclick = showHint;
   $("#btn-eval").onclick = showEval;
   $("#btn-review").onclick = showFullReview;
+  $("#btn-study").onclick = () => {
+    const open = document.body.classList.contains("study-open") && !document.body.classList.contains("study-log");
+    setStudy(!open, "coach");
+  };
+  $("#btn-log").onclick = () => {
+    const open = document.body.classList.contains("study-open") && document.body.classList.contains("study-log");
+    setStudy(!open, "log");
+  };
+  $("#btn-study-close").onclick = () => setStudy(false);
   $("#btn-undo").onclick = undo;
   for (const b of $$(".dlg-undo")) b.onclick = undo;
   $("#btn-stats").onclick = showStats;
@@ -340,9 +350,9 @@ export function wireUI() {
   const co = $("#coach-out");
   co.addEventListener("pointerover", (e) => {
     const li = e.target.closest(".opt");
-    if (li && e.pointerType === "mouse") glowSteps(optSteps(Number(li.dataset.i)));
+    if (li && e.pointerType === "mouse") glowSteps(optSteps(Number(li.dataset.i)), Number(li.dataset.i));
   });
-  co.addEventListener("pointerleave", () => (optSel !== null ? glowSteps(optSteps(optSel)) : clearGlow()));
+  co.addEventListener("pointerleave", () => (optSel !== null ? glowSteps(optSteps(optSel), optSel) : clearGlow()));
   co.addEventListener("focusin", (e) => { const li = e.target.closest(".opt"); if (li) selectOpt(li, false); });
   co.addEventListener("click", (e) => {
     if (e.target.closest(".co-x")) return closeCoach();

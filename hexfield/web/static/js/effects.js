@@ -36,8 +36,8 @@ export function effects(evs) {
       if (victim >= 0) flash($("#players").children[victim], "shake", 450);
     }
     if (e.kind === "award") toast(e.msg, "", pc(e.p ?? 0));
-    if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "#9c88e0");
-    if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "#e59cf2");
+    if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "var(--brass)");
+    if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
   }
 }
 

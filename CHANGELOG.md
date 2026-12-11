@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* Browser UI redesign (*Cartographer's Daylight Atlas*): light linen-and-ink visual
+  language with zero-byte system serif, sans and monospace typography, a matte woodblock
+  SVG island over a bathymetric sea-slate chart, flat circular paper number plaques, an
+  obsidian-ink fourth seat, and a surveyor-pawn bandit.
+* Dual-mode desktop workspace: live turns open in a distraction-free **Pure Table** layout
+  (no permanent right-hand sidebar); clicking **Coach** / **Log**, pressing `H`, or opening
+  a replay expands the **Deep Study** rail alongside a vertical multi-player evaluation
+  bar, numbered spatial board badges (`#1 Best`), and verdict ticks along the replay
+  scrubber.
+* Non-blocking trade drawers: bank/dock swaps and incoming offers dock on the right on
+  desktop (or rise as a bottom sheet on phones) so the board stays visible while
+  negotiating, and incoming offers remind you when your own dock is already available.
+* Progress ledger: **Your progress** now highlights your highest-ROI leak with a **Coach
+  focus** callout and an 85% accuracy target line.
+
 * Hosting: a deploy no longer takes the server down while the backup runs; the old server
   serves until the new one replaces it. A failed deploy goes back to the last release that
   turned healthy, and a dropped SSH connection rolls nothing back.

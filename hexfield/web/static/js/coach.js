@@ -5,9 +5,33 @@ import { clearGlow, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
 import { toast } from "./effects.js";
 import { setObvious } from "./keys.js";
-import { G, S, api, myDecision } from "./state.js";
-import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, scored, short, symbol, totalLost } from "./text.js";
-import { $, $$, VERDICT_COLORS, esc, pc, resIcon, sleep } from "./util.js";
+import { G, S, api, myDecision, session } from "./state.js";
+import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
+import { $, $$, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.js";
+
+// Dual-mode study rail: Pure Table hides .right on desktop; Study or Replay opens it cleanly.
+export function setStudy(open, focus = "coach") {
+  const on = !!open;
+  document.body.classList.toggle("study-open", on);
+  document.body.classList.toggle("study-log", on && focus === "log");
+  $("#btn-study")?.setAttribute("aria-pressed", String(on && focus !== "log"));
+  $("#btn-log")?.setAttribute("aria-pressed", String(on && focus === "log"));
+}
+
+// 12px vertical multi-player position balance stack on the board edge (visible in Study & Replay)
+export function renderEvalBar(rows = null) {
+  const bar = $("#eval-bar");
+  if (!bar || !S) return;
+  const list = rows
+    ? rows.map((r) => ({ p: r.p, v: Math.max(0.2, r.value) }))
+    : S.players.map((pl, p) => ({ p, v: Math.max(0.4, pl.fame + production(p).total / 18) }));
+  const sum = list.reduce((a, x) => a + x.v, 0) || 1;
+  const html = list.map((x) => {
+    const pct = (100 * x.v) / sum;
+    return `<i style="flex:${x.v.toFixed(2)};background:${pc(x.p)}" title="${esc(S.players[x.p].name)}: ${rows ? `${x.v.toFixed(2)} fame-eq` : `${S.players[x.p].fame} fame`} (${Math.round(pct)}%)"></i>`;
+  }).join("");
+  setHTML(bar, html);
+}
 
 // the coach panel answers one decision; it closes once the game moves on
 export const decisionKey = () => `${S.turn}|${S.phase}|${S.actor}|${S.ev_total}`;
@@ -32,6 +56,8 @@ export function renderReviews() {
   ol.dataset.sig = key;
   $("#btn-review").disabled = !revs.length;
   const real = scored(revs);
+  const lbl = $("#study-label");
+  if (lbl) lbl.textContent = real.length ? `Coach · ${accuracy(real)}%` : "Coach";
   if (!real.length) {
     ol.replaceChildren();
     $("#accuracy").innerHTML = `<p class="coach-empty">${S.review_on
@@ -79,6 +105,7 @@ export async function showHint() {
   if (!S) return;
   if (!myDecision() && !S.pending_offer) { toast("Hints are for your decisions", "Wait for your turn.", "var(--muted)", 2200); return; }
   if (S.pending_offer) return askCoachOffer();
+  setStudy(true, "coach");
   await coachPanel("Thinking…", async (out) => {
     const st = await api("hint");
     apply(st);
@@ -111,9 +138,9 @@ export const onScreen = (el) => { const r = el.getBoundingClientRect(); return r
 
 // the board spots a line would build on
 export let optSel = null;
-export function glowSteps(steps) {
+export function glowSteps(steps, rank = null) {
   clearGlow();
-  for (const a of steps || []) glowFor(a, true);
+  (steps || []).forEach((a, idx) => glowFor(a, true, idx === 0 && rank !== null ? (rank === 0 ? "#1 Best" : `#${rank + 1}`) : ""));
 }
 export function optSteps(i) { const o = $("#coach-out")._opts?.[i]; return o ? o.steps || [o.action] : null; }
 export function selectOpt(li, scroll) {
@@ -121,7 +148,7 @@ export function selectOpt(li, scroll) {
   optSel = li ? Number(li.dataset.i) : null;
   if (!li) return clearGlow();
   li.classList.add("sel");
-  glowSteps(optSteps(optSel));
+  glowSteps(optSteps(optSel), optSel);
   if (scroll && !onScreen($("#board"))) $(".board-wrap").scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
@@ -186,8 +213,10 @@ export async function askCoachOffer() {
 
 export async function showEval() {
   if (!S) return;
+  setStudy(true, "coach");
   await coachPanel("Evaluating…", async () => {
     const rows = (await api("eval")).eval.rows;
+    renderEvalBar(rows);
     const top = Math.max(1, ...rows.map((r) => r.value));
     return `<p class="coach-note">${CLOSE_COACH}Engine evaluation from your point of view, measured in fame. Pips = expected cards per 36 rolls.</p><div class="evals">${rows.map((r) => `
       <div class="ev-row" style="--pc:${pc(r.p)}"><b>${esc(S.players[r.p].name)}</b><span class="bar"><i style="width:${Math.max(2, (100 * r.value) / top)}%"></i></span><span>${r.value.toFixed(2)}</span>

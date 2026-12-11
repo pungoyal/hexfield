@@ -47,33 +47,33 @@ const pick = (rand, list) => list[Math.floor(rand() * list.length)];
 
 // ------------------------------------------------------------------ shared definitions
 const TERRAIN_BASE = {
-  timber: ["#3f9d63", "#2a7a4b", "#1a5735"],
-  clay: ["#e08a5c", "#c5643f", "#96422a"],
-  wool: ["#c2e584", "#9bd062", "#6fa942"],
-  grain: ["#f9dc7a", "#eabd3b", "#c2921d"],
-  stone: ["#b3bccb", "#8893a6", "#5f6a7e"],
-  badlands: ["#f1e2b6", "#dfc98f", "#bda36a"],
+  timber: ["#5d8c6c", "#4c7a5b", "#396146"],
+  clay: ["#d47f5c", "#c26b48", "#9c4f31"],
+  wool: ["#a7c67c", "#92b466", "#74964c"],
+  grain: ["#ebd275", "#dfb247", "#be922e"],
+  stone: ["#96a3ae", "#7d8b96", "#606e7a"],
+  badlands: ["#e7dec8", "#d8ccb2", "#bfb193"],
 };
 
 export function boardDefs() {
   const base = Object.entries(TERRAIN_BASE).map(([id, [hi, mid, lo]]) =>
-    `<radialGradient id="g-${id}" cx="36%" cy="26%" r="92%"><stop offset="0" stop-color="${hi}"/><stop offset=".55" stop-color="${mid}"/><stop offset="1" stop-color="${lo}"/></radialGradient>`).join("");
+    `<radialGradient id="g-${id}" cx="36%" cy="26%" r="92%"><stop offset="0" stop-color="${hi}"/><stop offset=".58" stop-color="${mid}"/><stop offset="1" stop-color="${lo}"/></radialGradient>`).join("");
   return `
     ${base}
     <clipPath id="hexclip"><polygon points="${hexPoints(0, 0, 59)}"/></clipPath>
-    <linearGradient id="rim" x1=".2" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient>
-    <radialGradient id="vignette" cx="50%" cy="46%" r="62%"><stop offset=".62" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></radialGradient>
-    <radialGradient id="g-sand" cx="50%" cy="40%" r="75%"><stop offset="0" stop-color="#f0dfae"/><stop offset="1" stop-color="#d2b77c"/></radialGradient>
-    <linearGradient id="g-bandit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a6070"/><stop offset=".45" stop-color="#2b2f39"/><stop offset="1" stop-color="#0d0f14"/></linearGradient>
-    <linearGradient id="g-mound" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#f3a77a"/><stop offset=".5" stop-color="#cf6a43"/><stop offset="1" stop-color="#8e3b24"/></linearGradient>
-    <linearGradient id="g-dune" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf0cc"/><stop offset="1" stop-color="#e3cd96"/></linearGradient>
-    <linearGradient id="g-wood-ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b98a56"/><stop offset="1" stop-color="#6e4a28"/></linearGradient>
-    <pattern id="waves" width="84" height="44" patternUnits="userSpaceOnUse">
-      <path d="M2 12q9-7 18 0t18 0" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M46 34q8-6 16 0t16 0" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="1.6" stroke-linecap="round"/>
-      <path d="M52 9q5-4 10 0" fill="none" stroke="#9fe0ff" stroke-opacity=".08" stroke-width="1.4" stroke-linecap="round"/>
+    <linearGradient id="rim" x1=".2" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#faf7f1" stop-opacity=".42"/><stop offset=".45" stop-color="#faf7f1" stop-opacity="0"/><stop offset=".6" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".22"/></linearGradient>
+    <radialGradient id="vignette" cx="50%" cy="46%" r="64%"><stop offset=".66" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".14"/></radialGradient>
+    <radialGradient id="g-sand" cx="50%" cy="40%" r="75%"><stop offset="0" stop-color="#efe6d2"/><stop offset="1" stop-color="#d8ccb2"/></radialGradient>
+    <linearGradient id="g-bandit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#484f4d"/><stop offset=".48" stop-color="#252b29"/><stop offset="1" stop-color="#121615"/></linearGradient>
+    <linearGradient id="g-mound" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#df9776"/><stop offset=".52" stop-color="#c26b48"/><stop offset="1" stop-color="#8b4228"/></linearGradient>
+    <linearGradient id="g-dune" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2e9d3"/><stop offset="1" stop-color="#d8c8a5"/></linearGradient>
+    <linearGradient id="g-wood-ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a8845c"/><stop offset="1" stop-color="#6e5034"/></linearGradient>
+    <pattern id="waves" width="96" height="96" patternUnits="userSpaceOnUse">
+      <path d="M96 0H0V96" fill="none" stroke="#2c444f" stroke-opacity=".07" stroke-width="1" stroke-dasharray="3 5"/>
+      <path d="M12 24q10-4 20 0t20 0" fill="none" stroke="#faf7f1" stroke-opacity=".14" stroke-width="1.2" stroke-linecap="round"/>
+      <path d="M54 72q9-3.5 18 0t18 0" fill="none" stroke="#faf7f1" stroke-opacity=".1" stroke-width="1.1" stroke-linecap="round"/>
     </pattern>
-    <pattern id="rows" width="5.5" height="5.5" patternUnits="userSpaceOnUse"><path d="M0 1.4h5.5" stroke="#a87a12" stroke-opacity=".5" stroke-width="1.5"/><path d="M0 3.4h5.5" stroke="#fff3b8" stroke-opacity=".4" stroke-width="1"/></pattern>
+    <pattern id="rows" width="5.5" height="5.5" patternUnits="userSpaceOnUse"><path d="M0 1.4h5.5" stroke="#997118" stroke-opacity=".35" stroke-width="1.4"/><path d="M0 3.4h5.5" stroke="#faf2d4" stroke-opacity=".35" stroke-width="1"/></pattern>
 
     <g id="t-pine">
       <ellipse cx="4.5" cy=".6" rx="8" ry="2.8" fill="#06200f" opacity=".42"/>
@@ -282,8 +282,8 @@ export function terrain(hex, index) {
   return `
     <polygon class="tile" points="${hexPoints(0, 0, 59)}" fill="url(#g-${res})"/>
     <g class="scene" clip-path="url(#hexclip)">${SCENES[res](rand)}<polygon points="${hexPoints(0, 0, 60)}" fill="url(#vignette)"/></g>
-    <polygon class="rim" points="${hexPoints(0, 0, 57.6)}" fill="none" stroke="url(#rim)" stroke-width="2.6" stroke-linejoin="round"/>
-    <polygon class="edge" points="${hexPoints(0, 0, 59)}" fill="none" stroke="#1b1408" stroke-opacity=".5" stroke-width="1.4" stroke-linejoin="round"/>
+    <polygon class="rim" points="${hexPoints(0, 0, 57.6)}" fill="none" stroke="url(#rim)" stroke-width="2.2" stroke-linejoin="round"/>
+    <polygon class="edge" points="${hexPoints(0, 0, 59)}" fill="none" stroke="#faf7f1" stroke-opacity=".75" stroke-width="2.2" stroke-linejoin="round"/>
     <polygon class="flash" points="${hexPoints(0, 0, 59)}"/>`;
 }
 
@@ -327,30 +327,28 @@ export function trailArt({ x1, y1, x2, y2 }) {
     <line class="low" ${off(-2.3)}/><line class="shine" ${off(2.1)}/>`;
 }
 
-// the bandit's camp: a plain dark tent, two eyes in the doorway
+// the bandit: a matte charcoal archival surveyor pawn silhouette with ivory rim
 export const BANDIT = `
-  <ellipse cx="1.5" cy="15.6" rx="15.5" ry="4" fill="#000" opacity=".42"/>
-  <path d="M0-14.5 14.2 14.4H-14.2z" fill="url(#g-bandit)" stroke="#07080b" stroke-width="1.5" stroke-linejoin="round"/>
-  <path d="M-9.6 8.6-2.6-6.2" fill="none" stroke="#aab2c4" stroke-width="1.4" stroke-linecap="round" opacity=".55"/>
-  <path d="M0-2.4 5.6 14.4H-5.6z" fill="#07080b" opacity=".9"/>
-  <circle class="eye" cx="-1.7" cy="7.2" r="1.15"/><circle class="eye" cx="1.7" cy="7.2" r="1.15"/>`;
+  <ellipse cx="1.5" cy="15.4" rx="13" ry="3.8" fill="#1b201e" opacity=".32"/>
+  <path d="M-11 14.2c1-6.5 3.6-12.5 5.4-16.2h11.2c1.8 3.7 4.4 9.7 5.4 16.2z" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.6" stroke-linejoin="round"/>
+  <ellipse cx="0" cy="14.2" rx="11.2" ry="2.6" fill="#1b201e" stroke="#faf7f1" stroke-width="1.2"/>
+  <circle cx="0" cy="-7.6" r="6.8" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.6"/>
+  <path d="M-2.6-9.6a3.4 3.4 0 0 1 3.6-1.8" fill="none" stroke="#d8ddd9" stroke-width="1.3" stroke-linecap="round" opacity=".55"/>`;
 
-// A number marker is a flat-topped paper plaque: the number in ink, and under it five dots
-// that fill with how often it is rolled. The two busiest numbers are heavier and warmer.
-const flatHex = (r) => Array.from({ length: 6 }, (_, i) => `${f1(Math.cos((Math.PI / 3) * i) * r)},${f1(Math.sin((Math.PI / 3) * i) * r)}`).join(" ");
-const PLAQUE = [flatHex(19), flatHex(18.4)];
+// A number marker is a flat circular chalk-ivory paper plaque: tabular ink numeral
+// above a five-dot probability gauge. 6 and 8 are heavier Seal Vermilion, zero glow.
 export function tokenArt(num, pips) {
-  let s = `<polygon class="t-shadow" points="${PLAQUE[0]}" transform="translate(0 2.6)"/><polygon class="disc" points="${PLAQUE[1]}"/>
-    <text y="-3.8">${num}</text>`;
-  for (let k = 0; k < 5; k++) s += `<circle class="pip ${k < pips ? "on" : ""}" cx="${f1((k - 2) * 4.6)}" cy="9" r="1.6"/>`;
+  let s = `<circle class="t-shadow" cy="2.2" r="19"/><circle class="disc" r="18.6"/>
+    <text y="-3.2">${num}</text>`;
+  for (let k = 0; k < 5; k++) s += `<circle class="pip ${k < pips ? "on" : ""}" cx="${f1((k - 2) * 4.5)}" cy="9.2" r="1.55"/>`;
   return s;
 }
 
 export function dockBadge(kind) {
   const inner = kind === "any"
-    ? `<text class="rate big" y="4.6">3:1</text><text class="any" y="-6.4">any</text>`
+    ? `<text class="rate big" y="4.2">3:1</text><text class="any" y="-6.6">any</text>`
     : `<use href="#a-${kind}" x="-9.5" y="-15.5" width="19" height="19"/><text class="rate" y="12.4">2:1</text>`;
-  return `<circle class="pb-shadow" cy="2.4" r="19.4"/><circle class="pb-wood" r="19"/><circle class="pb-face" r="15.4"/>${inner}`;
+  return `<circle class="pb-shadow" cy="2.2" r="19.2"/><circle class="pb-wood" r="18.8"/><circle class="pb-face" r="15.8"/>${inner}`;
 }
 
 // ------------------------------------------------------------------ card emblems

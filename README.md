@@ -44,10 +44,22 @@ hexfield --stats                       # accuracy across your finished games, an
 
 ## In the browser
 
-The browser client uses the same engine, bots and coach. It has an SVG board drawn as
-vector art (every hex is its own small landscape, and there are no image files), animated
-dice and production, a card tray, trade dialogs for the bank, docks and players, and a
-coach panel. Reloading the page resumes the game, and so does restarting the server.
+The browser client uses the same engine, bots and coach. It uses a light cartographic
+theme (*Cartographer's Daylight Atlas*) with zero external assets or webfonts, a matte
+woodblock SVG board (every hex is its own small landscape, and there are no image files),
+animated dice and production, a card tray, non-blocking trade drawers for the bank, docks
+and players, and a dual-mode Deep Study coach rail. Reloading the page resumes the game,
+and so does restarting the server.
+
+* **Pure Table in play, Deep Study on demand.** During live turns on desktop the island
+  owns the stage with no permanent right-hand sidebar; a compact **Coach** pill in the top
+  bar tracks your live accuracy and opens the **Deep Study** rail (hints, move reviews,
+  game log and settings) along with a vertical position-balance bar on the board's edge
+  whenever you click it, press `H`, or step into a replay.
+* **Non-blocking trade drawers.** Bank trades, player offers and incoming counter-offers
+  slide in along the right edge on desktop (or as a bottom sheet on phones) so the island
+  stays visible while you weigh the deal, previewing your post-trade hand, unlocked builds,
+  dock alternatives and the coach's verdict.
 
 * **What you can do stands out.** On your move, everything you can press is drawn larger:
   the Roll button, the builds you can afford, a playable venture, the spots on the

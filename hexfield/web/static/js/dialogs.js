@@ -104,6 +104,13 @@ export function openBotOffer() {
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
+  // if you already have a 2:1 or 3:1 dock covering the cards they ask for, remind you of your own rate
+  const alt = $("#bo-alt");
+  if (alt) {
+    const docks = RES.map((r, i) => S.ratios[i] < 4 && S.hand[i] >= S.ratios[i] ? `${S.ratios[i]}:1 ${r} dock` : null).filter(Boolean);
+    alt.hidden = !docks.length;
+    alt.innerHTML = docks.length ? `<span>⚓ On your turn, you already have a <b>${esc(docks[0])}</b> available.</span>` : "";
+  }
   $("#bo-note").textContent = po.note || (S.mode === "online" ? "No answer within 30 seconds counts as a decline." : "");
   if (fresh) { counter.on = false; counter.give = po.get.slice(); counter.get = po.give.slice(); }
   $("#bo-counter-btn").hidden = po.counters_left <= 0;

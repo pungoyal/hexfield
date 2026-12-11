@@ -2,7 +2,7 @@
 
 import { act, render, undo } from "./app.js";
 import { moveBandit, banditHits, targetsNow } from "./board.js";
-import { closeCoach } from "./coach.js";
+import { closeCoach, setStudy } from "./coach.js";
 import { toast } from "./effects.js";
 import { replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
@@ -227,11 +227,19 @@ export function onKey(e) {
     else if (G.mode) { G.mode = null; render(); }
     else if ($("#coach-out").children.length) closeCoach();
     else if ($("#recap").classList.contains("show")) $("#recap").classList.remove("show");
+    else if (document.body.classList.contains("study-open") && !session.replay) setStudy(false);
     else return;
     e.preventDefault();
     return;
   }
   if (label === "↵" && e.target.closest("button, a")) return;
   const el = keyTarget(document, label);
-  if (el) { e.preventDefault(); press(el); }
+  if (el) { e.preventDefault(); press(el); return; }
+  // shortcuts inside the collapsible Deep Study rail work from Pure Table too
+  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled);
+  if (tucked) {
+    e.preventDefault();
+    if (["btn-hint", "btn-eval", "btn-review"].includes(tucked.id)) setStudy(true, "coach");
+    press(tucked);
+  }
 }
