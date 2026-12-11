@@ -85,9 +85,9 @@ body.replaying :is(#btn-study-close, #btn-study, #btn-log) { display: none; }
 
 .board-wrap {
   grid-area: board; position: relative; min-height: 0; min-width: 0; overflow: hidden;
-  border-radius: 14px; border: 1px solid #96aeb8;
-  background: radial-gradient(115% 95% at 50% 45%, #c9dae0 0%, #aec5ce 52%, #94b0bc 100%);
-  box-shadow: inset 0 0 60px rgb(34 58 68 / .16), var(--shadow);
+  border-radius: 14px; border: 1px solid #7ca0b0;
+  background: radial-gradient(115% 95% at 50% 45%, #b8d6e2 0%, #93bace 54%, #76a1b8 100%);
+  box-shadow: inset 0 0 64px rgb(22 52 68 / .18), var(--shadow);
 }
 .tray { grid-area: tray; }
 .left, .right, .coach, .log-card, .tray, .actions { min-width: 0; }
@@ -261,11 +261,11 @@ svg.ri { fill: var(--rc); }
 
 .coast { pointer-events: none; }
 .coast polygon { stroke-linejoin: round; }
-.coast .shelf { opacity: .28; } .coast .shelf polygon { fill: #b8cdd4; stroke: #b8cdd4; stroke-width: 18; }
-.coast .shallow { opacity: .45; } .coast .shallow polygon { fill: #d0dfe4; stroke: #d0dfe4; stroke-width: 10; }
-.coast .foam { opacity: .7; } .coast .foam polygon { fill: #f5f1e7; stroke: #f5f1e7; stroke-width: 6; }
-.coast .beach polygon { fill: #e8dec8; stroke: #d4c6a8; stroke-width: 5; }
-.coast .sand { opacity: .65; } .coast .sand polygon { fill: #dfd2b6; stroke: #dfd2b6; stroke-width: 3; }
+.coast .shelf { opacity: .34; } .coast .shelf polygon { fill: #8fb8c9; stroke: #8fb8c9; stroke-width: 18; }
+.coast .shallow { opacity: .52; } .coast .shallow polygon { fill: #bce0ea; stroke: #bce0ea; stroke-width: 10; }
+.coast .foam { opacity: .78; } .coast .foam polygon { fill: #f7f4ec; stroke: #f7f4ec; stroke-width: 6; }
+.coast .beach polygon { fill: #eadcc0; stroke: #d4c09b; stroke-width: 5; }
+.coast .sand { opacity: .7; } .coast .sand polygon { fill: #e0ceaa; stroke: #e0ceaa; stroke-width: 3; }
 
 .tile-shade { fill: #28363b; opacity: .22; pointer-events: none; }
 .tile-shade polygon { stroke: #28363b; stroke-width: 2.5; stroke-linejoin: round; }
@@ -559,7 +559,7 @@ body:is(.study-open, .replaying) .dice { right: 28px; }
 }
 .rcard .n { position: absolute; top: -7px; right: -7px; z-index: 2; min-width: 23px; height: 23px; border-radius: 999px; display: grid; place-items: center; background: var(--text); color: #fffbf7; border: 2px solid var(--panel); font: 800 12px var(--mono); padding: 0 4px; }
 .rcard .lbl { position: absolute; bottom: 2.5px; font-size: 9px; font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: .05em; }
-.rcard.zero { opacity: .48; filter: saturate(.22); background: var(--bg-2); border-color: var(--line); box-shadow: none; }
+.rcard.zero { opacity: .6; filter: saturate(.45); background: var(--bg-2); border-color: var(--line); box-shadow: none; }
 .rcard.zero .n { background: #5e6560; color: var(--panel); }
 .rcard.bump { animation: bump .45s ease-out; }
 @keyframes bump { 35% { translate: 0 -8px; } }
