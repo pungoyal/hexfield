@@ -63,7 +63,7 @@ async function playUntil(p, done, moves = 400) {
   throw new Error(`${step}: the game did not get there`);
 }
 
-const page = await launch(URL);
+let page = await launch(URL);
 let guest = null, phone = null;
 try {
   await page.eval(`localStorage.clear(); localStorage.setItem("hexfield.speed", '"fast"')`);
@@ -225,6 +225,11 @@ try {
   await page.waitFor(`document.querySelectorAll("#players .player").length === 6`, 8000, "six player panels");
   await playUntil(page, (s) => s.turn >= 8);
   if (SHOTS) await page.screenshot(`${SHOTS}/six.png`);
+  // close the desktop tab before opening the phone on the same solo game so two tabs don't race auto-roll
+  step = "page errors";
+  check(page.errors.length === 0, page.errors.join(" | "));
+  await page.close();
+  page = null;
 
   // a phone: the whole game on one screen (bar, the others, the board, your cards, the big button)
   step = "phone";
@@ -246,16 +251,14 @@ try {
   check(await phone.eval(`getComputedStyle(document.querySelector("#players .p-race")).display !== "none"`), "a tap does not open the player cards");
   check(phone.errors.length === 0, "phone page errors: " + phone.errors.join(" | "));
 
-  step = "page errors";
-  check(page.errors.length === 0, page.errors.join(" | "));
   console.log("ok: solo, hint, reload, saved games, replay, pass and play, take-backs, online, no bot offers, six players, phone");
 } catch (e) {
   console.error("FAILED " + e.message);
-  if (page.errors.length) console.error("page errors: " + page.errors.join(" | "));
-  if (SHOTS) await page.screenshot(`${SHOTS}/failed.png`).catch(() => {});
+  if (page && page.errors.length) console.error("page errors: " + page.errors.join(" | "));
+  if (SHOTS && page) await page.screenshot(`${SHOTS}/failed.png`).catch(() => {});
   process.exitCode = 1;
 } finally {
   if (guest) await guest.close();
   if (phone) await phone.close();
-  await page.close();
+  if (page) await page.close();
 }

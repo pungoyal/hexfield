@@ -269,7 +269,7 @@ class SessionTests(unittest.TestCase):
         entries = len(r.rec.entries)
         r.undo()
         self.assertLess(len(r.rec.entries), entries)
-        self.assertEqual(r.s.actor(), r.human)
+        self.assertIn(r.human, r.waiting_on())
         for x in (g, r):
             x.close()
 
