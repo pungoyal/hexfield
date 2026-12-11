@@ -3,7 +3,7 @@
 
 import { loadMe, openAccount, wireAccount } from "./account.js";
 import { installSprites } from "./art.js";
-import { buildBoard, clearGlow, glowFor, onBoardClick, onBoardHover, onBoardKey, renderPieces, renderTargets } from "./board.js";
+import { buildBoard, clearGlow, glowCompare, glowFor, onBoardClick, onBoardHover, onBoardKey, renderPieces, renderTargets } from "./board.js";
 import {
   closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, playHint, renderEvalBar, renderReviews,
   selectOpt, setStudy, showEval, showFullReview, showHint,
@@ -19,7 +19,7 @@ import {
   appendLog, pinLog, renderActions, renderBank, renderDice, renderEcon, renderHand, renderPlayers,
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
-import { B, G, S, api, awaited, building, can, els, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
+import { B, G, S, api, awaited, building, can, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
 import { human } from "./text.js";
 import { $, $$, VENTURES, SPEEDS, save, sleep } from "./util.js";
 
@@ -376,16 +376,7 @@ export function wireUI() {
   $("#reviews").addEventListener("pointerover", (e) => {
     const li = e.target.closest(".rev");
     clearGlow();
-    if (!li) return;
-    const best = li.dataset.b ? JSON.parse(li.dataset.b) : null;
-    const mine = li.dataset.a ? JSON.parse(li.dataset.a) : null;
-    if (best) glowFor(best, true, "Best");
-    if (mine && li.dataset.a !== li.dataset.b) {
-      const sameSpot = best && mine[0] === best[0] && mine[1] === best[1];
-      const before = els.glow.children.length;
-      glowFor(mine, true, "Yours", sameSpot ? 20 : 0);
-      [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
-    }
+    if (li) glowCompare(li.dataset.b ? JSON.parse(li.dataset.b) : null, li.dataset.a ? JSON.parse(li.dataset.a) : null);
   });
   $("#reviews").addEventListener("pointerleave", clearGlow);
 

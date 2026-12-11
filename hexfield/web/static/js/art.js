@@ -327,7 +327,6 @@ export function trailArt({ x1, y1, x2, y2 }) {
     <line class="low" ${off(-2.3)}/><line class="shine" ${off(2.1)}/>`;
 }
 
-// the bandit: a matte charcoal archival surveyor pawn silhouette with ivory rim
 export const BANDIT = `
   <ellipse cx="1.5" cy="15.4" rx="13" ry="3.8" fill="#1b201e" opacity=".32"/>
   <path d="M-11 14.2c1-6.5 3.6-12.5 5.4-16.2h11.2c1.8 3.7 4.4 9.7 5.4 16.2z" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.6" stroke-linejoin="round"/>
@@ -335,8 +334,6 @@ export const BANDIT = `
   <circle cx="0" cy="-7.6" r="6.8" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.6"/>
   <path d="M-2.6-9.6a3.4 3.4 0 0 1 3.6-1.8" fill="none" stroke="#d8ddd9" stroke-width="1.3" stroke-linecap="round" opacity=".55"/>`;
 
-// A number marker is a flat circular chalk-ivory paper plaque: tabular ink numeral
-// above a five-dot probability gauge. 6 and 8 are heavier Seal Vermilion, zero glow.
 export function tokenArt(num, pips) {
   let s = `<circle class="t-shadow" cy="2.2" r="19"/><circle class="disc" r="18.6"/>
     <text y="-3.2">${num}</text>`;

@@ -235,12 +235,10 @@ export function onKey(e) {
   if (label === "↵" && e.target.closest("button, a")) return;
   const el = keyTarget(document, label);
   if (el) { e.preventDefault(); press(el); return; }
-  // shortcuts inside the collapsible Deep Study rail work from Pure Table too
-  // (never fire hidden hint Play buttons inside #coach-out when the rail is closed)
+  // exclude #coach-out so hidden hint Play buttons can't fire while .right is collapsed
   const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out"));
   if (tucked) {
     e.preventDefault();
-    if (["btn-hint", "btn-eval"].includes(tucked.id)) setStudy(true, "coach");
     const cb = tucked.querySelector("input[type=checkbox]");
     press(tucked);
     if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {

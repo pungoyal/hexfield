@@ -2,7 +2,7 @@
 // and pass-and-play.
 
 import { apply, enter, pump } from "./app.js";
-import { clearGlow, glowFor } from "./board.js";
+import { clearGlow, glowCompare } from "./board.js";
 import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
@@ -295,15 +295,7 @@ export function renderReplay() {
     : `<div class="rp-decision"><p class="coach-note">${esc(who)} decision here</p><p><b>${esc(plain(decision.label)) || "a move"}</b> <span class="muted">(not reviewed)</span></p>
       <button class="btn ghost" id="rp-hint">What would the engine do?</button></div>`;
   if (setHTML(out, html)) out.dataset.replay = "1";
-  if (rv && els.glow) {
-    if (rv.best_action) glowFor(rv.best_action, true, "Best");
-    if (rv.action && JSON.stringify(rv.action) !== JSON.stringify(rv.best_action)) {
-      const sameSpot = rv.best_action && rv.action[0] === rv.best_action[0] && rv.action[1] === rv.best_action[1];
-      const before = els.glow.children.length;
-      glowFor(rv.action, true, "Yours", sameSpot ? 20 : 0);
-      [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
-    }
-  }
+  if (rv && els.glow) glowCompare(rv.best_action, rv.action);
 }
 
 async function replayHint() {

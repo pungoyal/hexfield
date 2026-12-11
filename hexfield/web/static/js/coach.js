@@ -9,7 +9,6 @@ import { G, S, api, myDecision, session } from "./state.js";
 import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
 import { $, $$, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.js";
 
-// Dual-mode study rail: Pure Table hides .right on desktop; Study or Replay opens it cleanly.
 export function setStudy(open, focus = "coach") {
   const on = !!open;
   document.body.classList.toggle("study-open", on);
@@ -19,8 +18,7 @@ export function setStudy(open, focus = "coach") {
   if (!on && !session.replay) closeCoach();
 }
 
-// 10px vertical multi-player position balance stack on the board edge (visible in Study & Replay).
-// Caches exact engine eval rows for the current decision so background renders don't overwrite them.
+// cache engine eval per decision so background renders don't overwrite it with the heuristic
 let evalCache = { key: null, rows: null };
 export function renderEvalBar(rows = null) {
   const bar = $("#eval-bar");
@@ -44,7 +42,7 @@ export function renderEvalBar(rows = null) {
 }
 
 // the coach panel answers one decision; it closes once the game moves on
-export const decisionKey = () => `${S.turn}|${S.phase}|${S.actor}|${S.ev_total}`;
+export const decisionKey = () => `${S.gid}|${S.turn}|${S.phase}|${S.actor}|${S.ev_total}`;
 export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; clearGlow(); }
 
 // ------------------------------------------------------------------ coach

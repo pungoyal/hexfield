@@ -2,21 +2,14 @@
 
 ## Unreleased
 
-* Browser UI redesign (*Cartographer's Daylight Atlas*): light linen-and-ink visual
-  language with zero-byte system serif, sans and monospace typography, a matte woodblock
-  SVG island over a bathymetric sea-slate chart, flat circular paper number plaques, an
-  obsidian-ink fourth seat, and a surveyor-pawn bandit.
-* Dual-mode desktop workspace: live turns open in a distraction-free **Pure Table** layout
-  (no permanent right-hand sidebar); clicking **Coach** / **Log**, pressing `H`, or opening
-  a replay expands the **Deep Study** rail alongside a vertical multi-player evaluation
-  bar, numbered spatial board badges (`#1 Best`), and verdict ticks along the replay
-  scrubber.
-* Board-visible trade drawers: bank/dock swaps and incoming offers slide in along the
-  right edge on desktop (or rise as a bottom sheet on smaller screens) so the board stays
-  visible while negotiating, and incoming offers remind you when your own dock is already
-  available.
-* Progress ledger: **Your progress** now highlights your highest-ROI leak with a **Coach
-  focus** callout and an 85% accuracy target line.
+* Browser UI: light cartographic theme (zero external fonts or assets) with a matte
+  woodblock island, round parchment number discs, an obsidian-ink fourth seat, and a
+  surveyor-pawn bandit. Live desktop turns hide the right rail until **Coach** / **Log**,
+  `H`, or a replay opens it alongside a position balance bar, board hint badges, and
+  verdict ticks on the replay scrubber.
+* Trade and offer dialogs dock beside the board on desktop (and as bottom sheets below
+  900px) so the island stays visible while negotiating; incoming offers note when your own
+  dock covers a requested card, and **Your progress** highlights your biggest leak.
 
 * Hosting: a deploy no longer takes the server down while the backup runs; the old server
   serves until the new one replaces it. A failed deploy goes back to the last release that

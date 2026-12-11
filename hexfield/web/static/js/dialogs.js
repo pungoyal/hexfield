@@ -104,7 +104,6 @@ export function openBotOffer() {
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
-  // if you already have a 2:1 or 3:1 dock covering a card they ask for (and the bank has what they offer), remind you
   const alt = $("#bo-alt");
   if (alt) {
     const bankHas = po.give.some((n, j) => n > 0 && S.bank[j] > 0);

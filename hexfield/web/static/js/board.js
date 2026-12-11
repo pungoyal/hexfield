@@ -21,7 +21,6 @@ export function buildBoard() {
   resetTextCaches();
   resetKeyCaches();
   svg("defs", {}, board).innerHTML = boardDefs();
-  // archival nautical chart: subtle grid, compass rhumb lines, and bathymetric contour rings
   svg("rect", { x: -3000, y: -3000, width: 6000, height: 6000, fill: "url(#waves)", "pointer-events": "none" }, board);
   const gChart = svg("g", { class: "chart-lines", "pointer-events": "none" }, board);
   const maxR = Math.max(box.w, box.h) * 0.56;
@@ -290,6 +289,14 @@ export function glowFor(a, keep = false, badge = "", badgeDy = 0) {
     tx.textContent = badge;
   }
   return true;
+}
+export function glowCompare(best, mine) {
+  if (best) glowFor(best, true, "Best");
+  if (!mine || JSON.stringify(mine) === JSON.stringify(best)) return;
+  const sameSpot = best && mine[0] === best[0] && mine[1] === best[1];
+  const before = els.glow.children.length;
+  glowFor(mine, true, "Yours", sameSpot ? 20 : 0);
+  [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
 }
 export function clearGlow() { els.glow?.replaceChildren(); }
 
