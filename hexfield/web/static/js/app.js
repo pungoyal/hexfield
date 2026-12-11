@@ -8,10 +8,10 @@ import {
   selectOpt, setStudy, showEval, showFullReview, showHint,
 } from "./coach.js";
 import {
-  newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade, renderTrade,
-  showGameOver, showHelp, showStats, syncNewGame,
+  clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
+  renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
 } from "./dialogs.js";
-import { effects, handGains, modal, recapTurn, toast } from "./effects.js";
+import { effects, handGains, isWideCockpit, modal, passivateTrade, recapTurn, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
 import { decorateKeys, onKey, renderKeys } from "./keys.js";
 import {
@@ -102,6 +102,7 @@ export function enter(st) {
   $("#coach-out").replaceChildren();
   $("#toasts").replaceChildren(); // verdicts and news of the game you just left
   $("#recap").classList.remove("show");
+  for (const id of ["#dlg-discard", "#dlg-botoffer", "#dlg-pick"]) { const d = $(id); if (d?.open) d.close(); }
   buildBoard();
   apply(st, true);
 }
@@ -233,11 +234,27 @@ export function render() {
   const owe = myDecision() && S.phase === "discard" && S.discard_owed > 0;
   $("#btn-discard").hidden = !owe;
   $("#btn-answer").hidden = !S.pending_offer;
+  if (!owe && $("#dlg-discard").open) $("#dlg-discard").close();
+  if ($("#dlg-pick").open && (!(myDecision() && S.phase === "main") || S.venture_played)) $("#dlg-pick").close();
   if (!G.busy && !G.pumping) {
     if (owe && !$("#dlg-discard").open) queueMicrotask(openDiscard);
     if (!session.replay && (S.pending_offer || $("#dlg-botoffer").open)) queueMicrotask(openBotOffer);
   }
-  if ($("#dlg-trade").open) renderTrade();
+  const td = $("#dlg-trade");
+  const liveTable = !session.replay && !S.lobby && S.phase !== "game_over";
+  document.body.classList.toggle("in-lobby", !liveTable);
+  if (isWideCockpit() && td.closest("#desk-slot")) {
+    if (liveTable) {
+      if (!td.open) { td.classList.add("docked-passive"); td.show(); }
+      if (!(myDecision() && S.phase === "main")) {
+        if (!td.classList.contains("docked-passive")) passivateTrade();
+        if (trade.give.some(Boolean) || trade.want.some(Boolean) || trade.replies) clearOffer();
+      }
+    } else if (td.open) {
+      td.close();
+    }
+  }
+  if (td.open) renderTrade();
   renderPieces();
   renderTargets();
   renderKeys();
@@ -285,8 +302,10 @@ export function wireUI() {
   $("#btn-hint-tray").onclick = showHint;
   $("#btn-eval").onclick = showEval;
   $("#btn-review").onclick = showFullReview;
+  wireCockpit(() => { if (S && B) render(); });
   $("#btn-study").onclick = () => {
     if (session.replay) return;
+    if (isWideCockpit()) { showEval(); return; }
     const open = document.body.classList.contains("study-open") && !document.body.classList.contains("study-log");
     setStudy(!open, "coach");
   };
@@ -515,8 +534,11 @@ export async function undo() {
     apply(st);
     G.reviewsSeen = S.reviews.length;
     G.overShown = null; // undoing out of a finished game: show the result again if it ends again
-    // stepped back to before you could trade (say, before the roll): the trade dialog has nothing to offer
-    if ($("#dlg-trade").open && !(myDecision() && S.phase === "main")) $("#dlg-trade").close();
+    // stepped back to before you could trade (say, before the roll): unfocus docked desk or close modal
+    if ($("#dlg-trade").open && !(myDecision() && S.phase === "main")) {
+      if ($("#dlg-trade").closest("#desk-slot")) passivateTrade();
+      else $("#dlg-trade").close();
+    }
     if (S.takeback) toast("Asked the others", `They decide whether you may take back: ${human(S.takeback.label)}`, "var(--muted)", 3600);
     else toast(`Undid: ${st.undone ? human(st.undone) : "your last decision"}`, "Same dice, different choices.", "var(--muted)", 2600);
   } catch (e) {

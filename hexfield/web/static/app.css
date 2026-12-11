@@ -526,7 +526,7 @@ body:is(.study-open, .replaying) .dice { right: 28px; }
 .vd-blunder { color: var(--worst); }
 
 .log-card { flex: 1 1 0; min-height: 96px; display: flex; flex-direction: column; }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (max-width: 1679px) {
   body.study-log:not(.replaying) .coach { max-height: 36%; }
   body.study-log:not(.replaying) .log-card { flex: 2 1 0; }
 }
@@ -1028,10 +1028,65 @@ body.marks .piece .seat-mark { display: block; }
 .board [role="button"]:focus { outline: none; }
 .board [role="button"]:focus-visible .ring, .board [role="button"]:focus-visible .vis, .board polygon[role="button"]:focus-visible { stroke: var(--coach); stroke-width: 3.5; opacity: 1; }
 
-@media (min-width: 1760px) {
+@media (min-width: 1680px) {
+  .app, body:is(.study-open, .replaying) .app {
+    grid-template-columns: clamp(280px, 16vw, 336px) minmax(0, 1fr) clamp(416px, 23vw, 476px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "top top top"
+      "left board right"
+      "left tray right";
+    gap: 12px 14px;
+    padding: 10px 16px 14px;
+  }
+  .right { display: flex !important; }
+  .eval-bar { display: flex; }
+  .study-bar, #btn-log, #btn-trade, #btn-discard, #btn-answer { display: none !important; }
+  .left .log-card { flex: 1 1 0; min-height: 140px; }
+  .tray { max-width: 1120px; width: 100%; justify-self: center; }
+
+  .desk-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; }
+  body:is(.replaying, .in-lobby) .desk-slot, .desk-slot:not(:has(dialog[open])) { display: none; }
+  .desk-slot dialog { transition: none; translate: none; }
+  .desk-slot dialog[open] {
+    position: static; inset: auto; width: 100%; max-width: none; max-height: 100%;
+    margin: 0; padding: 10px 12px; overflow: auto; scrollbar-width: thin;
+    border-radius: var(--radius); border: 1px solid var(--line);
+    background: var(--panel); box-shadow: 0 1px 3px rgb(27 32 30 / .04);
+  }
+  .desk-slot dialog[open]::backdrop { display: none; }
+  .desk-slot:has(#dlg-botoffer[open], #dlg-discard[open], #dlg-pick[open]) #dlg-trade { display: none; }
+  .desk-slot #dlg-trade.docked-passive .dlg-head form,
+  .desk-slot #dlg-trade.docked-passive .dlg-undo { display: none; }
+  .desk-slot #dlg-trade.docked-passive .kb { opacity: .34; }
+  .desk-slot #dlg-trade.docked-passive .obvious { box-shadow: none; scale: 1; }
+  .desk-slot #dlg-trade.docked-passive .obvious > .kb { color: var(--muted); border-color: var(--line); background: var(--bg); }
+  .desk-slot #dlg-trade.docked-passive .obvious > .kb::before { content: none; }
+  .desk-slot #dlg-trade[open]:not(.docked-passive) { border-color: var(--coach); box-shadow: 0 0 0 2px rgb(28 110 94 / .2), var(--shadow); }
+  .desk-slot :is(#dlg-botoffer, #dlg-discard)[open] { border-color: var(--accent); box-shadow: 0 0 0 2px rgb(184 66 34 / .22), var(--shadow); }
+  .desk-slot #dlg-pick[open] { border-color: var(--coach); box-shadow: 0 0 0 2px rgb(28 110 94 / .22), var(--shadow); }
+  .desk-slot .trade-cols { gap: 7px; margin-top: 6px; }
+  .desk-slot .trade-col { padding: 8px 9px; }
+  .desk-slot .trade-col h3 { margin-bottom: 6px; }
+  .desk-slot .bt-row { padding: 4px 6px; }
+  .desk-slot .pick-add { height: 64px; }
+  .desk-slot .picks { margin-bottom: 6px; }
+
+  .right .coach { flex: 1 1 0; max-height: none; min-height: 180px; }
+  .right .coach:has(.coach-out:not(:empty)) { max-height: none; }
+}
+@media (min-width: 1680px) and (max-width: 1880px) {
+  .tray { gap: 10px; padding: 8px 10px; }
+  .hand, .venturehand { gap: 6px; }
+  .venture-wrap { padding-left: 10px; }
+  .rcard { width: 54px; height: 68px; }
+  .dcard { width: 52px; height: 64px; }
+  .actions { gap: 7px; }
+  .actions .build { gap: 5px; }
+  .btn.tool { min-width: 60px; padding: 5px 6px; }
+}
+@media (min-width: 1881px) {
   body { font-size: 15px; }
-  .app { grid-template-columns: 280px minmax(0, 1fr); gap: 14px; padding: 12px 18px 16px; }
-  body:is(.study-open, .replaying) .app { grid-template-columns: 280px minmax(0, 1fr) 390px; }
   .rcard { width: 64px; height: 80px; }
 }
 @media (max-width: 1480px) { .brand-sub { display: none; } }

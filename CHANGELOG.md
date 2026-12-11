@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Wide-screen cockpit (`≥1680px`): three-column layout with zero in-game popups — live
+  **Game Log** docked below **Bank** on the left, **Trade** / incoming offers / **Discard**
+  / resource picks and **Coach** permanently live in the right rail, and a centered player
+  tray directly beneath the island.
 * Artwork: replaced procedural SVG tile and card sprites with 22 illustrated WebP artworks
   (two distinct terrain tiles per biome with natural center clearings for token legibility,
   plus resource and venture card plates), an engraved sea compass rose, brass-rimmed dock
