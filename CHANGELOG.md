@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
 
 * Browser UI: redesigned around a light daylight-atlas theme (zero external fonts or
   requests) with 22 locally bundled Retina WebP illustrations (two terrain tiles per biome
