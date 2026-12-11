@@ -841,6 +841,9 @@ class HardeningTests(unittest.TestCase):
         code, h3, body = self.req("/js/app.js", method="HEAD")
         self.assertEqual((code, body), (200, b""))
         self.assertGreater(int(h3["Content-Length"]), 1000)
+        code, h4, img = self.req("/art/tile-timber-1.webp", Accept_Encoding="gzip")
+        self.assertEqual((code, h4["Content-Type"], h4["Content-Encoding"]), (200, "image/webp", None))
+        self.assertTrue(img.startswith(b"RIFF") and img[8:12] == b"WEBP")
         self.assertEqual(self.req("/../server.py")[0], 404)
         self.assertEqual(self.req("/%2e%2e/server.py")[0], 404)
 

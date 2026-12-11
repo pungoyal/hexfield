@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Artwork: replaced procedural SVG tile and card sprites with 22 illustrated WebP artworks
+  (two distinct terrain tiles per biome with natural center clearings for token legibility,
+  plus resource and venture card plates), an engraved sea compass rose, brass-rimmed dock
+  medallions, and turned-ivory number discs.
 * Browser UI: light cartographic theme (zero external fonts or assets) with a matte
   woodblock island, round parchment number discs, an obsidian-ink fourth seat, and a
   surveyor-pawn bandit. Live desktop turns hide the right rail until **Coach** / **Log**,

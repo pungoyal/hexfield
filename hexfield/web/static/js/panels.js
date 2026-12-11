@@ -2,7 +2,7 @@
 
 import { B, G, S, TOUCH, awaited, can, myDecision, roundName, session } from "./state.js";
 import { BUILD_NAMES, hexName, plain, production, tradesShort } from "./text.js";
-import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, esc, icon, pc, resIcon, setHTML } from "./util.js";
+import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, resIcon, setHTML } from "./util.js";
 
 export function renderPlayers() {
   const box = $("#players");
@@ -65,7 +65,7 @@ export function renderHand() {
     hand.replaceChildren(...RES.map((r) => {
       const d = document.createElement("div");
       d.className = `rcard r-${r}`;
-      d.innerHTML = `${icon("a-" + r)}<span class="n"></span><span class="lbl">${r}</span>`;
+      d.innerHTML = `${cardArt("card", r)}<span class="n"></span><span class="lbl">${r}</span>`;
       return d;
     }));
   }
@@ -130,7 +130,7 @@ export function ventureCard(d, k, n, playable, isNew) {
   const why = ventureBlock(d, playable, isNew);
   const label = `${d.name}${n > 1 ? ` ×${n}` : ""}: ${d.does} ${ventureState(d, playable, isNew).replace(/<[^>]+>/g, "")}`;
   const cls = ["dcard", d.key === "landmark" && "landmark", playable && "playable", isNew && "new", why && "blocked"].filter(Boolean).join(" ");
-  return `<button class="${cls}" data-venture="${k}" ${isNew ? "data-new" : ""} ${playable ? `data-key="${d.hot}"` : `aria-disabled="true"`} aria-label="${esc(label)}">${icon(d.art)}<span class="lbl">${d.name}</span>${n > 1 ? `<span class="n">${n}</span>` : ""}${why ? `<span class="why-tag">${why}</span>` : ""}</button>`;
+  return `<button class="${cls}" data-venture="${k}" ${isNew ? "data-new" : ""} ${playable ? `data-key="${d.hot}"` : `aria-disabled="true"`} aria-label="${esc(label)}">${cardArt("venture", d.key)}<span class="lbl">${d.name}</span>${n > 1 ? `<span class="n">${n}</span>` : ""}${why ? `<span class="why-tag">${why}</span>` : ""}</button>`;
 }
 
 // The close-up: point at a venture (or focus it, or press and hold on a touch screen) and a
@@ -144,7 +144,7 @@ export function showVenturePeek(card) {
   const playable = card.classList.contains("playable");
   const n = isNew ? S.new_ventures[k] : S.ventures[k];
   setHTML(peek, `<div class="vp-card ${d.key === "landmark" ? "landmark" : ""} ${playable ? "playable" : ""}">
-      <div class="vp-art">${icon(d.art)}</div><div class="vp-name">${d.name}${n > 1 ? ` <span>×${n}</span>` : ""}</div>
+      <div class="vp-art">${cardArt("venture", d.key)}</div><div class="vp-name">${d.name}${n > 1 ? ` <span>×${n}</span>` : ""}</div>
       <p class="vp-does">${d.does}</p>
       <div class="vp-state">${ventureState(d, playable, isNew)}</div></div>`);
   const r = card.getBoundingClientRect(), w = 200;

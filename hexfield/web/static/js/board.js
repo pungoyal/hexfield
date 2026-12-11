@@ -1,7 +1,7 @@
 // The SVG board: tiles, pieces, click targets, highlights and hover tips.
 
 import { act, render } from "./app.js";
-import { BANDIT, boardDefs, townArt, hexPoints, dockBadge, trailArt, villageArt, terrain, tokenArt } from "./art.js";
+import { BANDIT, boardDefs, compassRose, dockBadge, hexPoints, terrain, tokenArt, townArt, trailArt, villageArt } from "./art.js";
 import { resetKeyCaches, setObvious } from "./keys.js";
 import { boardBox } from "./logic.js";
 import { B, G, S, TOUCH, els, legal, myDecision } from "./state.js";
@@ -35,6 +35,8 @@ export function buildBoard() {
   for (const k of [0.82, 0.96, 1.12, 1.32]) {
     svg("circle", { class: "bathy", cx: f1(box.cx), cy: f1(box.cy), r: f1(maxR * k) }, gChart);
   }
+  const rose = svg("g", { class: "compass", transform: `translate(${f1(box.x + 56)} ${f1(box.y + box.h - 56)})` }, gChart);
+  rose.innerHTML = compassRose();
 
   const hexPts = (cx, cy, k = 1) => hexPoints(cx, cy, R * k);
 
@@ -70,6 +72,8 @@ export function buildBoard() {
 
   // tiles: each one a small painted landscape
   const gTiles = svg("g", { class: "tiles" }, board);
+  // Drop a broken tile <image> so the underlying gradient fallback shows cleanly (no inline onerror under strict CSP)
+  gTiles.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
   els.hex = B.hexes.map((h, i) => {
     const g = svg("g", { class: `hex-tile t-${h.res || "badlands"}`, "data-h": i, transform: `translate(${h.x} ${h.y}) scale(${R / 60})` }, gTiles);
     g.innerHTML = terrain(h, i);

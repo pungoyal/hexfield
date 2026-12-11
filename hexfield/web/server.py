@@ -53,6 +53,7 @@ from .accounts import Accounts
 from .session import MODES, Replay, WebGame
 
 MAX_BODY = 64 * 1024
+mimetypes.add_type("image/webp", ".webp")  # Python 3.11 and minimal containers may lack .webp in /etc/mime.types
 MAX_IMPORT = 4 * 1024 * 1024
 MAX_LIVE = 24  # live games kept in memory; the rest wait on disk
 MAX_LIVE_EACH = 4  # of them, an account's own: one host can't push everyone else's out

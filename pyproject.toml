@@ -49,7 +49,7 @@ packages = ["hexfield", "hexfield.web"]
 version = { attr = "hexfield.__version__" }
 
 [tool.setuptools.package-data]
-"hexfield.web" = ["static/*", "static/js/*"]
+"hexfield.web" = ["static/*", "static/js/*", "static/art/*"]
 
 [tool.ruff]
 line-length = 120

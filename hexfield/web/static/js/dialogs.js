@@ -8,7 +8,7 @@ import { setObvious } from "./keys.js";
 import { windfallPicks } from "./logic.js";
 import { G, S, api, myDecision } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
-import { $, $$, COSTS, RES, delta, esc, icon, onThisComputer, pc, resIcon, save, sleep, store } from "./util.js";
+import { $, $$, COSTS, RES, cardArt, delta, esc, icon, onThisComputer, pc, resIcon, save, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ dialogs
 export function stepperRow(r, max, onChange) {
@@ -100,7 +100,7 @@ export function openBotOffer() {
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
   $("#bo-name").textContent = S.players[po.from].name;
   $("#bo-dot").style.background = pc(po.from);
-  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}">${icon("a-" + RES[r])}<span class="n">${n}</span></div>` : "").join("");
+  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}" title="${n} ${RES[r]}">${cardArt("card", RES[r])}<span class="n">${n}</span></div>` : "").join("");
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
@@ -332,7 +332,7 @@ export function openPick(kind) {
       const n = picks.filter((x) => x === i).length;
       const off = windfall && S.bank[i] < 1;
       const est = windfall || !S.tracker ? "" : `<span class="haul" title="Your tracker: opponents hold about ${S.tracker[i]} ${r}">≈${haul(i)}</span>`;
-      return `<button data-r="${i}" data-key="${i + 1}" aria-pressed="${n > 0}" ${off ? "disabled" : ""} title="${r} (${i + 1})"><div class="rcard r-${r}">${icon("a-" + r)}<span class="lbl">${r}</span>${n ? `<span class="n">${n}</span>` : ""}</div>${est}</button>`;
+      return `<button data-r="${i}" data-key="${i + 1}" aria-pressed="${n > 0}" ${off ? "disabled" : ""} title="${r} (${i + 1})"><div class="rcard r-${r}">${cardArt("card", r)}<span class="lbl">${r}</span>${n ? `<span class="n">${n}</span>` : ""}</div>${est}</button>`;
     }).join("");
     $("#pick-ok").disabled = picks.length !== (windfall ? 2 : 1);
     if (windfall) handStrip($("#pick-hand"), RES.map((_, r) => picks.filter((x) => x === r).length), picks.length ? "After" : "Your hand");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  accuracy, assignCodes, keyLabel, parseCards, windfallPicks, scored, totalLost, tradesNeeded,
+  RES, accuracy, assignCodes, keyLabel, parseCards, windfallPicks, scored, totalLost, tradesNeeded,
 } from "../../hexfield/web/static/js/logic.js";
 
 const COSTS = { trail: [1, 1, 0, 0, 0], settle: [1, 1, 1, 1, 0], town: [0, 0, 0, 2, 3], venture: [0, 0, 1, 1, 1] };
@@ -74,9 +74,14 @@ test("windfallPicks completes the best build it can", () => {
 });
 
 // ---- the artwork (DOM-free)
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { boardDefs, hexPoints, seeded, terrain } from "../../hexfield/web/static/js/art.js";
 
-test("artwork: a hex is always painted the same way, and only from drawings that exist", () => {
+const STATIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../hexfield/web/static");
+
+test("artwork: a hex is always painted the same way, and only from drawings and files that exist", () => {
   const a = seeded(42), b = seeded(42);
   assert.deepEqual([a(), a(), a()], [b(), b(), b()]);
   const defs = boardDefs();
@@ -86,7 +91,12 @@ test("artwork: a hex is always painted the same way, and only from drawings that
     assert.equal(art, terrain(hex, 3));
     assert.notEqual(art, terrain(hex, 4), "neighbouring hexes differ");
     for (const m of art.matchAll(/(?:href="#|url\(#)([\w-]+)/g)) assert.ok(defs.includes(`id="${m[1]}"`), `missing drawing ${m[1]}`);
+    for (const m of art.matchAll(/href="(art\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(STATIC_DIR, m[1])), `missing asset ${m[1]}`);
     assert.ok(!/NaN|undefined/.test(art));
+  }
+  for (const r of RES) assert.ok(fs.existsSync(path.join(STATIC_DIR, `art/card-${r}.webp`)), `missing card-${r}.webp`);
+  for (const v of ["ranger", "landmark", "pathfinder", "hoard", "windfall"]) {
+    assert.ok(fs.existsSync(path.join(STATIC_DIR, `art/venture-${v}.webp`)), `missing venture-${v}.webp`);
   }
   assert.equal(hexPoints(0, 0, 60).split(" ").length, 6);
 });
