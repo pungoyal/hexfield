@@ -2,22 +2,19 @@
 
 ## Unreleased
 
-* Wide-screen cockpit (`≥1680px`): three-column layout with zero in-game popups — live
-  **Game Log** docked below **Bank** on the left, **Trade** / incoming offers / **Discard**
-  / resource picks and **Coach** permanently live in the right rail, and a centered player
-  tray directly beneath the island.
-* Artwork: replaced procedural SVG tile and card sprites with 22 illustrated WebP artworks
-  (two distinct terrain tiles per biome with natural center clearings for token legibility,
-  plus resource and venture card plates), an engraved sea compass rose, brass-rimmed dock
-  medallions, and turned-ivory number discs.
-* Browser UI: light cartographic theme (zero external fonts or assets) with a matte
-  woodblock island, round parchment number discs, an obsidian-ink fourth seat, and a
-  surveyor-pawn bandit. Live desktop turns hide the right rail until **Coach** / **Log**,
-  `H`, or a replay opens it alongside a position balance bar, board hint badges, and
-  verdict ticks on the replay scrubber.
-* Trade and offer dialogs dock beside the board on desktop (and as bottom sheets below
-  900px) so the island stays visible while negotiating; incoming offers note when your own
-  dock covers a requested card, and **Your progress** highlights your biggest leak.
+* Browser UI: redesigned around a light daylight-atlas theme (zero external fonts or
+  requests) with 22 locally bundled Retina WebP illustrations (two terrain tiles per biome
+  with sunlit center clearings, framed resource cards across hand/trade/dialogs/docks/costs,
+  and venture chronicle plates), an engraved sea compass rose, turned-ivory number discs,
+  an obsidian-ink fourth seat, and a refined bandit pawn.
+* Adaptive desktop layouts: wide monitors (`≥1680px`) switch to a zero-popup three-column
+  cockpit with live **Game Log** below **Bank** on the left, a centered player tray under
+  the island, and permanently live **Trade** (swapping inline to incoming offers,
+  **Discard**, and **Hoard/Windfall** picks) above **Coach** on the right. Laptops
+  (`900–1679px`) keep a Pure Table view with board-visible Trade/offer side drawers, a
+  collapsible **Coach** / **Log** study rail (`H` or replay), a position balance bar, board
+  hint badges, verdict ticks on the replay scrubber, and dock-alternative hints on incoming
+  offers. **Your progress** highlights your biggest decision leak.
 
 * Hosting: a deploy no longer takes the server down while the backup runs; the old server
   serves until the new one replaces it. A failed deploy goes back to the last release that
@@ -51,8 +48,6 @@
   (tap for the full cards), the board from edge to edge, your cards as five counters, the
   builds and one big button. News is a single line across the top, never over the line
   that says what to do.
-* Number markers, docks and the bandit are quieter: flat paper plaques with ink numbers
-  and a five-dot gauge; the two busiest numbers are heavier and warmer, nothing glows.
 
 ## 3.0.0
 
