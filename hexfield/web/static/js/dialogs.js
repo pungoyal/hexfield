@@ -3,7 +3,7 @@
 import { act, apply, pump, render } from "./app.js";
 import { openAccount } from "./account.js";
 import { askCoachOffer } from "./coach.js";
-import { modal, toast } from "./effects.js";
+import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { windfallPicks } from "./logic.js";
 import { G, S, api, myDecision } from "./state.js";
@@ -192,8 +192,9 @@ export function clearOffer(note = "") {
 
 export function openTrade() {
   if (!myDecision() || S.phase !== "main") return;
-  clearOffer();
-  modal($("#dlg-trade"));
+  const dlg = $("#dlg-trade");
+  if (!dlg.closest("#desk-slot") || !dlg.open) clearOffer();
+  modal(dlg);
 }
 
 export function renderTrade() {
@@ -314,8 +315,15 @@ export async function onTradeClick(e) {
     if (await act(["trade", who, terms.give, terms.get])) return clearOffer(`Traded with ${name}.`);
     return renderTrade();
   }
-  if (e.target.closest("#offer-send")) return sendOffer();
-  if (e.target.closest("#offer-clear")) clearOffer();
+  if (e.target.closest("#offer-send")) {
+    await sendOffer();
+    if ($("#dlg-trade").classList.contains("docked-passive")) passivateTrade();
+    return;
+  }
+  if (e.target.closest("#offer-clear")) {
+    clearOffer();
+    if ($("#dlg-trade").classList.contains("docked-passive")) passivateTrade();
+  }
 }
 
 export function openPick(kind) {

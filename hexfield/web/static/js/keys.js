@@ -3,7 +3,7 @@
 import { act, render, undo } from "./app.js";
 import { moveBandit, banditHits, targetsNow } from "./board.js";
 import { closeCoach, setStudy } from "./coach.js";
-import { toast } from "./effects.js";
+import { passivateTrade, toast } from "./effects.js";
 import { replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
 import { B, G, S, els, myDecision, session } from "./state.js";
@@ -15,6 +15,7 @@ import { $, $$, svg } from "./util.js";
 // unique per scope by construction and there is no second table to drift.
 // Board spot letters use whatever letters the main screen leaves free.
 export const MAIN_LETTERS = new Set($$("body > .app [data-key]")
+  .filter((el) => !el.closest("dialog"))
   .map((el) => el.dataset.key).filter((k) => /^[A-Z]$/.test(k)).map((k) => k.toLowerCase()));
 // easiest keys first: home row, then the top row, then the bottom row
 export const KEY_ABC = [..."asfgjklqwyuiopzxcvbnm"].filter((c) => !MAIN_LETTERS.has(c)).join("");
@@ -181,7 +182,7 @@ new MutationObserver(decorateKeys).observe(document.body, { subtree: true, child
 
 export function onKey(e) {
   if (e.target.matches("input:not([type=checkbox]):not([type=radio]), select, textarea")) return;
-  const dlg = $$("dialog[open]").at(-1);
+  const dlg = $$("dialog[open]").filter((d) => !d.classList.contains("docked-passive")).at(-1);
   const k = e.key.toLowerCase();
   if (!dlg && !e.metaKey && !e.ctrlKey && !e.target.matches("button, a, [role=button]") && replayKey(e)) { e.preventDefault(); return; }
   if (!dlg && session.replay && e.key === "Escape") { e.preventDefault(); replayKey(e); return; }
@@ -196,7 +197,14 @@ export function onKey(e) {
   const scope = dlg || $("#victims:popover-open");
   if (scope) {
     if (label === "↵" && e.target.closest("button, a")) return; // Enter on a focused button presses that button
-    if (label === "Esc" && dlg?.getAttribute("closedby") !== "none") return; // the browser closes it
+    if (label === "Esc" && dlg?.getAttribute("closedby") !== "none") {
+      if (dlg?.closest("#desk-slot")) {
+        e.preventDefault();
+        if (dlg.id === "dlg-trade") passivateTrade();
+        else dlg.close();
+      }
+      return; // modal dialogs and popovers close natively
+    }
     if (label === " ") { // Space: the recommended choice, wherever focus is
       const o = $$(".obvious", scope).find(shown);
       if (o) { e.preventDefault(); press(o); }
@@ -233,10 +241,15 @@ export function onKey(e) {
     return;
   }
   if (label === "↵" && e.target.closest("button, a")) return;
+  if (label === "T" && $("#dlg-trade").closest("#desk-slot") && !$("#btn-trade").disabled) {
+    e.preventDefault();
+    $("#btn-trade").click();
+    return;
+  }
   const el = keyTarget(document, label);
   if (el) { e.preventDefault(); press(el); return; }
-  // exclude #coach-out so hidden hint Play buttons can't fire while .right is collapsed
-  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out"));
+  // exclude #coach-out and docked dialogs so hidden/passive buttons can't fire as tucked shortcuts
+  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out, dialog"));
   if (tucked) {
     e.preventDefault();
     const cb = tucked.querySelector("input[type=checkbox]");

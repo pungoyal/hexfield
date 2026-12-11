@@ -150,10 +150,69 @@ export function handGains(evs) {
   });
 }
 
-// ------------------------------------------------------------------ toasts
+// ------------------------------------------------------------------ cockpit & dialogs
+const WIDE_MQ = matchMedia("(min-width: 1680px)");
+const DESK_IDS = ["dlg-trade", "dlg-botoffer", "dlg-discard", "dlg-pick"];
+export const isWideCockpit = () => WIDE_MQ.matches;
+export const openModal = () => [...document.querySelectorAll("dialog[open]")].filter((d) => !d.closest("#desk-slot")).at(-1) || null;
+
+export function passivateTrade() {
+  const t = $("#dlg-trade");
+  if (!t) return;
+  t.classList.add("docked-passive");
+  if (t.contains(document.activeElement)) document.activeElement.blur();
+}
+
+// On wide monitors (>=1680px), move the 4 in-game action dialogs into the right-rail desk slot
+// (non-modal, zero popups) and move Game Log into the left rail beneath Bank.
+export function syncCockpit(onChange) {
+  const wide = isWideCockpit();
+  const slot = $("#desk-slot");
+  const left = $(".left"), right = $(".right"), log = $(".log-card");
+  document.body.classList.toggle("wide-cockpit", wide);
+  if (log) (wide ? left : right)?.append(log);
+  if (slot) {
+    for (const id of DESK_IDS) {
+      const dlg = $("#" + id);
+      if (!dlg) continue;
+      const target = wide ? slot : document.body;
+      if (dlg.parentElement === target) continue;
+      const wasOpen = dlg.open;
+      const wasPassive = dlg.classList.contains("docked-passive");
+      if (wasOpen) dlg.close();
+      dlg.classList.remove("docked-passive");
+      target.append(dlg);
+      if (wasOpen && !(id === "dlg-trade" && !wide && wasPassive)) modal(dlg);
+    }
+  }
+  placeToasts();
+  onChange?.();
+}
+
+export function wireCockpit(onChange) {
+  syncCockpit(onChange);
+  WIDE_MQ.addEventListener("change", () => syncCockpit(onChange));
+  document.addEventListener("pointerdown", (e) => {
+    const t = $("#dlg-trade");
+    if (t?.open && t.closest("#desk-slot") && !t.classList.contains("docked-passive") && !t.contains(e.target) && !e.target.closest("#btn-trade")) {
+      passivateTrade();
+    }
+  });
+  $("#dlg-trade .dlg-head form")?.addEventListener("submit", (e) => {
+    if ($("#dlg-trade").closest("#desk-slot")) { e.preventDefault(); passivateTrade(); }
+  });
+}
+
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts
 const dlgSize = new ResizeObserver((es) => { if (es.some((e) => e.target.open)) raiseToasts(); });
 export function modal(dlg) {
+  if (dlg.closest("#desk-slot")) {
+    dlg.classList.remove("docked-passive");
+    if (!dlg.open) dlg.show();
+    if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
+    raiseToasts();
+    return;
+  }
   dlg.showModal();
   dlgSize.observe(dlg);
   // without an explicit autofocus the browser focuses the first button (often ✕),
@@ -171,8 +230,8 @@ export function raiseToasts(force = false) {
 export function placeToasts() {
   const b = $("#toasts");
   b.style.inset = b.style.width = b.style.translate = "";
-  // desktop trade/offer drawers leave the board visible, so keep toasts over the sea instead of the hand
-  const dlg = [...document.querySelectorAll("dialog[open]")].at(-1);
+  // desktop trade/offer drawers and wide-cockpit docked desks leave the board visible
+  const dlg = openModal();
   if (dlg && !(dlg.matches(".trade, .botoffer") && innerWidth >= 900)) {
     const d = dlg.getBoundingClientRect();
     if (d.left >= 230) { b.style.inset = `auto auto 14px 10px`; b.style.width = `${Math.min(300, d.left - 20)}px`; b.style.translate = "none"; return; }
@@ -192,7 +251,7 @@ export function placeToasts() {
 const TOAST_ROOM = 64;
 const held = [];
 function crowded() {
-  const dlg = [...document.querySelectorAll("dialog[open]")].at(-1);
+  const dlg = openModal();
   if (!dlg) return false;
   const d = dlg.getBoundingClientRect();
   return d.left < 230 && innerHeight - d.bottom < TOAST_ROOM && d.top < TOAST_ROOM;
@@ -207,7 +266,7 @@ export function toast(title, sub = "", color = "var(--accent)", ms = 4200) {
   if (color !== "var(--worst)" && !$("#dlg-over").open && crowded()) { held.push([title, sub, color, ms]); return; }
   // the result screen already says it all: only problems may speak over it
   if ($("#dlg-over").open && color !== "var(--worst)") return;
-  if (!box.matches(":popover-open") || $("dialog[open]")) raiseToasts(color === "var(--worst)"); // problems are shown wherever you are
+  if (!box.matches(":popover-open") || openModal()) raiseToasts(color === "var(--worst)"); // problems are shown wherever you are
   else placeToasts();
   const t = document.createElement("div");
   t.className = "toast";

@@ -3,7 +3,7 @@
 import { act, apply } from "./app.js";
 import { clearGlow, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
-import { toast } from "./effects.js";
+import { openModal, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { G, S, api, myDecision, session } from "./state.js";
 import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
@@ -13,7 +13,7 @@ export function setStudy(open, focus = "coach") {
   const on = !!open;
   document.body.classList.toggle("study-open", on);
   document.body.classList.toggle("study-log", on && focus === "log");
-  $("#btn-study")?.setAttribute("aria-pressed", String(on && focus !== "log"));
+  $("#btn-study")?.setAttribute("aria-pressed", String(!document.body.classList.contains("wide-cockpit") && on && focus !== "log"));
   $("#btn-log")?.setAttribute("aria-pressed", String(on && focus === "log"));
   if (!on && !session.replay) closeCoach();
 }
@@ -50,7 +50,7 @@ export function newReviews() {
   const revs = S.reviews;
   if (revs.length < G.reviewsSeen) G.reviewsSeen = revs.length;
   // only real slips get a toast; best and good moves are listed in the coach panel
-  for (const r of $("dialog[open]") ? [] : scored(revs.slice(G.reviewsSeen)).filter((x) => x.delta >= 0.2)) {
+  for (const r of openModal() ? [] : scored(revs.slice(G.reviewsSeen)).filter((x) => x.delta >= 0.2)) {
     toast(`${symbol(r.verdict)} ${r.verdict}  −${r.delta.toFixed(2)}`, `You: ${short(r.label)}\nBetter: ${short(r.best)}`, VERDICT_COLORS[r.verdict], 7000);
   }
   G.reviewsSeen = revs.length;

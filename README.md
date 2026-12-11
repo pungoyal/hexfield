@@ -48,8 +48,11 @@ The browser client uses the same engine, bots and coach. It renders an SVG board
 illustrated terrain tiles and cards (bundled locally, no external fonts or assets),
 animated dice and production, a card tray, board-visible trade drawers for the bank, docks
 and players, and a collapsible **Coach** / **Log** study rail (open on demand, on `H`, or
-in replays, with a position balance bar on the board edge). Reloading the page resumes the
-game, and so does restarting the server.
+in replays, with a position balance bar on the board edge). On wide monitors (`≥1680px`),
+the layout switches to a zero-popup three-column cockpit with the **Log** under **Bank**
+on the left, a centered player tray under the island, and live **Trade** / offer / discard
+/ **Coach** panels docked permanently on the right. Reloading the page resumes the game,
+and so does restarting the server.
 
 * **What you can do stands out.** On your move, everything you can press is drawn larger:
   the Roll button, the builds you can afford, a playable venture, the spots on the
