@@ -100,7 +100,7 @@ export function openBotOffer() {
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
   $("#bo-name").textContent = S.players[po.from].name;
   $("#bo-dot").style.background = pc(po.from);
-  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}">${cardArt("card", RES[r])}<span class="n">${n}</span></div>` : "").join("");
+  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}" title="${n} ${RES[r]}">${cardArt("card", RES[r])}<span class="n">${n}</span></div>` : "").join("");
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");

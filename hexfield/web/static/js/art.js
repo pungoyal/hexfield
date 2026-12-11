@@ -92,7 +92,6 @@ export function villageArt() {
     <path class="p-dark" d="M3.6 9.4V-2.2l8.6-3.1v11.6z"/>
     <path class="p-face" d="M-10.8 9.4V-2.2l7.2-8.4 7.2 8.4V9.4z"/>
     <path class="p-roof" d="M-3.6-10.6 5-13.7l7.2 8.4-8.6 3.1z"/>
-    <path class="p-dark" d="M4.2-11.2v-3.4l2.8-1v4.4z"/>
     <path class="p-line" d="M-10.8 9.4V-2.2l7.2-8.4 8.6-3.1 7.2 8.4v11.6l-8.6 3.1z"/>
     <path class="p-edge" d="M-3.6-10.6l7.2 8.4V9.4M3.6-2.2l8.6-3.1"/>
     <path class="p-door" d="M-5.7 9.4V3.5a2.1 2.1 0 0 1 4.2 0v5.9z"/>

@@ -299,7 +299,7 @@ svg.ri { fill: var(--rc); }
 .dock-badge .pb-wood { fill: url(#g-wood-ring); stroke: #4e351e; stroke-width: 1.1; }
 .dock-badge .pb-brass { fill: none; stroke: url(#g-brass); stroke-width: 1.4; }
 .dock-badge .pb-face { fill: url(#g-token); stroke: #b6a68d; stroke-width: .7; }
-.dock-badge .dock-ico { fill: var(--rc); }
+.dock-badge .dock-ico { fill: color-mix(in srgb, var(--rc) 62%, #1b201e); stroke: rgb(27 32 30 / .32); stroke-width: .7; paint-order: stroke; }
 .dock-badge text { text-anchor: middle; fill: #1b201e; }
 .dock-badge .rate { font: 700 9.5px var(--mono); }
 .dock-badge .rate.big { font: 800 12px var(--mono); }
@@ -539,7 +539,7 @@ body:is(.study-open, .replaying) .dice { right: 28px; }
 @keyframes fadein { from { opacity: 0; translate: 0 4px; } }
 
 .tray {
-  display: grid; grid-template-columns: auto auto 1fr; align-items: end; gap: 16px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 16px;
   background: var(--panel);
   border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px;
   box-shadow: 0 -2px 12px rgb(27 32 30 / .05);
@@ -566,14 +566,14 @@ body:is(.study-open, .replaying) .dice { right: 28px; }
 .card-delta { position: absolute; left: 3px; right: auto; top: 3px; padding: 0 4px; border-radius: 999px; background: rgb(250 247 241 / .92); font: 800 12px var(--mono); color: var(--good); z-index: 2; }
 .card-delta.neg { color: var(--worst); }
 
-.venture-wrap { padding-left: 16px; border-left: 1px solid var(--line); }
+.venture-wrap { min-width: 0; padding-left: 16px; border-left: 1px solid var(--line); }
 .venture-wrap > .tray-cap { margin-bottom: 10px; }
 .tray-cap { display: flex; align-items: center; gap: 6px; height: 18px; margin-bottom: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 .tray-cap b { font: 700 12px var(--mono); color: var(--text); }
 .cap-warn { text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 700; color: var(--worst); background: #fbecee; border: 1px solid rgb(184 40 56 / .35); border-radius: 999px; padding: 0 7px; line-height: 16px; }
 .cap-ready { text-transform: none; letter-spacing: 0; font-size: 10.5px; font-weight: 700; color: #fff; background: var(--brass); border-radius: 999px; padding: 0 7px; line-height: 16px; }
 
-.venturehand { display: flex; gap: 8px; min-height: 64px; align-items: center; }
+.venturehand { display: flex; flex-wrap: wrap; gap: 8px; min-height: 64px; align-items: center; }
 .venturehand:empty::before { content: "None yet: buy for wool, grain & stone"; color: var(--faint); font-size: 11.5px; max-width: 145px; line-height: 1.35; }
 .dcard {
   position: relative; width: 60px; height: 70px; border-radius: 8px; padding: 0;
@@ -592,7 +592,7 @@ body:is(.study-open, .replaying) .dice { right: 28px; }
 .dcard.landmark { background: var(--brass-soft); border-color: var(--brass); }
 .dcard.landmark .card-art { border-color: rgb(168 118 26 / .45); }
 .dcard.blocked, .dcard.new { opacity: .58; }
-.dcard .why-tag { position: absolute; bottom: -8px; left: 50%; translate: -50% 0; z-index: 1; white-space: nowrap; font: 700 8px/11px var(--mono); padding: 0 5px; border-radius: 999px; text-transform: uppercase; color: var(--muted); background: var(--panel); border: 1px solid var(--line-2); }
+.dcard .why-tag { position: absolute; bottom: -11px; left: 50%; translate: -50% 0; z-index: 2; white-space: nowrap; font: 700 8px/11px var(--mono); padding: 0 5px; border-radius: 999px; text-transform: uppercase; color: var(--muted); background: var(--panel); border: 1px solid var(--line-2); }
 .dcard.playable { cursor: pointer; background: var(--brass-soft); border-color: var(--brass); scale: 1.18; translate: 0 -4px; z-index: 2; margin-inline: 5px; box-shadow: 0 0 0 2px var(--brass), 0 8px 18px rgb(168 118 26 / .22); }
 .dcard.playable:hover, .dcard.playable:focus-visible { scale: 1.24; translate: 0 -6px; }
 .dcard.playable:active { scale: 1.12; translate: 0 -2px; }
@@ -861,7 +861,7 @@ fieldset.seg legend { font-size: 11px; text-transform: uppercase; letter-spacing
 .mini-cards .rcard .card-art { inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); border-radius: 5px; }
 .mini-cards .rcard .n { width: 19px; min-width: 19px; height: 19px; font-size: 10.5px; }
 
-.pick-res { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }
+.pick-res { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 14px; }
 .pick-res button { position: relative; border: 0; padding: 0; background: none; cursor: pointer; border-radius: 10px; }
 .pick-res button:hover .rcard { translate: 0 -4px; }
 .pick-res button[aria-pressed="true"] .rcard { box-shadow: 0 0 0 2.5px var(--coach), var(--shadow); translate: 0 -6px; }
@@ -1034,7 +1034,13 @@ body.marks .piece .seat-mark { display: block; }
 @media (min-width: 900px) and (max-width: 1180px) {
   .top-actions .btn span { display: none; }
   .top-actions .study-toggle span { display: inline; }
+  .tray { gap: 10px; padding: 8px 10px; }
+  .hand, .venturehand { gap: 6px; }
+  .venture-wrap { padding-left: 10px; }
   .rcard { width: 52px; height: 64px; }
+  .dcard { width: 52px; height: 62px; }
+  .actions { gap: 7px; }
+  .actions .build { gap: 5px; }
   .btn.tool { min-width: 56px; padding: 5px 6px; }
   .btn.tool span { font-size: 11px; }
   .btn.big { padding: 9px 14px; }
@@ -1105,9 +1111,10 @@ body.marks .piece .seat-mark { display: block; }
   .toast:nth-child(n+2) { display: none; }
 }
 @media (min-width: 700px) and (max-width: 899px) {
-  .tray { grid-template-columns: auto 1fr; }
+  .tray { grid-template-columns: auto minmax(0, 1fr); }
   .venture-wrap, .venture-wrap:has(.venturehand:empty) { display: block; border-left: 1px solid var(--line); padding-left: 12px; }
-  .venturehand { min-height: 62px; }
+  .venturehand { min-height: 62px; gap: 6px; }
+  .dcard { width: 54px; height: 64px; }
   .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
   .actions .build { display: flex; }
   .actions .btn.big { width: auto; }
@@ -1192,6 +1199,10 @@ body.marks .piece .seat-mark { display: block; }
   #hand .rcard .card-art { position: static; inset: auto; width: 24px; height: 24px; border-radius: 4px; }
   #hand .rcard .n { position: static; min-width: 0; height: auto; border: 0; background: none; font-size: 15px; color: var(--text); padding: 0; }
   #hand .rcard.zero { opacity: .45; border-color: var(--line); background: var(--bg); }
+  .venturehand { gap: 6px; }
+  .dcard { width: 54px; height: 64px; }
+  .pick-res { gap: 6px; }
+  .pick-res .rcard { width: 52px; height: 64px; }
   .actions { gap: 5px; }
   .actions .build { gap: 5px; }
   .btn.tool { padding: 5px 2px 4px; border-radius: 8px; min-width: 0; }

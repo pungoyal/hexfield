@@ -72,6 +72,8 @@ export function buildBoard() {
 
   // tiles: each one a small painted landscape
   const gTiles = svg("g", { class: "tiles" }, board);
+  // Drop a broken tile <image> so the underlying gradient fallback shows cleanly (no inline onerror under strict CSP)
+  gTiles.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
   els.hex = B.hexes.map((h, i) => {
     const g = svg("g", { class: `hex-tile t-${h.res || "badlands"}`, "data-h": i, transform: `translate(${h.x} ${h.y}) scale(${R / 60})` }, gTiles);
     g.innerHTML = terrain(h, i);
