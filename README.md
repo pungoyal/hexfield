@@ -44,12 +44,12 @@ hexfield --stats                       # accuracy across your finished games, an
 
 ## In the browser
 
-The browser client uses the same engine, bots and coach. It renders an SVG board as
-vector art (no image files or external webfonts), animated dice and production, a card
-tray, board-visible trade drawers for the bank, docks and players, and a collapsible
-**Coach** / **Log** study rail (open on demand, on `H`, or in replays, with a position
-balance bar on the board edge). Reloading the page resumes the game, and so does
-restarting the server.
+The browser client uses the same engine, bots and coach. It renders an SVG board with
+illustrated terrain tiles and cards (bundled locally, no external fonts or assets),
+animated dice and production, a card tray, board-visible trade drawers for the bank, docks
+and players, and a collapsible **Coach** / **Log** study rail (open on demand, on `H`, or
+in replays, with a position balance bar on the board edge). Reloading the page resumes the
+game, and so does restarting the server.
 
 * **What you can do stands out.** On your move, everything you can press is drawn larger:
   the Roll button, the builds you can afford, a playable venture, the spots on the
@@ -519,8 +519,9 @@ hexfield/render.py      ANSI board and panel
 hexfield/cli.py         terminal game, coach, undo, resume, replay, statistics
 hexfield/web/session.py live games (any mix of humans and bots), offers, reviews, replays
 hexfield/web/server.py  HTTP API: several games at once, seat keys, long polling
+hexfield/web/static/art illustrated WebP terrain tiles, resource cards and venture cards
 hexfield/web/static/js  the browser client as ES modules, no build step:
-                        app (game loop) · state · board · art (all the drawings) · panels ·
+                        app (game loop) · state · board · art (board SVG & tiles) · panels ·
                         keys · coach · dialogs · effects · games (saves, replay, lobby,
                         pass and play) · text · util · logic (DOM-free, unit-tested)
 tests/                  rules, options, records, hidden information, bots, scripted terminal

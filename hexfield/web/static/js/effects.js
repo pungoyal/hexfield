@@ -3,7 +3,7 @@
 import { renderDice } from "./panels.js";
 import { B, G, S, els } from "./state.js";
 import { hexName } from "./text.js";
-import { $, RES, delta, esc, flash, icon, parseCards, pc, resIcon } from "./util.js";
+import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./util.js";
 
 // ------------------------------------------------------------------ effects
 export function effects(evs) {
@@ -68,7 +68,7 @@ export function flyCard(from, toEl, r, owner, delay) {
   const el = document.createElement("div");
   el.className = `fly r-${RES[r]}`;
   el.style.cssText = `left:${from.x}px;top:${from.y}px;--pc:${pc(owner)}`;
-  el.innerHTML = icon("a-" + RES[r]);
+  el.innerHTML = cardArt("card", RES[r]);
   document.body.append(el);
   // bots: land on the card count, at the left of their panel; you: on the matching hand card
   const tx = (owner === S.human ? box.left + box.width / 2 : box.left + 34) - from.x;

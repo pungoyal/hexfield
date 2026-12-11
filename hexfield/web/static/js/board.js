@@ -1,7 +1,7 @@
 // The SVG board: tiles, pieces, click targets, highlights and hover tips.
 
 import { act, render } from "./app.js";
-import { BANDIT, boardDefs, townArt, hexPoints, dockBadge, trailArt, villageArt, terrain, tokenArt } from "./art.js";
+import { BANDIT, boardDefs, compassRose, dockBadge, hexPoints, terrain, tokenArt, townArt, trailArt, villageArt } from "./art.js";
 import { resetKeyCaches, setObvious } from "./keys.js";
 import { boardBox } from "./logic.js";
 import { B, G, S, TOUCH, els, legal, myDecision } from "./state.js";
@@ -35,6 +35,8 @@ export function buildBoard() {
   for (const k of [0.82, 0.96, 1.12, 1.32]) {
     svg("circle", { class: "bathy", cx: f1(box.cx), cy: f1(box.cy), r: f1(maxR * k) }, gChart);
   }
+  const rose = svg("g", { class: "compass", transform: `translate(${f1(box.x + 56)} ${f1(box.y + box.h - 56)})` }, gChart);
+  rose.innerHTML = compassRose();
 
   const hexPts = (cx, cy, k = 1) => hexPoints(cx, cy, R * k);
 

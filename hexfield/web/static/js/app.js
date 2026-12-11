@@ -2,7 +2,6 @@
 // This module drives the game: boot, applying server views, the bot loop, wiring.
 
 import { loadMe, openAccount, wireAccount } from "./account.js";
-import { installSprites } from "./art.js";
 import { buildBoard, clearGlow, glowCompare, glowFor, onBoardClick, onBoardHover, onBoardKey, renderPieces, renderTargets } from "./board.js";
 import {
   closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, playHint, renderEvalBar, renderReviews,
@@ -64,7 +63,6 @@ async function hostLogin() {
 }
 
 export async function boot() {
-  installSprites();
   wireUI();
   await hostLogin();
   addEventListener("hashchange", async () => { if (await hostLogin()) location.reload(); });
