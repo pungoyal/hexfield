@@ -11,9 +11,10 @@
   a replay expands the **Deep Study** rail alongside a vertical multi-player evaluation
   bar, numbered spatial board badges (`#1 Best`), and verdict ticks along the replay
   scrubber.
-* Non-blocking trade drawers: bank/dock swaps and incoming offers dock on the right on
-  desktop (or rise as a bottom sheet on phones) so the board stays visible while
-  negotiating, and incoming offers remind you when your own dock is already available.
+* Board-visible trade drawers: bank/dock swaps and incoming offers slide in along the
+  right edge on desktop (or rise as a bottom sheet on smaller screens) so the board stays
+  visible while negotiating, and incoming offers remind you when your own dock is already
+  available.
 * Progress ledger: **Your progress** now highlights your highest-ROI leak with a **Coach
   focus** callout and an 85% accuracy target line.
 

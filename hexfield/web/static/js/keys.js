@@ -236,10 +236,16 @@ export function onKey(e) {
   const el = keyTarget(document, label);
   if (el) { e.preventDefault(); press(el); return; }
   // shortcuts inside the collapsible Deep Study rail work from Pure Table too
-  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled);
+  // (never fire hidden hint Play buttons inside #coach-out when the rail is closed)
+  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out"));
   if (tucked) {
     e.preventDefault();
-    if (["btn-hint", "btn-eval", "btn-review"].includes(tucked.id)) setStudy(true, "coach");
+    if (["btn-hint", "btn-eval"].includes(tucked.id)) setStudy(true, "coach");
+    const cb = tucked.querySelector("input[type=checkbox]");
     press(tucked);
+    if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {
+      const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning", autoroll: "Auto-roll", "mute-offers": "No bot offers" }[cb.id];
+      toast(`${name}: ${cb.checked ? "on" : "off"}`, "", "var(--muted)", 1400);
+    }
   }
 }

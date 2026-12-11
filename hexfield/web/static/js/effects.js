@@ -172,8 +172,9 @@ export function placeToasts() {
   const b = $("#toasts");
   b.style.inset = b.style.width = b.style.translate = "";
   // beside or above an open dialog, never across it
+  // right-docked trade/offer drawers on desktop leave the board visible: keep toasts over the sea, clear of the hand tray
   const dlg = [...document.querySelectorAll("dialog[open]")].at(-1);
-  if (dlg) {
+  if (dlg && !(dlg.matches(".trade, .botoffer") && innerWidth >= 900)) {
     const d = dlg.getBoundingClientRect();
     if (d.left >= 230) { b.style.inset = `auto auto 14px 10px`; b.style.width = `${Math.min(300, d.left - 20)}px`; b.style.translate = "none"; return; }
     // no room beside it: under it, or over it, wherever a toast fits (toast() holds them back otherwise)

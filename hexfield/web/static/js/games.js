@@ -3,6 +3,7 @@
 
 import { apply, enter, pump } from "./app.js";
 import { clearGlow, glowFor } from "./board.js";
+import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { fmtWhen, replayStep, sparkPoints } from "./logic.js";
@@ -157,6 +158,7 @@ let live = null;      // the session to return to when the replay closes
 
 export async function openReplay(id, k = 0) {
   if (!session.replay) live = { gid: session.gid, tokens: session.tokens, seat: session.seat };
+  setStudy(false);
   stopPlaying();
   for (const d of $$("dialog[open]")) d.close();
   session.replay = { id, k, seat: null, reveal: false };
@@ -219,6 +221,7 @@ export function leaveReplay() {
   stopPlaying();
   session.replay = null;
   $("#replay-bar").hidden = true;
+  document.body.classList.remove("replaying");
   if (live) setSession(live.gid, live.tokens, live.seat);
   live = null;
   return true;
@@ -295,8 +298,9 @@ export function renderReplay() {
   if (rv && els.glow) {
     if (rv.best_action) glowFor(rv.best_action, true, "Best");
     if (rv.action && JSON.stringify(rv.action) !== JSON.stringify(rv.best_action)) {
+      const sameSpot = rv.best_action && rv.action[0] === rv.best_action[0] && rv.action[1] === rv.best_action[1];
       const before = els.glow.children.length;
-      glowFor(rv.action, true, "Yours");
+      glowFor(rv.action, true, "Yours", sameSpot ? 20 : 0);
       [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
     }
   }

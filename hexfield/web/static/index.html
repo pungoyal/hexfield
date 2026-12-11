@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hexfield · strategy trainer</title>
+<meta name="description" content="A hex-board settling and trading strategy game for 3–6 players with tough bots, a built-in coach, replays, and multiplayer.">
 <meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f4efe6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7-12-7V9z' fill='%23b84222'/%3E%3Cpath d='M16 8l7 4v8l-7 4-7-4v-8z' fill='none' stroke='%23faf7f1' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="js/app.js"></script>
@@ -78,7 +80,7 @@
 
   <main class="board-wrap">
     <svg id="board" class="board" role="group" aria-label="Game board. Spots you can build on are buttons: Tab to one and press Enter, or type its letters."></svg>
-    <div class="eval-bar" id="eval-bar" aria-label="Position balance across players" title="Relative position strength across players"></div>
+    <div class="eval-bar" id="eval-bar" role="img" aria-label="Position balance across players" title="Relative position strength across players"></div>
     <div class="lobby" id="lobby" hidden></div>
     <div class="replay-bar" id="replay-bar" hidden role="toolbar" aria-label="Replay controls">
       <button class="btn ghost" id="rp-first" data-key="⇧←" title="Start (Home)" aria-label="Go to the start">⏮</button>

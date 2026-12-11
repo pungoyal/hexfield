@@ -16,20 +16,30 @@ export function setStudy(open, focus = "coach") {
   document.body.classList.toggle("study-log", on && focus === "log");
   $("#btn-study")?.setAttribute("aria-pressed", String(on && focus !== "log"));
   $("#btn-log")?.setAttribute("aria-pressed", String(on && focus === "log"));
+  if (!on && !session.replay) closeCoach();
 }
 
-// 12px vertical multi-player position balance stack on the board edge (visible in Study & Replay)
+// 10px vertical multi-player position balance stack on the board edge (visible in Study & Replay).
+// Caches exact engine eval rows for the current decision so background renders don't overwrite them.
+let evalCache = { key: null, rows: null };
 export function renderEvalBar(rows = null) {
   const bar = $("#eval-bar");
   if (!bar || !S) return;
-  const list = rows
-    ? rows.map((r) => ({ p: r.p, v: Math.max(0.2, r.value) }))
+  const key = decisionKey();
+  if (rows) evalCache = { key, rows };
+  else if (evalCache.key !== key) evalCache = { key: null, rows: null };
+  const exact = evalCache.rows;
+  const list = exact
+    ? exact.map((r) => ({ p: r.p, v: Math.max(0.2, r.value) }))
     : S.players.map((pl, p) => ({ p, v: Math.max(0.4, pl.fame + production(p).total / 18) }));
   const sum = list.reduce((a, x) => a + x.v, 0) || 1;
-  const html = list.map((x) => {
-    const pct = (100 * x.v) / sum;
-    return `<i style="flex:${x.v.toFixed(2)};background:${pc(x.p)}" title="${esc(S.players[x.p].name)}: ${rows ? `${x.v.toFixed(2)} fame-eq` : `${S.players[x.p].fame} fame`} (${Math.round(pct)}%)"></i>`;
-  }).join("");
+  const parts = list.map((x) => {
+    const pct = Math.round((100 * x.v) / sum);
+    const val = exact ? `${x.v.toFixed(2)} fame-eq` : `${S.players[x.p].fame} fame`;
+    return { ...x, pct, desc: `${S.players[x.p].name}: ${val} (${pct}%)` };
+  });
+  bar.setAttribute("aria-label", `Position balance: ${parts.map((x) => x.desc).join(", ")}`);
+  const html = parts.map((x) => `<i style="flex:${x.v.toFixed(2)};background:${pc(x.p)}" title="${esc(x.desc)}"></i>`).join("");
   setHTML(bar, html);
 }
 
@@ -140,7 +150,11 @@ export const onScreen = (el) => { const r = el.getBoundingClientRect(); return r
 export let optSel = null;
 export function glowSteps(steps, rank = null) {
   clearGlow();
-  (steps || []).forEach((a, idx) => glowFor(a, true, idx === 0 && rank !== null ? (rank === 0 ? "#1 Best" : `#${rank + 1}`) : ""));
+  const tag = rank === null ? "" : rank === 0 ? "#1 Best" : `#${rank + 1}`;
+  let badged = false;
+  for (const a of steps || []) {
+    if (glowFor(a, true, !badged ? tag : "")) badged = true;
+  }
 }
 export function optSteps(i) { const o = $("#coach-out")._opts?.[i]; return o ? o.steps || [o.action] : null; }
 export function selectOpt(li, scroll) {

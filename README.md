@@ -47,7 +47,7 @@ hexfield --stats                       # accuracy across your finished games, an
 The browser client uses the same engine, bots and coach. It uses a light cartographic
 theme (*Cartographer's Daylight Atlas*) with zero external assets or webfonts, a matte
 woodblock SVG board (every hex is its own small landscape, and there are no image files),
-animated dice and production, a card tray, non-blocking trade drawers for the bank, docks
+animated dice and production, a card tray, board-visible trade drawers for the bank, docks
 and players, and a dual-mode Deep Study coach rail. Reloading the page resumes the game,
 and so does restarting the server.
 
@@ -56,10 +56,10 @@ and so does restarting the server.
   bar tracks your live accuracy and opens the **Deep Study** rail (hints, move reviews,
   game log and settings) along with a vertical position-balance bar on the board's edge
   whenever you click it, press `H`, or step into a replay.
-* **Non-blocking trade drawers.** Bank trades, player offers and incoming counter-offers
-  slide in along the right edge on desktop (or as a bottom sheet on phones) so the island
-  stays visible while you weigh the deal, previewing your post-trade hand, unlocked builds,
-  dock alternatives and the coach's verdict.
+* **Board-visible trade drawers.** Bank trades, player offers and incoming counter-offers
+  slide in along the right edge on desktop (or rise as a bottom sheet on smaller screens)
+  so the island stays visible while you weigh the deal, previewing your post-trade hand,
+  unlocked builds, dock alternatives and the coach's verdict.
 
 * **What you can do stands out.** On your move, everything you can press is drawn larger:
   the Roll button, the builds you can afford, a playable venture, the spots on the
@@ -158,8 +158,8 @@ trade offers, rangers).
 
 A new game can seat several humans, with bots in the other chairs (3 to 6 players in all).
 
-* **Pass and play**: one screen. It goes dark between players, and the next player
-  confirms before their cards show.
+* **Pass and play**: one screen. A privacy screen hides the board between players, and the
+  next player confirms before their cards show.
 * **Online**: one device each. Start the server with `hexfield-web --lan`, create the
   game and send the others the invite link from the lobby. Each seat has its own secret
   key, kept in that browser. A player only ever receives their own hand. Only the machine

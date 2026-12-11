@@ -104,10 +104,14 @@ export function openBotOffer() {
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
-  // if you already have a 2:1 or 3:1 dock covering the cards they ask for, remind you of your own rate
+  // if you already have a 2:1 or 3:1 dock covering a card they ask for (and the bank has what they offer), remind you
   const alt = $("#bo-alt");
   if (alt) {
-    const docks = RES.map((r, i) => S.ratios[i] < 4 && S.hand[i] >= S.ratios[i] ? `${S.ratios[i]}:1 ${r} dock` : null).filter(Boolean);
+    const bankHas = po.give.some((n, j) => n > 0 && S.bank[j] > 0);
+    const docks = bankHas
+      ? RES.map((r, i) => po.get[i] > 0 && S.ratios[i] < 4 && S.hand[i] >= S.ratios[i]
+        ? (S.ratios[i] === 2 ? `2:1 ${r} dock` : "3:1 dock") : null).filter(Boolean)
+      : [];
     alt.hidden = !docks.length;
     alt.innerHTML = docks.length ? `<span>⚓ On your turn, you already have a <b>${esc(docks[0])}</b> available.</span>` : "";
   }
@@ -409,9 +413,10 @@ export function showHelp() {
       ${k(["Space"], "The obvious move, everywhere: the green-ringed choice. The board starts raw: when it is a spot to pick, the first Space shows each spot's letters and pips and rings the best one, and a second Space builds there. Otherwise the roll, or End turn once nothing else is left; in a dialog the recommended answer (the coach's verdict on an offer, the suggested discard, the trade that unlocks your best build, the richest player to rob). Keep pressing to follow a multi-step recommendation")}
       ${k(["A", "S", "F", "…"], "Pick a board spot (setup, build modes, bandit) once Space has shown the letters. Spots are ranked: A is always the best, then S, F, G… down the home row; weaker spots get two letters")}
       ${k(["⌫"], "Take back a typed letter")}${k(["1", "2", "3"], "Choose who to rob (when asked)")}
-      ${k(["⇧D"], "Reopen the discard dialog")}${k(["⇧Y"], "Reopen a bot's trade offer")}${k(["Esc"], "Cancel: typed letters, then build mode, then the coach panel")}
+      ${k(["⇧D"], "Reopen the discard dialog")}${k(["⇧Y"], "Reopen a bot's trade offer")}${k(["Esc"], "Cancel: typed letters, then build mode, then the coach panel or Deep Study rail")}
     </div>
     <h3>Coach and game</h3>
+    <p class="muted">Use <b>Coach</b> or <b>Log</b> in the top bar on desktop to open or close the Deep Study rail; hints and replays open it automatically.</p>
     <div class="help-grid">
       ${k(["H"], "Hint: the engine's top options")}${k(["⇧1–⇧5"], "Play hint option 1–5")}${k(["⇧V"], "Evaluate every player")}${k(["⇧A"], "All your moves, rated")}
       ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
@@ -529,7 +534,7 @@ export function syncNewGame(e) {
   } else {
     $("#new-names").replaceChildren();
   }
-  $("#new-multi-note").textContent = mode === "hotseat" ? "One screen for everyone: it goes dark between players, so nobody sees another hand."
+  $("#new-multi-note").textContent = mode === "hotseat" ? "One screen for everyone: a privacy screen hides the board between players, so nobody sees another hand."
     : mode !== "online" ? ""
     : G.me?.accounts ? "You get a link to send the others. They sign in with a passkey to take their seat."
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."

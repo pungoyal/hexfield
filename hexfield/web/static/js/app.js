@@ -288,10 +288,12 @@ export function wireUI() {
   $("#btn-eval").onclick = showEval;
   $("#btn-review").onclick = showFullReview;
   $("#btn-study").onclick = () => {
+    if (session.replay) return;
     const open = document.body.classList.contains("study-open") && !document.body.classList.contains("study-log");
     setStudy(!open, "coach");
   };
   $("#btn-log").onclick = () => {
+    if (session.replay) return;
     const open = document.body.classList.contains("study-open") && document.body.classList.contains("study-log");
     setStudy(!open, "log");
   };
@@ -375,10 +377,13 @@ export function wireUI() {
     const li = e.target.closest(".rev");
     clearGlow();
     if (!li) return;
-    if (li.dataset.b) glowFor(JSON.parse(li.dataset.b), true);
-    if (li.dataset.a && li.dataset.a !== li.dataset.b) {
+    const best = li.dataset.b ? JSON.parse(li.dataset.b) : null;
+    const mine = li.dataset.a ? JSON.parse(li.dataset.a) : null;
+    if (best) glowFor(best, true, "Best");
+    if (mine && li.dataset.a !== li.dataset.b) {
+      const sameSpot = best && mine[0] === best[0] && mine[1] === best[1];
       const before = els.glow.children.length;
-      glowFor(JSON.parse(li.dataset.a), true);
+      glowFor(mine, true, "Yours", sameSpot ? 20 : 0);
       [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
     }
   });

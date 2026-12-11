@@ -263,9 +263,9 @@ export function renderTargets() {
   }
 }
 
-export function glowFor(a, keep = false, badge = "") {
+export function glowFor(a, keep = false, badge = "", badgeDy = 0) {
   if (!keep) clearGlow();
-  if (!a || a[0] === "macro") return;
+  if (!a || a[0] === "macro") return false;
   const g = els.glow;
   let bx = null, by = null;
   if ((a[0] === "settle" || a[0] === "town") && B.vertices[a[1]]) {
@@ -281,13 +281,15 @@ export function glowFor(a, keep = false, badge = "") {
     svg("polygon", { class: "glow-mark", points: els.hexPts(h.x, h.y, 0.88) }, g);
     bx = h.x; by = h.y - 34;
   }
-  if (badge && bx !== null) {
-    const bg = svg("g", { class: "glow-badge", transform: `translate(${f1(bx)} ${f1(by)})` }, g);
+  if (bx === null) return false;
+  if (badge) {
+    const bg = svg("g", { class: "glow-badge", transform: `translate(${f1(bx)} ${f1(by + badgeDy)})` }, g);
     const w = 14 + badge.length * 6.5;
     svg("rect", { x: -w / 2, y: -9, width: w, height: 18, rx: 9 }, bg);
     const tx = svg("text", { y: 3.5 }, bg);
     tx.textContent = badge;
   }
+  return true;
 }
 export function clearGlow() { els.glow?.replaceChildren(); }
 
