@@ -49,6 +49,7 @@ export function buildBoard() {
 
   // docks (under the tiles so the jetties tuck in)
   const gDocks = svg("g", { class: "docks" }, board);
+  gDocks.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
   for (const dock of B.docks) {
     const [a, b] = dock.v.map((v) => B.vertices[v]);
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;

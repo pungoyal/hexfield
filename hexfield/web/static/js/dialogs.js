@@ -161,7 +161,7 @@ function renderCounter() {
   const tile = (side, r) => {
     const n = counter[side][r], max = side === "give" ? S.hand[r] : 9;
     return `<div class="pick ${n ? "on" : ""} r-${RES[r]}">
-      <button class="pick-add" data-side="${side}" data-r="${r}" ${n < max ? "" : "disabled"} aria-label="${side === "give" ? "give" : "ask for"} one more ${RES[r]}">${icon("i-" + RES[r])}${n ? `<span class="n">×${n}</span>` : ""}<span class="have">have ${S.hand[r]}</span></button>
+      <button class="pick-add" data-side="${side}" data-r="${r}" ${n < max ? "" : "disabled"} aria-label="${side === "give" ? "give" : "ask for"} one more ${RES[r]}">${cardArt("card", RES[r])}${n ? `<span class="n">×${n}</span>` : ""}<span class="have">have ${S.hand[r]}</span></button>
       <button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1" ${n ? "" : "hidden"} aria-label="one fewer ${RES[r]}">−</button></div>`;
   };
   $("#boc-give").innerHTML = RES.map((_, r) => tile("give", r)).join("");
@@ -225,7 +225,7 @@ export function renderTrade() {
     const n = trade[side][r];
     const max = side === "give" ? S.hand[r] : 9;
     return `<div class="pick ${n ? "on" : ""} r-${RES[r]}">
-      <button class="pick-add" data-side="${side}" data-r="${r}" data-key="${side === "give" ? "" : "⇧"}${r + 1}" ${live && n < max ? "" : "disabled"} title="${side === "give" ? "Give" : "Ask for"} one more ${RES[r]} (you have ${S.hand[r]})">${icon("i-" + RES[r])}${n ? `<span class="n">×${n}</span>` : ""}<span class="have">${n ? `${S.hand[r]} → <b>${S.hand[r] + (side === "give" ? -n : n)}</b>` : `have ${S.hand[r]}`}</span></button>
+      <button class="pick-add" data-side="${side}" data-r="${r}" data-key="${side === "give" ? "" : "⇧"}${r + 1}" ${live && n < max ? "" : "disabled"} title="${side === "give" ? "Give" : "Ask for"} one more ${RES[r]} (you have ${S.hand[r]})">${cardArt("card", RES[r])}${n ? `<span class="n">×${n}</span>` : ""}<span class="have">${n ? `${S.hand[r]} → <b>${S.hand[r] + (side === "give" ? -n : n)}</b>` : `have ${S.hand[r]}`}</span></button>
       <button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1" data-key="⌥${side === "give" ? "" : "⇧"}${r + 1}" ${n ? "" : "hidden"} aria-label="one fewer ${RES[r]}">−</button></div>`;
   };
   $("#offer-give").innerHTML = RES.map((_, r) => tile("give", r)).join("");

@@ -35,6 +35,7 @@ export function boardDefs() {
   return `
     ${base}
     <clipPath id="hexclip"><polygon points="${hexPoints(0, 0, 59)}"/></clipPath>
+    <clipPath id="dockclip"><circle cx="0" cy="-4.2" r="10.2"/></clipPath>
     <linearGradient id="rim" x1=".18" y1="0" x2=".82" y2="1"><stop offset="0" stop-color="#fffdf8" stop-opacity=".55"/><stop offset=".42" stop-color="#fffdf8" stop-opacity="0"/><stop offset=".58" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".28"/></linearGradient>
     <radialGradient id="vignette" cx="50%" cy="48%" r="64%"><stop offset=".68" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".18"/></radialGradient>
     <radialGradient id="g-token" cx="35%" cy="28%" r="76%"><stop offset="0" stop-color="#fffdf8"/><stop offset=".65" stop-color="#f7f1e3"/><stop offset="1" stop-color="#e5dac2"/></radialGradient>
@@ -141,6 +142,6 @@ export function tokenArt(num, pips) {
 export function dockBadge(kind) {
   const inner = kind === "any"
     ? `<text class="rate big" y="4.5">3:1</text><text class="any" y="-6.6">any</text>`
-    : `<use class="dock-ico r-${kind}" href="#i-${kind}" x="-8.5" y="-14.5" width="17" height="17"/><text class="rate" y="12.2">2:1</text>`;
+    : `<g clip-path="url(#dockclip)"><image href="art/card-${kind}.webp" x="-11" y="-15.2" width="22" height="22" preserveAspectRatio="xMidYMid slice"/></g><circle class="dock-ring" cx="0" cy="-4.2" r="10.2"/><text class="rate" y="12.4">2:1</text>`;
   return `<circle class="pb-shadow" cy="2.4" r="19.6"/><circle class="pb-wood" r="19"/><circle class="pb-brass" r="16.9"/><circle class="pb-face" r="15.5"/>${inner}`;
 }
