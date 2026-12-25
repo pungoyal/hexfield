@@ -2713,7 +2713,7 @@ impl AIPlayer {
         }
         let believed: [f64; 5] = match real.belief {
             Some(ref b) => b[responder][proposer],
-            None => real.hands[proposer].map(|x| x as f64),
+            None => real.hand_f64(proposer),
         };
         let mine = real.hands[responder];
         let mut options: Vec<([i32; 5], [i32; 5])> = Vec::new();

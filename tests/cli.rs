@@ -1183,3 +1183,92 @@ fn test_interactive_build_prompts_and_auto_town() {
         .expect("auto town");
     assert!(game.s.towns[me].contains(&keep_v));
 }
+
+#[test]
+fn test_delay_validation_rejects_non_finite_negative_and_huge() {
+    for bad_delay in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -0.5, 1e300] {
+        let args = CliArgs {
+            delay: bad_delay,
+            ..Default::default()
+        };
+        assert!(
+            args.validate().is_err(),
+            "expected delay={bad_delay} to be rejected"
+        );
+    }
+
+    // CLI binary invocation with `--delay inf` and `--delay 1e300` exits non-zero cleanly.
+    let bin = env!("CARGO_BIN_EXE_hexfield");
+    for arg in ["inf", "1e300"] {
+        let out = Command::new(bin)
+            .args(["--delay", arg, "--games"])
+            .output()
+            .expect("run hexfield");
+        assert!(
+            !out.status.success(),
+            "expected `--delay {arg}` to fail validation"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("delay"),
+            "expected delay error on stderr for `--delay {arg}`, got: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn test_bank_trade_repeat_overflow_and_discard_overflow() {
+    let mut game = make_game(7, Some(3));
+    to_my_main(&mut game);
+    game.show_board = false;
+    let me = game.human;
+
+    // Give enough timber for a real 4:1 bank trade; overflowing repeat count must NOT execute 1 trade.
+    game.s.hands[me] = [4, 0, 0, 0, 0];
+    let before = game.s.hands[me];
+    let answers = ["t timber stone 999999999999999999999999", "e"];
+    let (mut q, mut pull) = scripted_answers(&answers);
+    let mut out = Vec::new();
+    game.human_turn_step_scripted(&mut out, &mut |p, _| pull(&mut q, p))
+        .expect("overflow trade rejected then end");
+    assert_eq!(game.s.hands[me], before, "overflow count must not trade");
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains("n is the number of trades"));
+
+    // Discard prompt with overflowing i32 sum (`2147483647t 1c`) warns cleanly instead of panicking.
+    game.s.phase = Phase::Discard;
+    game.s.hands[me] = [4, 4, 0, 0, 0];
+    game.s.discards.clear();
+    game.s.discards.insert(me, 4);
+    let discard_answers = ["2147483647t 1c", "2t 2c"];
+    let (mut dq, mut dpull) = scripted_answers(&discard_answers);
+    out.clear();
+    game.human_turn_step_scripted(&mut out, &mut |p, _| dpull(&mut dq, p))
+        .expect("overflow discard warned then accepted");
+    assert_eq!(game.s.hands[me], [2, 2, 0, 0, 0]);
+    let dtext = String::from_utf8_lossy(&out);
+    assert!(dtext.contains("need exactly 4"));
+}
+
+#[test]
+fn test_selfplay_and_tune_help_smoke() {
+    for (bin, expected) in [
+        (env!("CARGO_BIN_EXE_selfplay"), "--levels"),
+        (env!("CARGO_BIN_EXE_tune"), "--iterations"),
+    ] {
+        let out = Command::new(bin)
+            .arg("--help")
+            .output()
+            .unwrap_or_else(|e| panic!("failed to run {bin} --help: {e}"));
+        assert!(
+            out.status.success(),
+            "{bin} --help failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(expected),
+            "{bin} --help missing {expected}: {stdout}"
+        );
+    }
+}

@@ -50,6 +50,9 @@ pub fn seat_plan(
     if !(3..=6).contains(&n) {
         return Err(IllegalAction::new("a game needs 3 to 6 players"));
     }
+    if seat.is_some_and(|s| s > n) {
+        return Err(IllegalAction::new("seat out of range"));
+    }
     let mut rng = PyRandom::from_seed(seed);
     let mine: Vec<usize> = if names.len() == 1 {
         let s_idx = match seat {

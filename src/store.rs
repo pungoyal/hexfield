@@ -354,18 +354,42 @@ impl<'de> Deserialize<'de> for SummaryFile {
                     meta: None,
                     entries: None,
                 };
+                let mut raw_seats: Option<Value> = None;
+                let mut raw_options: Option<Value> = None;
+                let mut raw_meta: Option<Value> = None;
+                let mut raw_entries: Option<Value> = None;
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "version" => out.version = Some(map.next_value()?),
                         "seed" => out.seed = Some(map.next_value::<Box<RawValue>>()?),
-                        "seats" => out.seats = map.next_value().ok(),
-                        "options" => out.options = map.next_value().ok(),
-                        "meta" => out.meta = map.next_value().ok(),
-                        "entries" => out.entries = map.next_value().ok(),
+                        "seats" => raw_seats = Some(map.next_value()?),
+                        "options" => raw_options = Some(map.next_value()?),
+                        "meta" => raw_meta = Some(map.next_value()?),
+                        "entries" => raw_entries = Some(map.next_value()?),
                         _ => {
                             let _ = map.next_value::<de::IgnoredAny>()?;
                         }
                     }
+                }
+                let readable = out
+                    .version
+                    .as_ref()
+                    .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
+                    .is_some_and(|v| READABLE_VERSIONS.iter().any(|&r| r as i64 == v));
+                out.meta = raw_meta.and_then(|v| match v {
+                    Value::Object(m) => Some(m),
+                    _ => None,
+                });
+                if readable {
+                    out.seats = raw_seats.and_then(|v| serde_json::from_value(v).ok());
+                    out.options = raw_options.and_then(|v| match v {
+                        Value::Object(m) => Some(m),
+                        _ => None,
+                    });
+                    out.entries = raw_entries.and_then(|v| match v {
+                        Value::Array(a) => Some(a),
+                        _ => None,
+                    });
                 }
                 Ok(out)
             }
@@ -428,7 +452,7 @@ fn read_and_cache(key: &CacheKey) -> Option<SummaryFile> {
         Some(v) => CachedVersion::Int(v),
         None => CachedVersion::Other,
     };
-    let mut cache = VERSION_CACHE.lock().expect("version cache poisoned");
+    let mut cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() > 5000 {
         cache.clear();
     }
@@ -494,7 +518,7 @@ pub fn list_games_in(
         }
         let key = (path, mtime, size);
         let skip = {
-            let cache = VERSION_CACHE.lock().expect("version cache poisoned");
+            let cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             cache.get(&key).is_some_and(|v| !is_readable_version(v))
         };
         if skip {
@@ -525,14 +549,14 @@ pub fn other_versions_in(home_dir: &Path, owner: &str) -> Result<usize, StoreErr
     for (mtime, _gid, path, size) in scan_files(home_dir, owner)? {
         let key = (path, mtime, size);
         let cached = {
-            let cache = VERSION_CACHE.lock().expect("version cache poisoned");
+            let cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             cache.get(&key).cloned()
         };
         let v = match cached {
             Some(v) => v,
             None => {
                 let _ = read_and_cache(&key);
-                let cache = VERSION_CACHE.lock().expect("version cache poisoned");
+                let cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 cache.get(&key).cloned().unwrap_or(CachedVersion::Other)
             }
         };

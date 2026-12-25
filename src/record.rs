@@ -211,8 +211,8 @@ impl<'de> Deserialize<'de> for Entry {
                 let seat = arr
                     .get(1)
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| de::Error::custom("missing mark seat"))?
-                    as usize;
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| de::Error::custom("missing mark seat"))?;
                 let label = arr
                     .get(2)
                     .and_then(Value::as_str)
@@ -697,6 +697,16 @@ impl RawRecordFile {
                 .collect::<Result<_, _>>()?,
             Some(_) => return Err(RecordError::new("bad entries in this game file")),
         };
+        for entry in &entries {
+            if let Entry::Mark { seat, .. } = entry
+                && *seat >= seats.len()
+            {
+                return Err(RecordError::new(format!(
+                    "mark seat {seat} out of range (table has {} seats)",
+                    seats.len()
+                )));
+            }
+        }
 
         let reviews: Vec<Value> = match self.reviews {
             None | Some(Value::Null) => Vec::new(),

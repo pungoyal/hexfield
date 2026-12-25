@@ -675,6 +675,18 @@ impl GameState {
         if !(2..=6).contains(&n_players) {
             return Err("2 to 6 players".to_string());
         }
+        let names = match opts.names {
+            Some(ns) => {
+                if ns.len() != n_players {
+                    return Err(format!(
+                        "expected {n_players} player names, got {}",
+                        ns.len()
+                    ));
+                }
+                ns
+            }
+            None => (0..n_players).map(|i| format!("P{i}")).collect(),
+        };
         let mut master = match &opts.seed {
             Some(s) => PyRandom::from_seed(s),
             None => PyRandom::from_os(),
@@ -703,9 +715,6 @@ impl GameState {
             VENTURE_DECK_COUNTS
         };
         let bank_start = if large { LARGE_BANK_START } else { BANK_START };
-        let names = opts
-            .names
-            .unwrap_or_else(|| (0..n_players).map(|i| format!("P{i}")).collect());
 
         let dice_rng = PyRandom::from_seed(&draw());
         let steal_rng = PyRandom::from_seed(&draw());
@@ -1667,7 +1676,7 @@ impl GameState {
         if self.phase != Phase::Discard || owed == 0 {
             return Err(IllegalAction::new("no discard owed"));
         }
-        if counts.iter().sum::<i32>() != owed {
+        if counts.iter().map(|&c| i64::from(c)).sum::<i64>() != i64::from(owed) {
             return Err(IllegalAction::new(format!(
                 "must discard exactly {owed} cards"
             )));

@@ -297,6 +297,12 @@ impl CliArgs {
         {
             return Err("seat must be <= number of players".to_string());
         }
+        if !self.delay.is_finite()
+            || self.delay < 0.0
+            || Duration::try_from_secs_f64(self.delay).is_err()
+        {
+            return Err("delay must be a non-negative finite number of seconds".to_string());
+        }
         Ok(())
     }
 }
@@ -1046,15 +1052,19 @@ impl Game {
                 } else {
                     None
                 };
-                let _ = self.apply(&a, pub_why);
+                self.apply(&a, pub_why).unwrap_or_else(|e| {
+                    panic!("bot {} produced illegal action {a:?}: {e}", self.s.names[p])
+                });
                 self.flush_events(w);
                 if self.reason_on && !why.is_empty() && !matches!(a, Action::Roll | Action::End) {
                     self.reason(w, &why);
                 } else {
                     self.last_reason.clear();
                 }
-                if self.delay > 0.0 {
-                    std::thread::sleep(Duration::from_secs_f64(self.delay));
+                if self.delay > 0.0
+                    && let Ok(dur) = Duration::try_from_secs_f64(self.delay)
+                {
+                    std::thread::sleep(dur);
                 }
                 Ok(())
             }
@@ -1173,9 +1183,10 @@ impl Game {
                 };
 
             let mut apply_fn = |st_ref: &mut GameState, a: &Action| -> Result<(), Control> {
-                if st_ref.apply(a).is_ok() {
-                    applied_action = Some(a.clone());
-                }
+                st_ref
+                    .apply(a)
+                    .unwrap_or_else(|e| panic!("agreed trade {a:?} failed: {e}"));
+                applied_action = Some(a.clone());
                 Ok(())
             };
 
@@ -1783,7 +1794,8 @@ impl Game {
             w,
             &format!("vertex {v}: {}", self.s.board.describe_vertex(v)),
         );
-        let _ = self.act(&Action::Settle(v), 1);
+        self.act(&Action::Settle(v), 1)
+            .unwrap_or_else(|e| panic!("setup settle {v} failed: {e}"));
         Ok(())
     }
 
@@ -1800,7 +1812,8 @@ impl Game {
             SpotKind::Edge,
             &legal,
         )?;
-        let _ = self.act(&Action::Trail(e), 1);
+        self.act(&Action::Trail(e), 1)
+            .unwrap_or_else(|err| panic!("setup trail {e} failed: {err}"));
         Ok(())
     }
 
@@ -1811,7 +1824,8 @@ impl Game {
     ) -> Result<(), Control> {
         let legal = self.s.legal_trails(self.human);
         if legal.is_empty() {
-            let _ = self.act(&Action::EndFreeTrails, 1);
+            self.act(&Action::EndFreeTrails, 1)
+                .unwrap_or_else(|err| panic!("end free trails failed: {err}"));
             return Ok(());
         }
         let e = self.pick_spot(
@@ -1824,7 +1838,8 @@ impl Game {
             SpotKind::Edge,
             &legal,
         )?;
-        let _ = self.act(&Action::Trail(e), 1);
+        self.act(&Action::Trail(e), 1)
+            .unwrap_or_else(|err| panic!("free trail {e} failed: {err}"));
         Ok(())
     }
 
@@ -1854,16 +1869,20 @@ impl Game {
                     self.warn(w, "couldn't parse that - try e.g. 'timber 2 stone'");
                 }
                 CommandOut::Parsed(counts) => {
-                    let sum: i32 = counts.iter().sum();
-                    if sum != k {
+                    let sum: i64 = counts.iter().map(|&c| i64::from(c)).sum();
+                    if sum != i64::from(k) {
                         self.warn(
                             w,
                             &format!(
                                 "that's {}, need exactly {k}",
-                                plural(sum.max(0) as usize, "card", None)
+                                plural(
+                                    usize::try_from(sum.max(0)).unwrap_or(usize::MAX),
+                                    "card",
+                                    None
+                                )
                             ),
                         );
-                    } else if (0..5).any(|r| counts[r] > hand[r]) {
+                    } else if (0..5).any(|r| counts[r] < 0 || counts[r] > hand[r]) {
                         self.warn(w, "you don't have those cards");
                     } else {
                         break counts;
@@ -1885,7 +1904,8 @@ impl Game {
                 );
             }
         }
-        let _ = self.apply(&Action::Discard(counts), None);
+        self.apply(&Action::Discard(counts), None)
+            .unwrap_or_else(|e| panic!("discard {counts:?} failed: {e}"));
         Ok(())
     }
 
@@ -2066,7 +2086,8 @@ impl Game {
                 }
             }
         }
-        let _ = self.act(&Action::Bandit { hex: h, victim }, 1);
+        self.act(&Action::Bandit { hex: h, victim }, 1)
+            .unwrap_or_else(|e| panic!("bandit ({h}, {victim:?}) failed: {e}"));
         Ok(())
     }
 
@@ -2079,7 +2100,8 @@ impl Game {
         read_line: &mut dyn FnMut(&str, &GameState) -> Option<String>,
     ) -> Result<(), Control> {
         if self.s.phase == Phase::PreRoll && self.autoroll && !self.s.playable(self.human, RANGER) {
-            let _ = self.apply(&Action::Roll, None);
+            self.apply(&Action::Roll, None)
+                .unwrap_or_else(|e| panic!("auto-roll failed: {e}"));
             self.flush_events(w);
             return Ok(());
         }
@@ -2335,11 +2357,12 @@ impl Game {
                     return Err(IllegalAction::new("unknown resource").into());
                 };
                 let a = Action::Bank { give, get };
-                let n = args
-                    .last()
-                    .filter(|x| is_ascii_digits(x))
-                    .and_then(|x| x.parse::<usize>().ok())
-                    .unwrap_or(1);
+                let n = match args.last().copied().filter(|x| is_ascii_digits(x)) {
+                    None => 1,
+                    Some(x) => x.parse::<usize>().map_err(|_| {
+                        IllegalAction::new("n is the number of trades, e.g. t timber stone 2")
+                    })?,
+                };
                 if n == 1 {
                     return Ok(Some(MainCmd::Action(a)));
                 }
@@ -2470,14 +2493,19 @@ impl Game {
             return Ok(());
         };
         let (final_give, final_get) = terms[&partner];
-        let _ = self.act(
+        if let Err(ex) = self.act(
             &Action::Trade {
                 partner,
                 give: final_give,
                 get: final_get,
             },
             1,
-        );
+        ) {
+            if let Some(snap) = self.history.pop() {
+                self.rec.truncate(snap.rec_len);
+            }
+            self.warn(w, &ex.to_string());
+        }
         Ok(())
     }
 

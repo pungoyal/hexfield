@@ -1880,3 +1880,151 @@ fn rules_extra_edge_cases_fair_dice_deferred_win_and_seed_precision() {
     assert!(desc.contains("10 stone"));
     assert!(desc.contains("3:1 dock"));
 }
+
+#[test]
+fn test_store_other_versions_with_incompatible_non_empty_seats() {
+    let home = temp_home("other-versions-nonempty-seats");
+    let dir = store::games_dir_in(&home, "").unwrap();
+
+    // Format 1 save where `seats` elements omit `kind` and appear both after and before `version`.
+    fs::write(
+        dir.join("20250101-000001-aaaaaa.json"),
+        r#"{"version":1,"seed":42,"seats":[{"name":"Alice"},{"name":"Bot"}],"entries":[]}"#,
+    )
+    .unwrap();
+    // Format 4 future save where `seats` comes BEFORE `version` and `entries` has an incompatible shape.
+    fs::write(
+        dir.join("20250101-000002-bbbbbb.json"),
+        r#"{"seats":[{"name":"Alice","role":"host"}],"entries":{"nested":true},"version":4,"seed":99}"#,
+    )
+    .unwrap();
+    // Valid format 3 save should still list normally.
+    let mut rec = Record::new(
+        Seed::from_u64(7),
+        vec![
+            Seat::human("You"),
+            Seat::bot("Vera", "hard", "balanced"),
+            Seat::bot("Magnus", "hard", "balanced"),
+        ],
+        RecordOptions::default(),
+        Map::new(),
+        true,
+    );
+    store::save_in(&home, "20250101-000003-cccccc", &mut rec, "", &Map::new()).unwrap();
+
+    assert_eq!(store::other_versions_in(&home, "").unwrap(), 2);
+    let listed = store::list_games_in(&home, 20, "").unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "20250101-000003-cccccc");
+    // Repeat call exercises the cached path as well.
+    assert_eq!(store::other_versions_in(&home, "").unwrap(), 2);
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn test_seed_digit_cap_matches_cpython() {
+    let ok_4300 = "9".repeat(Seed::MAX_SEED_DIGITS);
+    assert!(Seed::from_decimal_str(&ok_4300).is_ok());
+    assert!(Seed::from_decimal_str(&format!("-{ok_4300}")).is_ok());
+    assert!(Seed::from_decimal_str(&format!("+{ok_4300}")).is_ok());
+
+    let too_long = "9".repeat(Seed::MAX_SEED_DIGITS + 1);
+    assert!(Seed::from_decimal_str(&too_long).is_err());
+    assert!(Seed::from_decimal_str(&format!("-{too_long}")).is_err());
+    assert!(Seed::from_decimal_str(&format!("+{too_long}")).is_err());
+
+    // Record::loads must also reject huge JSON integer seeds without quadratic work.
+    let json = format!(
+        r#"{{"version":2,"seed":{},"seats":[{{"name":"You","kind":"human"}},{{"name":"Vera","kind":"bot"}},{{"name":"Magnus","kind":"bot"}}]}}"#,
+        "9".repeat(10_000)
+    );
+    assert!(Record::loads(&json).is_err());
+}
+
+#[test]
+fn test_discard_overflow_and_names_len_validation() {
+    let mut s = GameState::with_options(GameOptions::new(3).seed(42)).unwrap();
+    s.phase = Phase::Discard;
+    s.hands[0] = [4, 4, 0, 0, 0];
+    s.discards.insert(0, 4);
+
+    // Must return Err(IllegalAction) instead of panicking or wrapping in i32 addition.
+    let err = s
+        .apply(&Action::Discard([i32::MAX, 1, 0, 0, 0]))
+        .unwrap_err();
+    assert!(err.to_string().contains("must discard exactly 4 cards"));
+
+    // Cancelling signed sum `[i32::MAX, -i32::MAX + 4, 0, 0, 0]` sums to 4 in i64
+    // and must be rejected for negative / unaffordable counts.
+    let err_neg = s
+        .apply(&Action::Discard([i32::MAX, -i32::MAX + 4, 0, 0, 0]))
+        .unwrap_err();
+    assert!(err_neg.to_string().contains("you don't have those cards"));
+
+    // GameState::with_options rejects mismatched names length.
+    assert!(
+        GameState::with_options(
+            GameOptions::new(4)
+                .seed(1)
+                .names(vec!["A".to_string(), "B".to_string()])
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn test_record_rejects_out_of_bounds_mark_seat() {
+    let json = r#"{
+        "version": 2,
+        "seed": 42,
+        "seats": [
+            {"name": "You", "kind": "human"},
+            {"name": "Vera", "kind": "bot"},
+            {"name": "Magnus", "kind": "bot"}
+        ],
+        "entries": [["m", 3, "setup"]]
+    }"#;
+    let err = Record::loads(json).unwrap_err();
+    assert!(err.to_string().contains("mark seat"));
+}
+
+#[test]
+fn test_seat_plan_rejects_out_of_range_seat_and_counter_uses_hand_f64() {
+    use hexfield::ai::AIPlayer;
+    use hexfield::match_runner::seat_plan;
+
+    // Seat > total players must fail instead of dropping the human or panicking on AI_NAMES.
+    let err = seat_plan(
+        5,
+        "hard",
+        &Seed::from_u64(1),
+        Some(7),
+        Some("Vera"),
+        None,
+        "mixed",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("seat out of range"));
+
+    // When `belief` is None and `sim_hands` is Some, `counter_offer` must consult `hand_f64`
+    // rather than raw `hands[proposer]`.
+    let mut s = GameState::with_options(GameOptions::new(3).seed(42)).unwrap();
+    s.phase = Phase::Main;
+    s.current = 0;
+    s.hands[0] = [5, 5, 5, 5, 5]; // true hand has everything
+    s.hands[1] = [0, 0, 0, 0, 2]; // responder can afford `get`
+    s.belief = None;
+    // Hide proposer's resources via sim_hands so proposer appears to hold only 1 timber.
+    s.sim_hands = Some(vec![
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        [0.0; 5],
+    ]);
+    let mut ai = AIPlayer::hard(std::sync::Arc::clone(&s.board), Some(&Seed::from_u64(7)));
+    if let Some(c) = ai.counter_offer(&s, 1, 0, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1]) {
+        // Proposer's sim_hand has 0 of clay/grain/wool/stone and only 1 timber, so
+        // `give` cannot ask proposer for any extra card beyond the initial 1 timber.
+        assert_eq!(c.give, [1, 0, 0, 0, 0]);
+    }
+}

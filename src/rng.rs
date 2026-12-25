@@ -221,6 +221,10 @@ impl Seed {
         }
     }
 
+    /// Maximum decimal digit count accepted by [`Seed::from_decimal_str`], matching
+    /// CPython 3.11+'s default `sys.set_int_max_str_digits`.
+    pub const MAX_SEED_DIGITS: usize = 4300;
+
     /// Parse an exact base-10 signed integer string (optional leading `-` or `+`, ASCII digits).
     pub fn from_decimal_str(s: &str) -> Result<Self, String> {
         let s = s.trim();
@@ -234,6 +238,12 @@ impl Seed {
         } else {
             (false, s)
         };
+        if digits.len() > Self::MAX_SEED_DIGITS {
+            return Err(format!(
+                "integer seed exceeds {} digits",
+                Self::MAX_SEED_DIGITS
+            ));
+        }
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return Err(format!("invalid integer seed: {s}"));
         }
