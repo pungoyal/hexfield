@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+* Full Rust rewrite (Edition 2024, `rustc 1.100.1+`) of the game engine, AI/coach,
+  terminal UI (`hexfield`), web server (`hexfield-web`), backup tool, and multi-core
+  self-play/tuning binaries (`selfplay`, `tune`), backed by minimal pinned Cargo
+  dependencies (bundled SQLite via `rusqlite`, Axum/Tokio HTTP, pure-Rust `p256` WebAuthn,
+  and `flate2`/`tar`). The vanilla HTML/CSS/JS browser client is unchanged (zero build
+  step) and now lives in `static/`.
+* Performance & AI parity: preserves identical bot behavior and strength (180-game
+  self-play: `hard` wins 73.9%, 95% CI 67–80% against `medium` and `easy`) while running
+  ~25× faster than the Python implementation.
+* Full data & seed compatibility: bit-for-bit CPython MT19937 RNG (including lossless
+  129-bit+ seeds), unchanged v2 and v3 saved-game replay compatibility, unchanged
+  `accounts.db` SQLite schema and WebAuthn passkeys, and identical
+  `hexfield-YYYYMMDDTHHMMSSZ.tar.gz` backup archives for seamless upgrades on existing
+  deployments.
+* Hosting & containers: `hexfield-web` provides built-in `--healthcheck` and
+  `--backup <SOURCE> <DEST>` container modes (replacing Python `urllib` and
+  `python -m hexfield.backup`). The multi-stage slim Debian Docker image keeps UID `10001`,
+  `/data` and `/backups` volume layout, Compose hardening, and restore commands intact.
+
 ## 3.1.0
 
 * Browser UI: redesigned around a light daylight-atlas theme (zero external fonts or

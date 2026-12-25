@@ -1,12 +1,11 @@
 // End-to-end check of accounts in headless Chrome, with its virtual passkey authenticator.
 //
-//   HEXFIELD_HOME=$(mktemp -d) python3 -m hexfield.web --accounts --host-key <key> --no-browser &
+//   HEXFIELD_HOME=$(mktemp -d) cargo run --release --bin hexfield-web -- --accounts --host-key <key> --no-browser &
 //   node tools/e2e-accounts.mjs http://localhost:8765/ <key>
 //
 // Ada signs up and can't host until the admin allows it; then she starts an online game,
 // Bob signs up from her invite link and joins under his own name, signs out and back in.
 // The address must be localhost (a passkey can't belong to an IP address).
-// HEXFIELD_BROWSER_TESTS=1 python3 -m unittest tests.test_js runs it for you.
 
 import { launch } from "./browser.mjs";
 

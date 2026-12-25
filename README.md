@@ -1,6 +1,6 @@
 # Hexfield
 
-A hex-board settling and trading strategy game for 3–6 players with tough bots, a built-in coach, replays, and multiplayer — in the browser or a 256-colour terminal. Pure standard-library Python with zero runtime dependencies and a plain HTML/CSS/JS client with no build step.
+A hex-board settling and trading strategy game for 3–6 players with tough bots, a built-in coach, replays, and multiplayer — in the browser or a 256-colour terminal. Written in Rust with minimal audited Cargo dependencies (including bundled SQLite and pure-Rust P-256 WebAuthn) and a plain HTML/CSS/JS client with no build step.
 
 Play online at **[hex.vaari.dev](https://hex.vaari.dev)**, or run it locally in seconds.
 
@@ -12,15 +12,15 @@ Play online at **[hex.vaari.dev](https://hex.vaari.dev)**, or run it locally in 
 
 ## Quick start
 
-Requires Python 3.11 or newer.
+Requires Rust 1.100.1 or newer (Edition 2024).
 
 ```sh
-pip install .            # installs `hexfield` and `hexfield-web`
+cargo install --path .   # installs `hexfield`, `hexfield-web`, `selfplay`, and `tune`
 hexfield-web             # browser UI at http://127.0.0.1:8765
 hexfield                 # terminal UI (you + 3 hard bots)
 ```
 
-Running from a checkout works identically (`python3 -m hexfield.web` and `python3 -m hexfield`).
+Running from a checkout works identically (`cargo run --release --bin hexfield-web` and `cargo run --release --bin hexfield`).
 
 ```sh
 hexfield -o 2                                # you + 2 bots
@@ -72,7 +72,7 @@ At the bandit prompt, hexes use fixed letters (`F` or `F vera`) that never clash
 
 ## Saved games, replays, and progress
 
-Games save automatically under `~/.hexfield/games` (override with `HEXFIELD_HOME`). Each save records the board seed, table, decisions, and every drawn die, steal, and venture so saves stay valid across bot changes and resume seamlessly across terminal and browser.
+Games save automatically under `~/.hexfield/games` (override with `HEXFIELD_HOME`). Each save records the board seed, table, decisions, and every drawn die, steal, and venture so saves (both v2 and v3, including 129-bit+ seeds via full CPython MT19937 compatibility) stay valid across bot changes and resume seamlessly across terminal and browser.
 
 In the browser, **Games** (`Shift+G`) opens saved games, export/import, **Your progress** (accuracy over time, win rate, and top decision-category leaks), and **Replay** (`←`/`→` move by move, `[`/`]` between your decisions, `Space` play/pause, **All cards** reveal, and **Play on from here** branching with identical board and dice). In-progress online games restrict replay to your own seat until finished.
 
@@ -89,7 +89,7 @@ Seat any mix of humans and bots (3–6 players total):
 For a VM, container, or home server behind TLS, set a host key (16+ chars):
 
 ```sh
-export HEXFIELD_HOST_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+export HEXFIELD_HOST_KEY="$(openssl rand -hex 32)"
 hexfield-web --lan --no-browser --allow-host play.example.com
 ```
 
@@ -135,7 +135,7 @@ Every push to `main` runs `test`, `browser`, and `image` (builds, smoke-tests, p
 2. Copies `compose.yaml` and `.env` to `/opt/hexfield`, pulls the public image without server registry login, runs `backup` while the old server keeps serving, and replaces `hexfield` via `docker compose up -d --wait --no-deps hexfield`.
 3. Marks healthy releases as `*.good` and prunes old images; on failure rolls back to `*.good` (except SSH exit `255`, where outcome is unknown). Re-run a past `main` run's `deploy` job to roll back manually.
 
-**Backups.** `backup` (`python -m hexfield.backup /data /backups`) tars saved games and an online SQLite backup of `accounts.db` into `hexfield_backups` before every start (retained 30 days, minimum 7). Restore on the server:
+**Backups.** `backup` (`hexfield-web --backup /data /backups`) tars saved games and an online SQLite backup of `accounts.db` into `hexfield_backups` as `hexfield-YYYYMMDDTHHMMSSZ.tar.gz` before every start (retained 30 days, minimum 7). Restore on the server:
 
 ```sh
 cd /opt/hexfield
@@ -174,7 +174,7 @@ First-time server bootstrap: ensure `edge` is running, point DNS `A` record for 
 
 ## The coach & bots
 
-Everything in the engine lives in `hexfield/ai.py` with all evaluation weights in one table (`PARAMS`).
+Everything in the engine lives in `src/ai.rs` with all 38 evaluation weights in one table (`EvalParams` / `PARAM_NAMES`).
 
 * **Evaluation:** Scores each player in fame-equivalents from fame, bandit-aware diminishing production (boosted by matching docks, penalized for gaps), expansion room within 2 trails, hand quality and 7-risk, ventures, and Great Trail / Great Patrol races — shifting weight from timber/clay early to grain/stone late. Leader and 8+ fame opponents draw higher negative weight so bots gang up on whoever is winning.
 * **Search:** Beam search plans multi-step turns including *macro moves* (chained bank/dock trades into builds). At 7+ fame, an exact bounded win-now search (up to 4,000 nodes, typically <1 ms) finds forced wins without relying on steals. Opening setup uses snake-draft lookahead.
@@ -185,49 +185,57 @@ Everything in the engine lives in `hexfield/ai.py` with all evaluation weights i
 **Benchmarks & tuning:**
 
 ```sh
-python3 tools/selfplay.py --levels hard,medium,easy --games 180
-python3 tools/tune.py --iterations 50 --games 48 --out tuned.json
+cargo run --release --bin selfplay -- --levels hard,medium,easy --games 180
+cargo run --release --bin tune -- --iterations 50 --games 48 --out tuned.json
 ```
 
-Over 180 seat-rotated games, `hard` won **74%** (95% CI 67–80%) against one `medium` and one `easy` bot (33% baseline). Both SPSA-tuned weights (45.5% over 200 games) and next-round dice rollouts (48.8% over 480 games at 2× cost) scored inside noise and were not adopted.
+Over 180 seat-rotated games, `hard` won **73.9%** (95% CI 67–80%) against one `medium` and one `easy` bot (33.3% baseline), running ~25× faster than the original Python implementation with identical AI decisions. Both SPSA-tuned weights (45.5% over 200 games) and next-round dice rollouts (48.8% over 480 games at 2× cost) scored inside noise and were not adopted.
 
 ## Development
 
 ```
-hexfield/constants.py      rules data
-hexfield/board.py          hex geometry, board and dock generation (3–4p and 5–6p)
-hexfield/game.py           state, legal moves, transitions, great trail, rule options
-hexfield/ai.py             evaluation weights & styles, beam search, win-now, setup, trading
-hexfield/match.py          seating, trade/counter-offer resolution, headless matches
-hexfield/record.py         save format (seed + decisions + chance outcomes)
-hexfield/store.py          saved games on disk, cross-game statistics
-hexfield/backup.py         atomic backup tarball (games + SQLite online backup)
-hexfield/render.py         256-colour ANSI terminal board and panel
-hexfield/cli.py            terminal game, coach, undo, resume, replay, stats
-hexfield/web/server.py     HTTP API, seat keys, long-polling, static ETag/gzip serving
-hexfield/web/session.py    live games, offers, reviews, replays
-hexfield/web/accounts.py   SQLite account & session store
-hexfield/web/passkey.py    WebAuthn ES256 passkey verification (stdlib only)
-hexfield/web/static/art    22 illustrated WebP terrain tiles, resource cards, and venture plates
-hexfield/web/static/js     ES-module browser client (no build step):
-                           app · state · board · art · panels · keys · coach · dialogs ·
-                           effects · games · account · text · util · logic (DOM-free)
-tests/                     Python unit/HTTP/account tests + tests/js Node tests
-tools/                     selfplay.py, tune.py, browser.mjs, e2e.mjs, e2e-accounts.mjs
+src/constants.rs        rules data and fixed beginner board
+src/rng.rs              CPython-compatible MT19937 RNG, OS CSPRNG, lossless arbitrary-precision seeds
+src/board.rs            hex geometry, board and dock generation (3–4p and 5–6p)
+src/game.rs             state, legal moves, transitions, great trail, rule options
+src/ai.rs               evaluation weights & styles, beam search, win-now, setup, trading
+src/match_runner.rs     seating, trade/counter-offer resolution, multi-core headless matches
+src/record.rs           save format (v2 & v3: seed + decisions + chance outcomes)
+src/store.rs            saved games on disk, cross-game statistics
+src/backup.rs           atomic backup tarball (games + SQLite online backup)
+src/render.rs           256-colour ANSI terminal board and panel
+src/cli.rs              terminal game, coach, undo, resume, replay, stats
+src/web/server.rs       Axum HTTP API, seat keys, long-polling, static ETag/gzip serving
+src/web/session.rs      live games, offers, reviews, replays
+src/web/accounts.rs     SQLite account & session store (bundled rusqlite)
+src/web/passkey.rs      WebAuthn ES256 passkey verification (pure-Rust p256)
+src/bin/                binaries: hexfield, hexfield-web, selfplay, tune
+static/                 browser client root (index.html, app.css — no build step)
+static/art/             22 illustrated WebP terrain tiles, resource cards, and venture plates
+static/js/              ES-module browser client:
+                        app · state · board · art · panels · keys · coach · dialogs ·
+                        effects · games · account · text · util · logic (DOM-free)
+tests/                  Rust integration & golden parity tests, tests/fixtures/, tests/js/ Node tests
+tools/                  browser.mjs, e2e.mjs, e2e-accounts.mjs
 ```
 
 ```sh
-python3 -m venv .venv && . .venv/bin/activate   # pip ≥25.1 for --group
-python3 -m pip install --group dev
 git config core.hooksPath .githooks
 
-ruff check . && ruff format --check .
-python3 -m unittest                                         # full Python + Node JS suite
-node --test tests/js                                        # JS logic & asset manifest tests
-HEXFIELD_BROWSER_TESTS=1 python3 -m unittest tests.test_js  # headless Chrome/Chromium E2E
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                                       # Rust unit, integration, and golden parity suite
+node --test tests/js/logic.test.mjs              # JS logic & asset manifest tests
+node --check static/js/*.js                      # JS syntax check
+
+# Headless Chrome/Chromium E2E against hexfield-web
+cargo run --release --bin hexfield-web -- --port 8765 --no-browser &
+node tools/e2e.mjs http://127.0.0.1:8765/
+HEXFIELD_HOME=$(mktemp -d) cargo run --release --bin hexfield-web -- --port 8766 --accounts --host-key test-host-key-012345 --no-browser &
+node tools/e2e-accounts.mjs http://localhost:8766/ test-host-key-012345
 ```
 
-CI runs on arm64 (`test` on Python 3.11 & 3.15 + Node 26 + package build, `browser` E2E, `image` Docker build + smoke test, and `deploy` on `main`). Dependencies and actions are pinned and updated automatically by [Renovate](renovate.json).
+CI runs on arm64 (`test` with Rust formatting, clippy, test suite, release build, and Node 26 JS checks; `browser` Chromium E2E; `image` multi-stage Docker build + smoke test; and `deploy` on `main`). Dependencies, base images, and actions are pinned and updated automatically by [Renovate](renovate.json).
 
 ## Contributing & Security
 

@@ -1,6 +1,5 @@
 *
-!pyproject.toml
-!README.md
-!LICENSE
-!hexfield/
-**/__pycache__
+!Cargo.toml
+!Cargo.lock
+!src/
+!static/

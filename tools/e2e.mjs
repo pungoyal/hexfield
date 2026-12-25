@@ -1,12 +1,12 @@
 // End-to-end check of the browser client in headless Chrome or Chromium.
 //
-//   python3 -m hexfield.web --port 8765 --no-browser &
+//   cargo run --release --bin hexfield-web -- --port 8765 --no-browser &
 //   node tools/e2e.mjs http://127.0.0.1:8765/ [screenshot-folder]
 //
 // Plays through the screens a person uses: a solo game by keyboard, the hint panel,
 // saved games, a replay, pass-and-play, an online game with a second browser, and a
 // six-player board. Exits non-zero on the first failure or on any script error in the
-// page. HEXFIELD_BROWSER_TESTS=1 python3 -m unittest tests.test_js runs it for you.
+// page.
 
 import { launch } from "./browser.mjs";
 

@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {
   RES, accuracy, assignCodes, keyLabel, parseCards, windfallPicks, scored, totalLost, tradesNeeded,
-} from "../../hexfield/web/static/js/logic.js";
+} from "../../static/js/logic.js";
 
 const COSTS = { trail: [1, 1, 0, 0, 0], settle: [1, 1, 1, 1, 0], town: [0, 0, 0, 2, 3], venture: [0, 0, 1, 1, 1] };
 const ORDER = ["town", "settle", "venture", "trail"];
@@ -77,9 +77,9 @@ test("windfallPicks completes the best build it can", () => {
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardDefs, hexPoints, seeded, terrain } from "../../hexfield/web/static/js/art.js";
+import { boardDefs, hexPoints, seeded, terrain } from "../../static/js/art.js";
 
-const STATIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../hexfield/web/static");
+const STATIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../static");
 
 test("artwork: a hex is always painted the same way, and only from drawings and files that exist", () => {
   const a = seeded(42), b = seeded(42);
@@ -99,4 +99,33 @@ test("artwork: a hex is always painted the same way, and only from drawings and 
     assert.ok(fs.existsSync(path.join(STATIC_DIR, `art/venture-${v}.webp`)), `missing venture-${v}.webp`);
   }
   assert.equal(hexPoints(0, 0, 60).split(" ").length, 6);
+});
+
+test("every browser module import resolves to an exported name", () => {
+  const jsDir = path.join(STATIC_DIR, "js");
+  const files = fs.readdirSync(jsDir).filter((f) => f.endsWith(".js")).sort();
+  const exports = new Map();
+  for (const name of files) {
+    const src = fs.readFileSync(path.join(jsDir, name), "utf8");
+    const names = new Set();
+    for (const m of src.matchAll(/^export (?:async function|function|const|let) (\$\$?|\w+)/gm)) names.add(m[1]);
+    for (const m of src.matchAll(/^export \{([^}]*)\}/gm)) {
+      for (const item of m[1].split(",")) {
+        const trimmed = item.trim();
+        if (trimmed) names.add(trimmed.split(" as ").at(-1).trim());
+      }
+    }
+    exports.set(name, names);
+  }
+  for (const name of files) {
+    const src = fs.readFileSync(path.join(jsDir, name), "utf8");
+    for (const m of src.matchAll(/^import \{([^}]*)\} from "\.\/([\w.]+)";/gms)) {
+      const target = m[2];
+      assert.ok(exports.has(target), `${name} imports from a missing module ${target}`);
+      for (const item of m[1].split(",")) {
+        const sym = item.trim().split(" as ")[0].trim();
+        if (sym) assert.ok(exports.get(target).has(sym), `${name} imports ${sym} from ${target}, which doesn't export it`);
+      }
+    }
+  }
 });
