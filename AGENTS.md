@@ -4,9 +4,7 @@ Read CONTRIBUTING.md first: minimal pinned dependencies (zero browser build step
 and saves stay valid, bot strength is measured. The rules below are for CI, the image, the
 deploy and dependencies; README's "Deploying hex.vaari.dev" says how they fit together.
 
-These rules follow the build, deploy and dependency principles in
-https://gist.github.com/pungoyal/85b5f6c693b98267d5939c55caa9ba04. Where Hexfield departs
-from them, it is on purpose:
+Choices that are on purpose, and differ from the other apps on the server:
 
 - No registry login or `docker logout` on the server: the GHCR package is public, and the
   pull runs with `--config /nonexistent` so that a login another app left on the shared
@@ -22,7 +20,7 @@ from them, it is on purpose:
   `127.0.0.1:8765/healthz` with a 2 s timeout), because the slim Debian runtime image has
   no `curl` or `wget`. Keep a slim Debian runtime (not scratch/distroless) so `sh`, `tar`,
   and `ls` remain available for CI smoke checks and manual backup restores.
-- The gist's `verify` is the `test` job, since the ruleset requires `test`, `browser` and `image`.
+- The verify job is called `test`, since the ruleset requires `test`, `browser` and `image`.
 - The `.env` step also refuses a host key shorter than 16 characters, as the server does.
 - Backups stay on the server's disk, kept 30 days and never fewer than 7: they guard against
   a bad release, not against losing the VM.
@@ -35,8 +33,7 @@ from them, it is on purpose:
 - The deploy is two files, `compose.yaml` and `.env`, and one command
   (`docker compose up --wait`). CI renders `.env` from the `oracle-cloud` environment, with
   `APP_IMAGE=ghcr.io/pungoyal/hexfield:<short sha>` first. All branching, including the
-  rollback, stays in CI. The deploy step does not have to match the gist; change it where
-  Hexfield needs something different.
+  rollback, stays in CI.
 - Keep logic off the server: no scripts, polling loops, downloads, `mkdir` or `sudo`, and no
   registry login (the package is public). If the server needs to know something, it goes
   in one of the two files.
