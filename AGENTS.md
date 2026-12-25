@@ -35,21 +35,23 @@ from them, it is on purpose:
 - The deploy is two files, `compose.yaml` and `.env`, and one command
   (`docker compose up --wait`). CI renders `.env` from the `oracle-cloud` environment, with
   `APP_IMAGE=ghcr.io/pungoyal/hexfield:<short sha>` first. All branching, including the
-  rollback, stays in CI. The deploy step follows the gist below word for word apart from names;
-  keep it that way.
+  rollback, stays in CI. The deploy step does not have to match the gist; change it where
+  Hexfield needs something different.
 - Keep logic off the server: no scripts, polling loops, downloads, `mkdir` or `sudo`, and no
   registry login (the package is public). If the server needs to know something, it goes
   in one of the two files.
 - Deploy one compose file that publishes no host port: the server is shared, and Caddy
-  reaches the `app` service as `hexfield:8765`, its alias on the edge network. `compose.override.yaml` only adds the
-  loopback port for local use and is never copied to the server.
+  reaches the `app` service as `hexfield:8765`, its alias on the edge network.
+  `compose.override.yaml` only adds the loopback port for local use and is never copied to
+  the server.
 - The app's compose healthcheck is the deploy gate. Never add a curl loop to CI.
 - `backup` runs before the server on every `up`. Keep it: updates merge and deploy
   themselves, so a manual backup step would be skipped. The deploy runs it on its own
-  (`run --rm --no-deps backup`) and then `up --no-deps hexfield`, because `up` alone stops the
+  (`run --rm --no-deps backup`) and then `up --no-deps app`, because `up` alone stops the
   old server before running its dependencies.
-- The rollback goes to the `*.good` files, kept only after a healthy release. An ssh exit
-  of 255 means the outcome is unknown: fail without rolling back.
+- The rollback goes to the `*.good` files, kept only after a healthy release. It runs `up`
+  without naming a service, so it works whatever the services in those files are called. An
+  ssh exit of 255 means the outcome is unknown: fail without rolling back.
 - A change to what is stored (accounts.db's schema, the saved-game format) must not break
   the release running now: the old server keeps serving while the new one starts, and a
   rolled-back image runs on whatever the new one wrote. Stop reading something in one

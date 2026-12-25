@@ -227,6 +227,8 @@ jobs:
           app="$up --no-deps --remove-orphans app || { docker compose logs --tail=50 app; exit 1; }"
           release="docker --config /nonexistent compose pull -q app && $run backup && $app"
           keep='cp compose.yaml compose.yaml.good && cp .env .env.good'
+          # Names no service: the last good file may call its services something else.
+          back="$up --no-deps --remove-orphans || { docker compose logs --tail=50; exit 1; }"
           scp compose.yaml .env "server:$DEPLOY_DIR/"
           ssh server "cd $DEPLOY_DIR && chmod 600 .env && $release && $keep" || {
             code=$?
@@ -234,7 +236,7 @@ jobs:
               echo "::error::ssh failed, so the outcome is unknown: nothing was rolled back. Re-run this job." >&2
               exit 1
             fi
-            ssh server "cd $DEPLOY_DIR && cp compose.yaml.good compose.yaml && cp .env.good .env && $app"
+            ssh server "cd $DEPLOY_DIR && cp compose.yaml.good compose.yaml && cp .env.good .env && $back"
             exit 1
           }
           echo "Deployed \`$APP_IMAGE\` to https://${{ vars.HEXFIELD_DOMAIN }}" >> "$GITHUB_STEP_SUMMARY"
