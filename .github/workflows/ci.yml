@@ -101,9 +101,14 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
+      # The short SHA names the image; /healthz still reports the full one.
+      - id: tag
+        run: |
+          echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -126,13 +131,13 @@ jobs:
           HEXFIELD_HOST_KEY=ci-only-0123456789abcdef
           EOF
           docker network create edge
-          docker compose up -d --no-build --wait --wait-timeout 60 hexfield || { docker compose logs; exit 1; }
+          docker compose up -d --no-build --wait --wait-timeout 60 app || { docker compose logs; exit 1; }
           curl -fs http://127.0.0.1:8765/healthz | grep -qF "\"build\":\"$GITHUB_SHA\""
           curl -fs -o /dev/null http://127.0.0.1:8765/js/art.js
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/games)" = 403
           curl -fs http://127.0.0.1:8765/api/me | grep -qF '"accounts":true'
-          docker compose stop hexfield
-          test "$(docker compose ps -a --format '{{.ExitCode}}' hexfield)" = 0
+          docker compose stop app
+          test "$(docker compose ps -a --format '{{.ExitCode}}' app)" = 0
           docker compose run --rm --no-deps --entrypoint ls backup /backups | grep -qE '^hexfield-.*\.tar\.gz$'
       - if: github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -163,7 +168,7 @@ jobs:
     timeout-minutes: 15
     env:
       DEPLOY_DIR: /opt/hexfield
-      APP_IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+      APP_IMAGE: ghcr.io/${{ github.repository }}:${{ needs.image.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,9 +224,11 @@ jobs:
         run: |
           up='docker compose up -d --no-build --wait'
           run='docker compose run -T --rm --no-deps'
-          app="$up --no-deps --remove-orphans hexfield || { docker compose logs --tail=50 hexfield; exit 1; }"
-          release="docker --config /nonexistent compose pull -q hexfield && $run backup && $app"
+          app="$up --no-deps --remove-orphans app || { docker compose logs --tail=50 app; exit 1; }"
+          release="docker --config /nonexistent compose pull -q app && $run backup && $app"
           keep='cp compose.yaml compose.yaml.good && cp .env .env.good'
+          # Names no service: the last good file may call its services something else.
+          back="$up --no-deps --remove-orphans || { docker compose logs --tail=50; exit 1; }"
           scp compose.yaml .env "server:$DEPLOY_DIR/"
           ssh server "cd $DEPLOY_DIR && chmod 600 .env && $release && $keep" || {
             code=$?
@@ -229,7 +236,7 @@ jobs:
               echo "::error::ssh failed, so the outcome is unknown: nothing was rolled back. Re-run this job." >&2
               exit 1
             fi
-            ssh server "cd $DEPLOY_DIR && cp compose.yaml.good compose.yaml && cp .env.good .env && $app"
+            ssh server "cd $DEPLOY_DIR && cp compose.yaml.good compose.yaml && cp .env.good .env && $back"
             exit 1
           }
           echo "Deployed \`$APP_IMAGE\` to https://${{ vars.HEXFIELD_DOMAIN }}" >> "$GITHUB_STEP_SUMMARY"
