@@ -1326,7 +1326,9 @@ impl Game {
         if !self.review_on || self.trivial(a) {
             return;
         }
-        let Some(best_opt) = self.coach.best_value(&self.s) else {
+        let mut base = self.s.clone_full();
+        base.floor_trade_belief(self.human, a);
+        let Some(best_opt) = self.coach.best_value(&base) else {
             return;
         };
         let same = times == 1
@@ -1336,13 +1338,16 @@ impl Game {
         let mine = if same {
             best_opt.score
         } else {
-            let mut t = self.s.clone_full();
+            let mut t = base;
             for _ in 0..times.saturating_sub(1) {
                 if t.apply(a).is_err() {
                     return;
                 }
             }
-            self.coach.value_of_action(&t, a)
+            let Some(val) = self.coach.try_value_of_action(&t, a) else {
+                return;
+            };
+            val
         };
         let desc = if self.s.phase == Phase::Main && best_opt.why.starts_with("plan:") {
             best_opt.why.get(6..).unwrap_or("").to_string()
@@ -1420,9 +1425,11 @@ impl Game {
             ),
             Action::Bandit { hex, victim } => {
                 let mut out = self.s.board.hex_label(hex);
-                if let Some(v) = victim {
+                if let Some(v) = victim
+                    && let Some(name) = self.s.names.get(v)
+                {
                     out.push(' ');
-                    out.push_str(&self.s.names[v].to_ascii_lowercase());
+                    out.push_str(&name.to_ascii_lowercase());
                 }
                 Some(out)
             }

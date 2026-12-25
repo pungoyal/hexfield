@@ -103,6 +103,20 @@ fn test_takes_games_and_a_live_accounts_db() {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(&archive).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+
+        // The temporary SQLite snapshot is created 0o600 before SQLite opens it, which is
+        // preserved in the tar entry header as well.
+        let file = File::open(&archive).unwrap();
+        let mut tar = Archive::new(GzDecoder::new(file));
+        let mut db_mode = None;
+        for entry in tar.entries().unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().unwrap().to_string_lossy() == "accounts.db" {
+                db_mode = Some(entry.header().mode().unwrap() & 0o777);
+                break;
+            }
+        }
+        assert_eq!(db_mode, Some(0o600));
     }
 
     let raw_names = tar_entry_names(&archive);

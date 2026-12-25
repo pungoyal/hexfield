@@ -2428,26 +2428,40 @@ impl AIPlayer {
 
     /// Engine value of taking concrete action `a` now (with continuation searched).
     pub fn value_of_action(&mut self, s: &GameState, a: &Action) -> f64 {
+        self.try_value_of_action(s, a)
+            .unwrap_or_else(|| self.ev.score(&Self::view(s, s.actor()), s.actor()))
+    }
+
+    /// Fallible engine value of taking concrete action `a` now (returns `None` if `a` cannot be
+    /// applied in `s`'s viewer-masked simulation state).
+    pub fn try_value_of_action(&mut self, s: &GameState, a: &Action) -> Option<f64> {
         let p = s.actor();
         let ph = s.phase;
-        let v = Self::view(s, p);
-        let sc = self.value_of_action_inner(&v, p, ph, a);
+        let mut v = Self::view(s, p);
+        v.floor_trade_belief(p, a);
+        let sc = self.value_of_action_inner(&v, p, ph, a)?;
         if matches!(ph, Phase::Main | Phase::FreeTrails) {
             if let Some((w_val, line)) = self.coach_win(&v, p) {
-                return if *a == line[0] || self.wins_after(&v, a, p) {
+                return Some(if *a == line[0] || self.wins_after(&v, a, p) {
                     w_val
                 } else {
                     sc.min(w_val - 1.0)
-                };
+                });
             }
             if sc >= 500.0 {
-                return self.ev.score(&v, p) + Self::WIN_BONUS;
+                return Some(self.ev.score(&v, p) + Self::WIN_BONUS);
             }
         }
-        sc
+        Some(sc)
     }
 
-    fn value_of_action_inner(&mut self, s: &GameState, p: usize, ph: Phase, a: &Action) -> f64 {
+    fn value_of_action_inner(
+        &mut self,
+        s: &GameState,
+        p: usize,
+        ph: Phase,
+        a: &Action,
+    ) -> Option<f64> {
         if matches!(ph, Phase::SetupSettle | Phase::SetupTrail) {
             let ranked = if ph == Phase::SetupSettle {
                 let extra = match *a {
@@ -2460,52 +2474,56 @@ impl AIPlayer {
             };
             for item in &ranked {
                 if item.step.as_action() == Some(a) {
-                    return item.score;
+                    return Some(item.score);
                 }
             }
             if ph == Phase::SetupSettle
                 && let Action::Settle(v) = *a
             {
-                return (self.spot_value(s, p, v, &s.villages[p]) - 10.0) * self.setup_scale(s);
+                return Some(
+                    (self.spot_value(s, p, v, &s.villages[p]) - 10.0) * self.setup_scale(s),
+                );
             }
-            return ranked.last().map_or(0.0, |x| x.score);
+            return Some(ranked.last().map_or(0.0, |x| x.score));
         }
         if ph == Phase::Bandit {
             for item in self.rank_bandit(s, p) {
                 if item.step.as_action() == Some(a) {
-                    return item.score;
+                    return Some(item.score);
                 }
             }
         }
         if ph == Phase::PreRoll {
             for item in self.rank_preroll(s, p) {
                 if item.step.as_action().is_some_and(|b| b.kind() == a.kind()) {
-                    return item.score;
+                    return Some(item.score);
                 }
             }
             let mut t = s.clone_sim();
-            let _ = self.apply_compound(&mut t, &PlanStep::Action(a.clone()), p);
-            return self.ev.score(&t, p);
+            self.apply_compound(&mut t, &PlanStep::Action(a.clone()), p)
+                .ok()?;
+            return Some(self.ev.score(&t, p));
         }
         if matches!(ph, Phase::Main | Phase::Special) {
             if *a == Action::End {
-                return self.ev.score(s, p);
+                return Some(self.ev.score(s, p));
             }
             let mut t = s.clone_sim();
-            let _ = self.apply_compound(&mut t, &PlanStep::Action(a.clone()), p);
+            self.apply_compound(&mut t, &PlanStep::Action(a.clone()), p)
+                .ok()?;
             if matches!(t.phase, Phase::Main | Phase::Special)
                 && t.winner.is_none()
                 && t.actor() == p
                 && t.turn == s.turn
             {
                 let (sc, _, _) = self.plan_turn(&t, p, Some(4.max(self.cfg.beam)), Some(3));
-                return sc.max(self.ev.score(&t, p));
+                return Some(sc.max(self.ev.score(&t, p)));
             }
-            return self.ev.score(&t, p);
+            return Some(self.ev.score(&t, p));
         }
         let mut t = s.clone_sim();
-        let _ = t.apply(a);
-        self.ev.score(&t, p)
+        t.apply(a).ok()?;
+        Some(self.ev.score(&t, p))
     }
 
     /// Best engine value, step, and description for the current decision.
@@ -2585,7 +2603,9 @@ impl AIPlayer {
         action: &Action,
         times: usize,
     ) -> Option<MoveReview> {
-        let best_opt = self.best_value(s)?;
+        let mut base = s.clone_full();
+        base.floor_trade_belief(base.actor(), action);
+        let best_opt = self.best_value(&base)?;
         let same = times == 1
             && (best_opt.step.as_action() == Some(action)
                 || matches!(best_opt.step, PlanStep::Macro { .. })
@@ -2593,11 +2613,11 @@ impl AIPlayer {
         let mine = if same {
             best_opt.score
         } else {
-            let mut t = s.clone_full();
+            let mut t = base;
             for _ in 0..times.saturating_sub(1) {
                 t.apply(action).ok()?;
             }
-            self.value_of_action(&t, action)
+            self.try_value_of_action(&t, action)?
         };
         let delta = (best_opt.score - mine).max(0.0);
         Some(MoveReview {
@@ -2945,12 +2965,14 @@ pub fn describe_action(s: &GameState, a: &Action) -> String {
             "trade {} for {} with {}",
             fmt_cards(&give),
             fmt_cards(&get),
-            s.names[partner]
+            s.names.get(partner).map_or("?", String::as_str)
         ),
         Action::Bandit { hex, victim } => {
             let mut txt = format!("bandit to {}", b.hex_label(hex));
-            if let Some(vic) = victim {
-                txt.push_str(&format!(", rob {}", s.names[vic]));
+            if let Some(vic) = victim
+                && let Some(name) = s.names.get(vic)
+            {
+                txt.push_str(&format!(", rob {name}"));
             }
             txt
         }

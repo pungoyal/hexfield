@@ -868,11 +868,11 @@ impl GameState {
                 {
                     return b[viewer][q];
                 }
-                self.hands[q].map(|x| x as f64)
+                self.hand_f64(q)
             })
             .collect();
-        // Ensure viewer's row matches exact hand
-        sh[viewer] = self.hands[viewer].map(|x| x as f64);
+        // Ensure viewer's row matches exact hand (preserving existing sim_hands when re-viewing).
+        sh[viewer] = self.hand_f64(viewer);
         t.sim_hands = Some(sh);
         for q in 0..self.n {
             if q == viewer {
@@ -886,6 +886,31 @@ impl GameState {
             t.new_ventures[q][UNKNOWN_VENTURE] = n_nv;
         }
         t
+    }
+
+    /// Floor `viewer`'s belief (and any `sim_hands`) for `partner` to at least `get` when
+    /// reviewing a completed player trade, since accepting the trade proved `partner` held those
+    /// cards.
+    pub fn floor_trade_belief(&mut self, viewer: usize, a: &Action) {
+        let Action::Trade { partner, get, .. } = *a else {
+            return;
+        };
+        if let Some(ref mut belief) = self.belief
+            && viewer < belief.len()
+            && partner < belief[viewer].len()
+        {
+            let b = &mut belief[viewer][partner];
+            for r in 0..NUM_RESOURCES {
+                b[r] = b[r].max(f64::from(get[r]));
+            }
+        }
+        if let Some(ref mut sh) = self.sim_hands
+            && partner < sh.len()
+        {
+            for r in 0..NUM_RESOURCES {
+                sh[partner][r] = sh[partner][r].max(f64::from(get[r]));
+            }
+        }
     }
 
     pub fn deck_size(&self) -> usize {
@@ -1714,7 +1739,11 @@ impl GameState {
             return Err(IllegalAction::new("bandit must move to a different hex"));
         }
         let vics = self.bandit_targets(p, h);
-        if !vics.is_empty() && !victim.is_some_and(|v| vics.contains(&v)) {
+        if vics.is_empty() {
+            if victim.is_some() {
+                return Err(IllegalAction::new("no player to steal from on that hex"));
+            }
+        } else if !victim.is_some_and(|v| vics.contains(&v)) {
             return Err(IllegalAction::new(
                 "must steal from a player adjacent to that hex",
             ));
@@ -1726,9 +1755,7 @@ impl GameState {
             self.board.hex_label(h)
         );
         self.log(msg, "bandit", Some(EventPlayer::Single(p)));
-        if let Some(v) = victim
-            && !vics.is_empty()
-        {
+        if let Some(v) = victim {
             self.steal(p, v);
         }
         self.phase = self.bandit_return;

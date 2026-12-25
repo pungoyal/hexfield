@@ -772,3 +772,61 @@ fn helpers_and_metadata() {
     let res = hexfield::match_runner::run_match(&cfg, None::<fn(&_)>).unwrap();
     assert_eq!(res.wins.iter().sum::<usize>() + res.unfinished, 3);
 }
+
+#[test]
+fn coach_reviews_trade_with_fractional_belief_and_rejects_illegal_action() {
+    let mut s = GameState::new(3, Some(Seed::from_u64(42))).unwrap();
+    to_main(&mut s, 0);
+    s.hands[0] = [1, 0, 0, 0, 0];
+    s.hands[1] = [0, 0, 0, 0, 1];
+    s.hands[2] = [0; 5];
+    // Simulate fractional belief after an unseen steal between bots: viewer believes partner 1
+    // has only 0.7 stone, even though partner 1 actually holds 1 stone and accepted the trade.
+    s.belief = Some(vec![
+        vec![
+            [1.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.7],
+            [0.0; 5],
+        ],
+        vec![[0.0; 5]; 3],
+        vec![[0.0; 5]; 3],
+    ]);
+
+    let trade = Action::Trade {
+        partner: 1,
+        give: [1, 0, 0, 0, 0],
+        get: [0, 0, 0, 0, 1],
+    };
+
+    let mut floored = s.clone_full();
+    floored.belief.as_mut().unwrap()[0][1][4] = 1.0;
+
+    let mut coach = AIPlayer::hard(Arc::clone(&s.board), Some(&Seed::from_u64(1)));
+    let val_frac = coach
+        .try_value_of_action(&s, &trade)
+        .expect("trade should be scorable with fractional belief");
+    let val_exact = coach
+        .try_value_of_action(&floored, &trade)
+        .expect("trade should be scorable with exact belief");
+    assert_close(val_frac, val_exact, 1e-9, "fractional vs exact trade value");
+
+    let rev_frac = coach.review_move(&s, &trade, 1).unwrap();
+    let rev_exact = coach.review_move(&floored, &trade, 1).unwrap();
+    assert_close(rev_frac.mine, rev_exact.mine, 1e-9, "review mine");
+    assert_close(rev_frac.best, rev_exact.best, 1e-9, "review best");
+
+    // An illegal action must return None instead of silently scoring the unchanged state.
+    let illegal = Action::Town(0);
+    assert!(coach.try_value_of_action(&s, &illegal).is_none());
+    assert!(coach.review_move(&s, &illegal, 1).is_none());
+
+    // describe_action must not panic on an out-of-range bandit victim.
+    let txt = hexfield::ai::describe_action(
+        &s,
+        &Action::Bandit {
+            hex: 0,
+            victim: Some(999),
+        },
+    );
+    assert!(txt.starts_with("bandit to "));
+}

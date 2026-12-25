@@ -131,6 +131,19 @@ fn temp_db_path() -> Result<PathBuf, BackupError> {
     )))
 }
 
+fn create_private_temp_db() -> Result<PathBuf, BackupError> {
+    let path = temp_db_path()?;
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    drop(opts.open(&path)?);
+    Ok(path)
+}
+
 fn should_skip_file(file_name: &str) -> bool {
     file_name.starts_with(ACCOUNTS_DB) || file_name.ends_with(".tmp")
 }
@@ -238,7 +251,7 @@ pub fn backup_at(
 
         let db_path = source.join(ACCOUNTS_DB);
         if db_path.try_exists()? {
-            let tmp_db = temp_db_path()?;
+            let tmp_db = create_private_temp_db()?;
             let _tmp_guard = TempFileGuard(tmp_db.clone());
             snapshot_accounts_db(&db_path, &tmp_db)?;
             let mut db_file = File::open(&tmp_db)?;
@@ -287,4 +300,31 @@ pub fn prune_backups(
         }
     }
     Ok(removed)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn temp_db_snapshot_is_created_0600() {
+        let src_path = create_private_temp_db().unwrap();
+        let _src_guard = TempFileGuard(src_path.clone());
+        let conn = Connection::open(&src_path).unwrap();
+        conn.execute("create table t (x integer)", []).unwrap();
+        drop(conn);
+
+        let dst_path = create_private_temp_db().unwrap();
+        let _dst_guard = TempFileGuard(dst_path.clone());
+        assert_eq!(
+            fs::metadata(&dst_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        snapshot_accounts_db(&src_path, &dst_path).unwrap();
+        assert_eq!(
+            fs::metadata(&dst_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 }

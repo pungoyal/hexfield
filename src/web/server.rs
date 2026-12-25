@@ -6,7 +6,7 @@ use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -49,6 +49,8 @@ pub const MAX_LIVE_EACH: usize = 4;
 pub const MAX_CONN: usize = 200;
 pub const MAX_WAITS_EACH: usize = 8;
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(65);
+pub const WRITE_IDLE_TIMEOUT: Duration = IDLE_TIMEOUT;
 pub const WAIT_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub const RATE: f64 = 100.0;
@@ -254,6 +256,7 @@ pub struct App {
     pub hosts: RwLock<HashSet<String>>,
     pub behind_proxy: AtomicBool,
     closing: AtomicBool,
+    session_lookups: AtomicU64,
     pub accounts: Option<Arc<Accounts>>,
     pub challenges: ChallengeStore,
     sessions: Mutex<SessionPool>,
@@ -305,6 +308,7 @@ impl App {
             hosts: RwLock::new(hosts),
             behind_proxy: AtomicBool::new(config.behind_proxy),
             closing: AtomicBool::new(false),
+            session_lookups: AtomicU64::new(0),
             accounts,
             challenges: ChallengeStore::new(),
             sessions: Mutex::new(SessionPool {
@@ -784,6 +788,10 @@ impl App {
         self.closing.load(Ordering::Acquire)
     }
 
+    pub fn session_lookups(&self) -> u64 {
+        self.session_lookups.load(Ordering::Relaxed)
+    }
+
     fn is_known_host(&self, name: &str) -> bool {
         if name.parse::<IpAddr>().is_ok() {
             return true;
@@ -1170,7 +1178,7 @@ struct ReqCtx {
 }
 
 impl ReqCtx {
-    async fn new(app: Arc<App>, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
+    fn new(app: Arc<App>, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
         let proxied = has_proxy_headers(&headers);
         let behind_proxy = app.behind_proxy();
         let remote = remote_addr(peer, &headers, behind_proxy);
@@ -1182,18 +1190,6 @@ impl ReqCtx {
             .to_string();
         let host = host_name(&raw_host);
         let https = is_https(&headers);
-        let account = if let Some(acc) = app.accounts.as_ref().map(Arc::clone)
-            && let Some(token) = cookie_value(&headers, SESSION)
-                .filter(|t| !t.is_empty())
-                .map(str::to_owned)
-        {
-            tokio::task::spawn_blocking(move || acc.user(&token).ok().flatten())
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
         Self {
             app,
             method,
@@ -1206,7 +1202,21 @@ impl ReqCtx {
             host,
             malformed_host,
             https,
-            account,
+            account: None,
+        }
+    }
+
+    async fn load_account(&mut self) {
+        if let Some(acc) = self.app.accounts.as_ref().map(Arc::clone)
+            && let Some(token) = cookie_value(&self.headers, SESSION)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+        {
+            self.app.session_lookups.fetch_add(1, Ordering::Relaxed);
+            self.account = tokio::task::spawn_blocking(move || acc.user(&token).ok().flatten())
+                .await
+                .ok()
+                .flatten();
         }
     }
 
@@ -1535,17 +1545,17 @@ fn check_guard(ctx: &ReqCtx) -> Option<Response> {
         ));
     }
 
-    if ctx.method == Method::POST
-        && let Some(origin) = header_str(&ctx.headers, "origin")
-    {
-        let o = origin_host(origin);
-        if o.is_empty() || (o != ctx.host && !ctx.app.host_in_allowlist(&o)) {
-            return Some(send_error(
-                &ctx.method,
-                StatusCode::FORBIDDEN,
-                "cross-site request refused",
-                &[],
-            ));
+    if ctx.method == Method::POST {
+        for raw_origin in ctx.headers.get_all("origin") {
+            let o = raw_origin.to_str().map(origin_host).unwrap_or_default();
+            if o.is_empty() || (o != ctx.host && !ctx.app.host_in_allowlist(&o)) {
+                return Some(send_error(
+                    &ctx.method,
+                    StatusCode::FORBIDDEN,
+                    "cross-site request refused",
+                    &[],
+                ));
+            }
         }
     }
 
@@ -2653,7 +2663,7 @@ async fn handle_request(
     };
 
     let verbose = app.verbose;
-    let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers).await;
+    let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers);
     let remote_for_log = ctx.remote.clone();
     let method_for_log = ctx.method.clone();
 
@@ -2687,7 +2697,7 @@ async fn handle_request(
     resp
 }
 
-async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Response {
+async fn dispatch_request(mut ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Response {
     let path = uri.path();
     let query = parse_query(uri.query());
 
@@ -2696,6 +2706,9 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
             return send_error(&ctx.method, StatusCode::NOT_FOUND, "not found", &[]);
         };
         // Only the host may import, so only the host may send a 4 MiB body.
+        if route == "import" {
+            ctx.load_account().await;
+        }
         let limit = if route == "import" && ctx.owner().is_some() {
             MAX_IMPORT
         } else {
@@ -2717,6 +2730,7 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
         }
         if ACCOUNT_ROUTES.contains(&route) {
             if route == "me" {
+                ctx.load_account().await;
                 return handle_me(&ctx);
             }
             let route_owned = route.to_string();
@@ -2725,6 +2739,9 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
             return tokio::task::spawn_blocking(move || handle_auth(&ctx, &route_owned, &parsed))
                 .await
                 .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
+        }
+        if route != "import" {
+            ctx.load_account().await;
         }
         return handle_api(ctx, route.to_string(), query, parsed).await;
     }
@@ -2745,6 +2762,7 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
         let empty = JsonBody::empty();
         if ACCOUNT_ROUTES.contains(&route) {
             if route == "me" {
+                ctx.load_account().await;
                 return handle_me(&ctx);
             }
             let route_owned = route.to_string();
@@ -2754,6 +2772,7 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
                 .await
                 .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
         }
+        ctx.load_account().await;
         return handle_api(ctx, route.to_string(), query, empty).await;
     }
 
@@ -2772,28 +2791,62 @@ pub fn router(app: Arc<App>) -> Router {
 
 // ------------------------------------------------------------------ Capped listener with idle timeout
 
-/// `TcpStream` wrapper that releases a connection permit on drop and enforces an idle timeout.
+/// `TcpStream` wrapper that releases a connection permit on drop and enforces separate read and
+/// write idle timeouts.
+///
+/// Hyper polls `poll_read` concurrently while a response future is running to detect peer EOF,
+/// so `read_timeout` (`READ_IDLE_TIMEOUT = 65s`) gives ample headroom above `WAIT_TIMEOUT` (25s)
+/// and slow `/api/import` replays, while `write_timeout` (`WRITE_IDLE_TIMEOUT = 30s`) is armed
+/// only when writes/flushes stall so slow readers are still cut off promptly.
 pub struct IdleTimeoutStream {
     inner: TcpStream,
-    idle: Pin<Box<Sleep>>,
-    timeout: Duration,
+    read_idle: Pin<Box<Sleep>>,
+    write_idle: Pin<Box<Sleep>>,
+    read_timeout: Duration,
+    write_timeout: Duration,
+    write_pending: bool,
     _permit: OwnedSemaphorePermit,
 }
 
 impl IdleTimeoutStream {
-    fn new(inner: TcpStream, timeout: Duration, permit: OwnedSemaphorePermit) -> Self {
+    fn new(
+        inner: TcpStream,
+        read_timeout: Duration,
+        write_timeout: Duration,
+        permit: OwnedSemaphorePermit,
+    ) -> Self {
         Self {
             inner,
-            idle: Box::pin(sleep(timeout)),
-            timeout,
+            read_idle: Box::pin(sleep(read_timeout)),
+            write_idle: Box::pin(sleep(write_timeout)),
+            read_timeout,
+            write_timeout,
+            write_pending: false,
             _permit: permit,
         }
     }
 
-    fn reset_timer(&mut self) {
-        self.idle
+    fn reset_read_timer(&mut self) {
+        self.read_idle
             .as_mut()
-            .reset(tokio::time::Instant::now() + self.timeout);
+            .reset(tokio::time::Instant::now() + self.read_timeout);
+    }
+
+    fn poll_write_timeout(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if !self.write_pending {
+            self.write_pending = true;
+            self.write_idle
+                .as_mut()
+                .reset(tokio::time::Instant::now() + self.write_timeout);
+        }
+        if self.write_idle.as_mut().poll(cx).is_ready() {
+            Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "connection idle timeout",
+            )))
+        } else {
+            Poll::Pending
+        }
     }
 }
 
@@ -2807,13 +2860,13 @@ impl AsyncRead for IdleTimeoutStream {
         match Pin::new(&mut self.inner).poll_read(cx, buf) {
             Poll::Ready(Ok(())) => {
                 if buf.filled().len() > before {
-                    self.reset_timer();
+                    self.reset_read_timer();
                 }
                 Poll::Ready(Ok(()))
             }
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
             Poll::Pending => {
-                if self.idle.as_mut().poll(cx).is_ready() {
+                if self.read_idle.as_mut().poll(cx).is_ready() {
                     Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "connection idle timeout",
@@ -2835,41 +2888,28 @@ impl AsyncWrite for IdleTimeoutStream {
         match Pin::new(&mut self.inner).poll_write(cx, buf) {
             Poll::Ready(Ok(n)) => {
                 if n > 0 {
-                    self.reset_timer();
+                    self.write_pending = false;
+                    self.reset_read_timer();
                 }
                 Poll::Ready(Ok(n))
             }
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Pending => {
-                if self.idle.as_mut().poll(cx).is_ready() {
-                    Poll::Ready(Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "connection idle timeout",
-                    )))
-                } else {
-                    Poll::Pending
-                }
-            }
+            Poll::Pending => match self.poll_write_timeout(cx) {
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                _ => Poll::Pending,
+            },
         }
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match Pin::new(&mut self.inner).poll_flush(cx) {
             Poll::Ready(Ok(())) => {
-                self.reset_timer();
+                self.write_pending = false;
+                self.reset_read_timer();
                 Poll::Ready(Ok(()))
             }
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Pending => {
-                if self.idle.as_mut().poll(cx).is_ready() {
-                    Poll::Ready(Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "connection idle timeout",
-                    )))
-                } else {
-                    Poll::Pending
-                }
-            }
+            Poll::Pending => self.poll_write_timeout(cx),
         }
     }
 
@@ -2878,23 +2918,34 @@ impl AsyncWrite for IdleTimeoutStream {
     }
 }
 
-/// `axum::serve::Listener` capping concurrent sockets at `MAX_CONN` with a 30s idle timeout.
+/// `axum::serve::Listener` capping concurrent sockets at `MAX_CONN` with read/write idle timeouts.
 pub struct CappedListener {
     inner: TcpListener,
     slots: Arc<Semaphore>,
-    idle_timeout: Duration,
+    read_timeout: Duration,
+    write_timeout: Duration,
 }
 
 impl CappedListener {
     pub fn new(inner: TcpListener) -> Self {
-        Self::with_limits(inner, MAX_CONN, IDLE_TIMEOUT)
+        Self::with_timeouts(inner, MAX_CONN, READ_IDLE_TIMEOUT, WRITE_IDLE_TIMEOUT)
     }
 
     pub fn with_limits(inner: TcpListener, max_conn: usize, idle_timeout: Duration) -> Self {
+        Self::with_timeouts(inner, max_conn, idle_timeout, idle_timeout)
+    }
+
+    pub fn with_timeouts(
+        inner: TcpListener,
+        max_conn: usize,
+        read_timeout: Duration,
+        write_timeout: Duration,
+    ) -> Self {
         Self {
             inner,
             slots: Arc::new(Semaphore::new(max_conn)),
-            idle_timeout,
+            read_timeout,
+            write_timeout,
         }
     }
 }
@@ -2911,7 +2962,12 @@ impl axum::serve::Listener for CappedListener {
                     match self.slots.clone().try_acquire_owned() {
                         Ok(permit) => {
                             return (
-                                IdleTimeoutStream::new(stream, self.idle_timeout, permit),
+                                IdleTimeoutStream::new(
+                                    stream,
+                                    self.read_timeout,
+                                    self.write_timeout,
+                                    permit,
+                                ),
                                 addr,
                             );
                         }

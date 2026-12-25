@@ -2534,7 +2534,7 @@ impl WebGame {
                         let rev =
                             compute_review(&mut reviewer, job.at, job.kind, job.state, job.seat)?;
                         let mut guard = g.lock();
-                        if guard.is_live(job.uid) {
+                        if g.alive.load(Ordering::Acquire) && guard.is_live(job.uid) {
                             guard.table.rec.reviews.push(rev);
                             guard.bump();
                             if guard.table.s.phase == Phase::Over {
@@ -2753,14 +2753,7 @@ fn compute_review(
             )
         }
         ReviewKind::Action(a) => {
-            if let Action::Trade { partner, get, .. } = a
-                && let Some(ref mut belief) = s.belief
-            {
-                let b = &mut belief[h][partner];
-                for r in 0..5 {
-                    b[r] = b[r].max(f64::from(get[r]));
-                }
-            }
+            s.floor_trade_belief(h, &a);
             let best_opt = coach.best_value(&s)?;
             let same = best_opt.step.as_action() == Some(&a)
                 || matches!(best_opt.step, PlanStep::Macro { .. })
@@ -2768,7 +2761,7 @@ fn compute_review(
             let mine = if same {
                 best_opt.score
             } else {
-                coach.value_of_action(&s, &a)
+                coach.try_value_of_action(&s, &a)?
             };
             let mut best_desc = describe(&s, &best_opt.step);
             if matches!(s.phase, Phase::Main | Phase::Special)

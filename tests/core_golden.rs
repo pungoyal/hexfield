@@ -2028,3 +2028,66 @@ fn test_seat_plan_rejects_out_of_range_seat_and_counter_uses_hand_f64() {
         assert_eq!(c.give, [1, 0, 0, 0, 0]);
     }
 }
+
+#[test]
+fn test_sim_view_idempotent_preserves_masked_hands() {
+    let mut s = GameState::with_options(GameOptions::new(3).seed(42)).unwrap();
+    s.hands[0] = [2, 1, 0, 0, 0];
+    s.hands[1] = [0, 0, 4, 0, 0]; // real hidden opponent hand
+    s.hands[2] = [0, 0, 0, 3, 0];
+    s.belief = Some(vec![
+        vec![
+            [2.0, 1.0, 0.0, 0.0, 0.0],
+            [0.5, 0.5, 0.5, 0.5, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 1.0],
+        ],
+        vec![[0.0; 5]; 3],
+        vec![[0.0; 5]; 3],
+    ]);
+
+    let v1 = s.sim_view(0);
+    assert!(v1.belief.is_none());
+    assert_eq!(v1.hand_f64(0), [2.0, 1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(v1.hand_f64(1), [0.5, 0.5, 0.5, 0.5, 0.0]);
+    assert_eq!(v1.hand_f64(2), [0.0, 0.0, 0.0, 0.0, 1.0]);
+
+    // Calling sim_view() again on an already-masked view must NOT leak raw `hands`.
+    let v2 = v1.sim_view(0);
+    assert_eq!(v2.hand_f64(0), v1.hand_f64(0));
+    assert_eq!(v2.hand_f64(1), v1.hand_f64(1));
+    assert_eq!(v2.hand_f64(2), v1.hand_f64(2));
+}
+
+#[test]
+fn test_do_bandit_rejects_victim_when_no_targets() {
+    let mut s = GameState::with_options(GameOptions::new(3).seed(42)).unwrap();
+    s.phase = Phase::Bandit;
+    s.bandit_return = Phase::Main;
+    s.current = 0;
+
+    let empty_hex = (0..s.board.hex_count())
+        .find(|&h| h != s.bandit && s.bandit_targets(0, h).is_empty())
+        .expect("empty hex");
+
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: empty_hex,
+            victim: Some(1),
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: empty_hex,
+            victim: Some(999),
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: empty_hex,
+            victim: None,
+        })
+        .is_ok()
+    );
+}

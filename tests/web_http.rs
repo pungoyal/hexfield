@@ -3436,3 +3436,258 @@ async fn malformed_host_headers_rejected_with_403() {
         assert_eq!(resp.status, 403, "expected 403 for Host: {bad_host}");
     }
 }
+
+#[tokio::test]
+async fn lazy_session_lookup_skipped_on_static_healthz_auth_and_rejected_requests() {
+    let cfg = ServerConfig {
+        accounts: true,
+        host_key: Some("0123456789abcdef".to_string()),
+        ..Default::default()
+    };
+    let srv = TestServer::start(cfg).await;
+
+    let acc = srv.app.accounts.as_ref().expect("accounts enabled");
+    let uid = "a".repeat(32);
+    acc.create(&uid, "Ada", b"cred-lazy", &[0x11; 64], 0)
+        .unwrap();
+    acc.set_host(&uid, true).unwrap();
+    let token = acc.start_session(&uid).unwrap();
+    let cookie = format!("{}={token}", hexfield::web::server::SESSION);
+
+    // Static asset and /healthz must not touch SQLite.
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/".to_string(),
+        vec![("Cookie".into(), cookie.clone())],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 200);
+
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/healthz".to_string(),
+        vec![("Cookie".into(), cookie.clone())],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 200);
+
+    // Pre-guard rejections (bad Host 403, cross-site Origin 403, rate limit 429, bad method 405).
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/api/me".to_string(),
+        vec![
+            ("Host".into(), "evil.example".into()),
+            ("Cookie".into(), cookie.clone()),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 403);
+
+    let r = send_http(
+        srv.port,
+        "POST",
+        "/api/me".to_string(),
+        vec![
+            ("Origin".into(), "https://evil.example".into()),
+            ("Cookie".into(), cookie.clone()),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 403);
+
+    srv.app.set_behind_proxy(true);
+    srv.app
+        .set_bucket_tokens(BucketKey::Request("203.0.113.9".to_string()), 0.0);
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/api/me".to_string(),
+        vec![
+            ("X-Forwarded-For".into(), "203.0.113.9".into()),
+            ("Cookie".into(), cookie.clone()),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 429);
+    srv.app.set_behind_proxy(false);
+
+    let r = send_http(
+        srv.port,
+        "PUT",
+        "/api/me".to_string(),
+        vec![("Cookie".into(), cookie.clone())],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 405);
+
+    // Non-me auth routes and /api/host must not resolve ctx.account.
+    let r = send_http(
+        srv.port,
+        "POST",
+        "/api/host".to_string(),
+        vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Cookie".into(), cookie.clone()),
+        ],
+        br#"{"key":"wrong"}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(r.status, 403);
+
+    let r = send_http(
+        srv.port,
+        "POST",
+        "/api/signin-options".to_string(),
+        vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Cookie".into(), cookie.clone()),
+        ],
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+
+    assert_eq!(
+        srv.app.session_lookups(),
+        0,
+        "SQLite session lookup ran on non-account/rejected route"
+    );
+
+    // /api/me and game/host /api/* routes resolve the session lazily.
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/api/me".to_string(),
+        vec![("Cookie".into(), cookie.clone())],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["user"]["name"], "Ada");
+    assert_eq!(srv.app.session_lookups(), 1);
+
+    let r = send_http(
+        srv.port,
+        "GET",
+        "/api/games".to_string(),
+        vec![("Cookie".into(), cookie.clone())],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(srv.app.session_lookups(), 2);
+
+    // /api/signout ends the session directly without pre-loading ctx.account.
+    let r = send_http(
+        srv.port,
+        "POST",
+        "/api/signout".to_string(),
+        vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("Cookie".into(), cookie),
+        ],
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(srv.app.session_lookups(), 2);
+}
+
+#[tokio::test]
+async fn non_ascii_origin_rejected_with_403() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+    let port = srv.port;
+
+    let raw = tokio::task::spawn_blocking(move || {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut req = format!(
+            "POST /api/new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:"
+        )
+        .into_bytes();
+        req.push(0xff);
+        req.extend_from_slice(
+            b"\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        s.write_all(&req).unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        raw.starts_with("HTTP/1.1 403 "),
+        "unexpected response: {raw}"
+    );
+    assert!(raw.contains("cross-site request refused"), "{raw}");
+}
+
+#[tokio::test]
+async fn idle_timeout_stream_separates_read_and_write_timeouts() {
+    use tokio::io::AsyncRead;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut capped = CappedListener::with_timeouts(
+        listener,
+        1,
+        Duration::from_millis(450),
+        Duration::from_millis(120),
+    );
+
+    let _stalled_peer = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let (mut stream, _) = capped.accept().await;
+
+    // Polling read for 220ms (> write_timeout of 120ms, < read_timeout of 450ms) must NOT trip
+    // the stream's idle timeout (models Hyper's mid_message_detect_eof during /api/wait).
+    let read_wait = tokio::time::timeout(Duration::from_millis(220), async {
+        let mut buf = [0u8; 16];
+        std::future::poll_fn(|cx| {
+            let mut rb = tokio::io::ReadBuf::new(&mut buf);
+            std::pin::Pin::new(&mut stream).poll_read(cx, &mut rb)
+        })
+        .await
+    })
+    .await;
+    assert!(
+        read_wait.is_err(),
+        "poll_read unexpectedly finished before read_timeout: {read_wait:?}"
+    );
+
+    // After that slow handler period, a stalled write must still get its full write_timeout
+    // (120ms) and then fail with TimedOut.
+    let chunk = vec![b'x'; 256 * 1024];
+    let t0 = std::time::Instant::now();
+    let err = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let res =
+                std::future::poll_fn(|cx| std::pin::Pin::new(&mut stream).poll_write(cx, &chunk))
+                    .await;
+            match res {
+                Ok(n) if n > 0 => {}
+                Ok(_) => break std::io::Error::new(std::io::ErrorKind::WriteZero, "write zero"),
+                Err(e) => break e,
+            }
+        }
+    })
+    .await
+    .expect("stalled write never timed out");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        t0.elapsed() >= Duration::from_millis(80) && t0.elapsed() < Duration::from_secs(2),
+        "unexpected write timeout duration: {:?}",
+        t0.elapsed()
+    );
+}
