@@ -1,5 +1,7 @@
 //! Hexfield terminal client binary.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    hexfield::cli::run()
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    hexfield::cli::main_cli()
 }
