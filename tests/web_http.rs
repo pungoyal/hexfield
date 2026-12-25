@@ -1360,3 +1360,1852 @@ async fn binary_version_healthcheck_backup_and_cli_guards() {
     assert_eq!(taken.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&taken.stderr).contains("can't listen"));
 }
+
+// ================================================================== Part 2: Game Sessions & Full API Parity
+
+use hexfield::ai::AIPlayer;
+use hexfield::game::{Action, Phase};
+use hexfield::match_runner::public_reason;
+use hexfield::rng::{PyRandom, Seed};
+use hexfield::store;
+use hexfield::web::server::{MAX_LIVE_EACH, MAX_WAITS_EACH};
+use hexfield::web::session::{
+    NewGameOptions, OFFER_SECONDS, Replay, TakebackState, TradeOfferState, WebGame,
+};
+use std::collections::BTreeMap;
+
+async fn api_call(
+    port: u16,
+    route: &str,
+    body: Option<Value>,
+    seat_token: Option<&str>,
+    extra: &[(&str, &str)],
+) -> (u16, Value) {
+    let mut headers: Vec<(String, String)> = extra
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    if let Some(tok) = seat_token {
+        headers.push(("Authorization".to_string(), format!("Bearer {tok}")));
+    }
+    let (method, raw_body) = match body {
+        Some(v) => {
+            headers.push(("Content-Type".to_string(), "application/json".to_string()));
+            ("POST", serde_json::to_vec(&v).unwrap())
+        }
+        None => ("GET", Vec::new()),
+    };
+    let resp = send_http(port, method, format!("/api/{route}"), headers, raw_body).await;
+    (resp.status, resp.json())
+}
+
+fn play_until_sync<F>(g: &WebGame, mut stop: F, limit: usize)
+where
+    F: FnMut(&hexfield::web::session::WebGameInner) -> bool,
+{
+    let mut rng = {
+        let guard = g.lock();
+        PyRandom::from_seed(&guard.table.seed)
+    };
+    for _ in 0..limit {
+        let mut guard = g.lock();
+        if stop(&guard) || guard.table.s.phase == Phase::Over {
+            return;
+        }
+        let waiting = guard.table.waiting_on();
+        let pending_human = guard.table.offer.as_ref().and_then(|o| {
+            guard
+                .table
+                .humans
+                .iter()
+                .copied()
+                .find(|h| matches!(o.answers.get(h), Some(None)))
+        });
+        if let Some(h) = pending_human {
+            let accept = rng.random() < 0.5;
+            guard.respond(accept, Some(h), None).expect("respond");
+            continue;
+        }
+        if waiting.is_empty() {
+            guard.step(None);
+            continue;
+        }
+        let h = waiting[0];
+        if guard.table.s.phase == Phase::Discard {
+            let mut k = guard.table.s.discards[&h];
+            let mut c = [0i32; 5];
+            for r in 0..5 {
+                let t = k.min(guard.table.s.hands[h][r]);
+                c[r] = t;
+                k -= t;
+            }
+            guard
+                .act(Some(&json!(["discard", c])), Some(h))
+                .expect("discard");
+            continue;
+        }
+        let acts = guard.table.s.legal_actions(true);
+        let a = if acts.contains(&Action::End) && rng.random() < 0.5 {
+            Action::End
+        } else {
+            rng.choice(&acts).clone()
+        };
+        guard.act(Some(&a.to_json_value()), Some(h)).expect("act");
+    }
+    panic!("game did not reach stop condition within {limit} steps");
+}
+
+async fn play_full_game_http(srv: &TestServer, seed: u64, opponents: usize) {
+    let (code, mut st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": opponents, "level": "medium", "seed": seed })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(st.get("board").is_some());
+    assert_eq!(st["board"]["vertices"].as_array().unwrap().len(), 54);
+
+    let game = srv.app.game().expect("active game");
+    let mut pilot = {
+        let guard = game.lock();
+        AIPlayer::new(
+            Arc::clone(&guard.table.s.board),
+            "medium",
+            Some(&Seed::from_u64(seed)),
+            "balanced",
+            None,
+        )
+        .unwrap()
+    };
+    let mut rnd = PyRandom::from_seed(&Seed::from_u64(seed));
+    let mut undos = 0usize;
+
+    for _ in 0..6000 {
+        if st["phase"] == "game_over" {
+            break;
+        }
+        if !st["pending_offer"].is_null() {
+            let accept = rnd.random() < 0.5;
+            let (c, next) = api_call(
+                srv.port,
+                "respond",
+                Some(json!({ "accept": accept })),
+                None,
+                &[],
+            )
+            .await;
+            assert_eq!(c, 200);
+            st = next;
+            continue;
+        }
+        if st["actor"] != st["human"] {
+            let (c, next) = api_call(srv.port, "step", Some(json!({})), None, &[]).await;
+            assert_eq!(c, 200);
+            st = next;
+            continue;
+        }
+        let x = rnd.random();
+        if x < 0.02 {
+            let (c, h) = api_call(srv.port, "hint", None, None, &[]).await;
+            assert_eq!(c, 200);
+            assert!(h["hint"].get("options").is_some());
+            continue;
+        }
+        if x < 0.03 && undos < 5 && st["can_undo"].as_bool().unwrap_or(false) {
+            undos += 1;
+            let (c, next) = api_call(srv.port, "undo", Some(json!({})), None, &[]).await;
+            assert_eq!(c, 200);
+            st = next;
+            continue;
+        }
+        if x < 0.04 && st["phase"] == "main" && st["hand"][0].as_i64().unwrap_or(0) > 0 {
+            let (c, res) = api_call(
+                srv.port,
+                "offer",
+                Some(json!({ "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1] })),
+                None,
+                &[],
+            )
+            .await;
+            assert_eq!(c, 200);
+            if let Some(q) = res["my_offer"]["accepted"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_u64)
+            {
+                let (c2, next) = api_call(
+                    srv.port,
+                    "act",
+                    Some(json!({ "action": ["trade", q, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1]] })),
+                    None,
+                    &[],
+                )
+                .await;
+                assert_eq!(c2, 200, "trade failed: {next}");
+                st = next;
+            }
+            continue;
+        }
+        let action_json = {
+            let guard = game.lock();
+            let (dec, _) = pilot.decide(&guard.table.s);
+            match dec {
+                hexfield::ai::Decision::Propose { .. } => Action::End.to_json_value(),
+                hexfield::ai::Decision::Action(a) => a.to_json_value(),
+            }
+        };
+        let (c, next) = api_call(
+            srv.port,
+            "act",
+            Some(json!({ "action": action_json })),
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(c, 200, "act {action_json} failed: {next}");
+        st = next;
+    }
+
+    assert_eq!(st["phase"], "game_over");
+    assert!(st.get("summary").is_some());
+    assert!(st.get("hands").is_none());
+
+    let game_clone = Arc::clone(&game);
+    tokio::task::spawn_blocking(move || game_clone.join_reviews())
+        .await
+        .unwrap();
+    let (_, final_st) = api_call(srv.port, "state", None, None, &[]).await;
+    assert!(!final_st["reviews"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn full_games_over_http_and_malformed_inputs() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    play_full_game_http(&srv, 3, 2).await;
+    play_full_game_http(&srv, 4, 3).await;
+
+    // Illegal action and hidden opponent hands.
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": 2, "seed": 9, "seat": 1 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    assert_eq!(st["human"], 0);
+    let (bad_c, _) = api_call(
+        srv.port,
+        "act",
+        Some(json!({ "action": ["town", 0] })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(bad_c, 400);
+    for p in st["players"].as_array().unwrap() {
+        assert!(p.get("hand").is_none());
+    }
+
+    // Malformed actions, offers, new, and query params rejected cleanly with 400.
+    let (_, st2) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": 2, "seed": 5, "seat": 1 })),
+        None,
+        &[],
+    )
+    .await;
+    for action in [
+        json!(["end", 1]),
+        json!(["settle"]),
+        json!(["discard"]),
+        json!(["trade", 1]),
+        json!(["trail", "x"]),
+        json!(["discard", 5]),
+        json!(["discard", [0, 0, 0, 0, 0, 4]]),
+        json!(["roll", 7]),
+        json!("x"),
+        Value::Null,
+    ] {
+        let (code, _) = api_call(
+            srv.port,
+            "act",
+            Some(json!({ "action": action })),
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(code, 400, "malformed action {action}");
+    }
+    for (give, get) in [
+        (json!([1]), json!([0, 0, 0, 0, 1])),
+        (json!(5), json!(5)),
+        (json!([1, 0, 0, 0, 0]), json!([0, 0, 0, 0, 0, 1])),
+    ] {
+        let (code, _) = api_call(
+            srv.port,
+            "offer",
+            Some(json!({ "give": give, "get": get })),
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(code, 400);
+    }
+    assert_eq!(
+        api_call(
+            srv.port,
+            "new",
+            Some(json!({ "opponents": "x" })),
+            None,
+            &[]
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        api_call(srv.port, "state?since=abc", None, None, &[])
+            .await
+            .0,
+        400
+    );
+    assert_eq!(st2["phase"], "setup_village");
+}
+
+#[test]
+fn session_rules_reviews_offers_counters_mute_takeback_replay_and_six_players() {
+    let tmp = TempDir::new("session-unit");
+
+    // 1. Discard needs 5 counts.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(11)),
+            seat: Some(1),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            guard.table.s.phase = Phase::Discard;
+            guard.table.s.hands[0] = [2, 2, 2, 2, 0];
+            guard.table.s.discards.insert(0, 4);
+            assert!(
+                guard
+                    .act(Some(&json!(["discard", [0, 0, 0, 0, 0, 4]])), None)
+                    .is_err()
+            );
+            guard
+                .act(Some(&json!(["discard", [1, 1, 1, 1, 0]])), None)
+                .unwrap();
+            assert_eq!(guard.table.s.hands[0], [1, 1, 1, 1, 0]);
+        }
+        g.close();
+    }
+
+    // 2. Undo keeps earlier reviews.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(12)),
+            seat: Some(1),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        for _ in 0..4 {
+            loop {
+                let mut guard = g.lock();
+                if guard.table.s.actor() == guard.table.human {
+                    let first = guard.table.s.legal_actions(true)[0].to_json_value();
+                    guard.act(Some(&first), None).unwrap();
+                    break;
+                }
+                guard.step(None);
+            }
+        }
+        g.join_reviews();
+        assert_eq!(g.lock().table.rec.reviews.len(), 4);
+        g.lock().undo(None).unwrap();
+        g.join_reviews();
+        assert_eq!(g.lock().table.rec.reviews.len(), 3);
+        g.close();
+    }
+
+    // 3. Bot answers and plans stay hidden.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(13)),
+            seat: Some(1),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let mut answers = BTreeMap::new();
+            answers.insert(0, None);
+            answers.insert(2, Some(true));
+            guard.table.offer = Some(TradeOfferState {
+                from: 1,
+                give: [1, 0, 0, 0, 0],
+                get: [0, 1, 0, 0, 0],
+                answers,
+                counters: BTreeMap::new(),
+                tries: BTreeMap::new(),
+                notes: BTreeMap::new(),
+                bot: true,
+                due: None,
+            });
+            let v = guard.view(None, 0, false);
+            assert!(v["pending_offer"].get("answers").is_none());
+        }
+        assert_eq!(
+            public_reason("plan: buy venture -> play Ranger  (eval +0.40)"),
+            "plan: buy venture  (eval +0.40)"
+        );
+        g.close();
+    }
+
+    // 4. Playtest view details, hints, offer refusal reasons, undo label, and geometry.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 3,
+            level: "medium".into(),
+            seed: Some(Seed::from_u64(31)),
+            seat: Some(1),
+            name: "Tester".into(),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let geo = &guard.table.geometry;
+            let radius = geo["radius"].as_f64().unwrap();
+            let verts = geo["vertices"].as_array().unwrap();
+            for e in geo["edges"].as_array().unwrap() {
+                let a = e[0].as_u64().unwrap() as usize;
+                let b = e[1].as_u64().unwrap() as usize;
+                let dx = verts[a]["x"].as_f64().unwrap() - verts[b]["x"].as_f64().unwrap();
+                let dy = verts[a]["y"].as_f64().unwrap() - verts[b]["y"].as_f64().unwrap();
+                let d = (dx * dx + dy * dy).sqrt();
+                assert!((d - radius).abs() < 0.1, "edge distance {d} vs {radius}");
+            }
+            while guard.table.s.phase.is_setup() {
+                if guard.table.s.actor() == guard.table.human {
+                    let first = guard.table.s.legal_actions(true)[0].to_json_value();
+                    guard.act(Some(&first), None).unwrap();
+                } else {
+                    guard.step(None);
+                }
+            }
+            let v = guard.view(None, 0, false);
+            assert_eq!(v["round"], 1);
+            assert_eq!(v["tracker"].as_array().unwrap().len(), 5);
+            let msgs: Vec<&str> = v["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["msg"].as_str().unwrap())
+                .collect();
+            assert!(!msgs.iter().any(|m| m.contains("Tester")));
+            assert!(msgs.iter().any(|m| m.starts_with("You build")));
+
+            guard.table.s.phase = Phase::Main;
+            guard.table.s.hands[0] = [4, 1, 0, 2, 2];
+            let hint = guard.table.hint(None).unwrap();
+            let opts = hint["options"].as_array().unwrap();
+            let texts: Vec<&str> = opts.iter().map(|o| o["text"].as_str().unwrap()).collect();
+            let unique: std::collections::HashSet<&str> = texts.iter().copied().collect();
+            assert_eq!(texts.len(), unique.len());
+            let multi: Vec<&Value> = opts
+                .iter()
+                .filter(|o| o["steps"].as_array().unwrap().len() > 1)
+                .collect();
+            assert!(!multi.is_empty());
+            assert_eq!(multi[0]["steps"][0][0], "bank");
+            let last_step = multi[0]["steps"].as_array().unwrap().last().unwrap()[0]
+                .as_str()
+                .unwrap();
+            assert!(["town", "settle", "trail", "buy_venture"].contains(&last_step));
+
+            guard.table.s.hands[1] = [0, 0, 0, 0, 0];
+            let my_offer = guard
+                .make_offer(
+                    Some(&json!([1, 0, 0, 0, 0])),
+                    Some(&json!([0, 0, 0, 0, 1])),
+                    None,
+                )
+                .unwrap();
+            let replies = my_offer["replies"].as_array().unwrap();
+            assert!(
+                replies
+                    .iter()
+                    .filter(|r| r["ok"] == false)
+                    .all(|r| r["why"].as_str().is_some_and(|w| !w.is_empty()))
+            );
+            let r1 = replies.iter().find(|r| r["p"] == 1).unwrap();
+            assert_eq!(r1["why"], "not interested");
+
+            guard.act(Some(&json!(["end"])), None).unwrap();
+            assert_eq!(guard.undo(None).unwrap().as_deref(), Some("end turn"));
+        }
+        g.close();
+    }
+
+    // 5. Saved game resumes with undo history & branching & Replay steps both ways.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(21)),
+            seat: Some(1),
+            persist: true,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        play_until_sync(&g, |inner| inner.table.s.turn >= 6, 4000);
+        g.join_reviews();
+        g.lock().save(true);
+
+        let before = g.lock().view(None, 0, false);
+        let orig_tokens = g.lock().tokens.clone();
+        let orig_hist_len = g.lock().table.history.len();
+        let gid = g.gid.clone();
+
+        let r = WebGame::resume_in(&tmp.path, &gid, None, true, "").unwrap();
+        let after = r.lock().view(None, 0, false);
+        for key in [
+            "phase", "turn", "hand", "v_owner", "e_owner", "bank", "bandit", "ev_total", "can_undo",
+        ] {
+            assert_eq!(before[key], after[key], "mismatch on {key}");
+        }
+        assert_eq!(r.lock().tokens, orig_tokens);
+        assert_eq!(r.lock().table.history.len(), orig_hist_len);
+        let entries_before = r.lock().table.rec.entries.len();
+        r.lock().undo(None).unwrap();
+        assert!(r.lock().table.rec.entries.len() < entries_before);
+        // Re-save `g` so the branch/replay checks below operate on `g`'s intact saved record.
+        g.lock().save(true);
+
+        // Branching.
+        let steps = g.lock().table.rec.steps();
+        let cut = steps[steps.len() / 2];
+        let b = WebGame::resume_in(&tmp.path, &gid, Some(cut), true, "").unwrap();
+        assert_ne!(b.gid, gid);
+        assert_eq!(b.lock().table.rec.entries.len(), cut);
+        assert_eq!(b.lock().table.rec.meta["branched_from"], gid);
+        let orig_turn = g.lock().table.s.turn;
+        play_until_sync(&b, |inner| inner.table.s.turn > orig_turn, 4000);
+        assert_eq!(
+            store::load_in(&tmp.path, &gid, "").unwrap().0.entries.len(),
+            g.lock().table.rec.entries.len()
+        );
+
+        // Replay steps both ways.
+        let rp = Replay::open_in(&tmp.path, &gid, "").unwrap();
+        let total = rp.lock().total;
+        assert_eq!(total, steps.len());
+        let rec_clone = g.lock().table.rec.clone();
+        for k_raw in [0, 1, 7, total, 3, total.saturating_sub(1), 45, 2] {
+            let k = k_raw.min(total);
+            let mut rguard = rp.lock();
+            rguard.seek(k as i64);
+            let cut_idx = if k < steps.len() {
+                steps[k]
+            } else {
+                rec_clone.entries.len()
+            };
+            let ref_s = rec_clone.replay(Some(cut_idx)).unwrap();
+            assert_eq!(rguard.table.s.phase, ref_s.phase);
+            assert_eq!(rguard.table.s.turn, ref_s.turn);
+            assert_eq!(rguard.table.s.v_owner, ref_s.v_owner);
+            assert_eq!(rguard.table.s.e_owner, ref_s.e_owner);
+            assert_eq!(rguard.table.s.hands, ref_s.hands);
+            assert_eq!(rguard.table.s.bandit, ref_s.bandit);
+        }
+        {
+            let mut rguard = rp.lock();
+            let v = rguard.view(None, 0, false);
+            assert_eq!(v["legal"], json!({}));
+            assert_eq!(v["can_undo"], false);
+            let marks = v["replay"]["marks"].as_array().unwrap();
+            assert!(!marks.is_empty());
+            assert!(marks.iter().any(|m| !m["verdict"].is_null()));
+            assert!(v["players"][1].get("hand").is_none());
+            let rev_v = rguard.view(None, 0, true);
+            assert_eq!(rev_v["players"][1]["hand"], json!(rguard.table.s.hands[1]));
+            let first_k = marks[0]["k"].as_i64().unwrap();
+            rguard.seek(first_k);
+            assert!(
+                !rguard.hint_here(None).unwrap()["options"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        g.close();
+        r.close();
+        b.close();
+    }
+
+    // 6. Hotseat privacy & undo without vote.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 1,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(24)),
+            humans: Some(vec!["Ann".into(), "Bo".into()]),
+            mode: "hotseat".into(),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        let (a, b) = {
+            let guard = g.lock();
+            assert_eq!(guard.table.humans.len(), 2);
+            assert_eq!(guard.tokens.len(), 2);
+            (guard.table.humans[0], guard.table.humans[1])
+        };
+        play_until_sync(
+            &g,
+            |inner| {
+                inner.table.s.turn >= 3
+                    && inner.table.s.phase == Phase::Main
+                    && inner.table.humans.contains(&inner.table.s.actor())
+            },
+            4000,
+        );
+        {
+            let mut guard = g.lock();
+            let va = guard.view(Some(a), 0, false);
+            let vb = guard.view(Some(b), 0, false);
+            assert_eq!(va["hand"], json!(guard.table.s.hands[a]));
+            assert_eq!(vb["hand"], json!(guard.table.s.hands[b]));
+            let me = guard.table.s.actor();
+            let other = if me == a { b } else { a };
+            let first_a = guard.table.s.legal_actions(true)[0].to_json_value();
+            assert!(guard.act(Some(&first_a), Some(other)).is_err());
+
+            let before_turn = guard.table.s.turn;
+            guard.act(Some(&json!(["end"])), Some(me)).unwrap();
+            assert_eq!(guard.view(Some(me), 0, false)["can_undo"], true);
+            assert_eq!(guard.view(Some(other), 0, false)["can_undo"], false);
+            assert!(guard.undo(Some(other)).is_err());
+            assert_eq!(guard.undo(Some(me)).unwrap().as_deref(), Some("end turn"));
+            assert!(guard.table.takeback.is_none());
+            assert_eq!(guard.table.s.turn, before_turn);
+            assert_eq!(guard.table.epoch, 1);
+        }
+        g.close();
+    }
+
+    // 7. Online take-back needs everyone + persistence across restart + second-person label.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 1,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(26)),
+            humans: Some(vec!["Ann".into(), "Bo".into(), "Cy".into()]),
+            mode: "online".into(),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        g.lock().table.open.clear();
+        play_until_sync(
+            &g,
+            |inner| {
+                inner.table.s.turn >= 4
+                    && inner.table.s.phase == Phase::Main
+                    && inner.table.humans.contains(&inner.table.s.actor())
+            },
+            4000,
+        );
+        {
+            let mut guard = g.lock();
+            let me = guard.table.s.actor();
+            let others: Vec<usize> = guard
+                .table
+                .humans
+                .iter()
+                .copied()
+                .filter(|&q| q != me)
+                .collect();
+            let (x, y) = (others[0], others[1]);
+            guard.act(Some(&json!(["end"])), Some(me)).unwrap();
+            let after_turn = guard.table.s.turn;
+            assert_eq!(guard.undo(Some(me)).unwrap(), None);
+            assert_eq!(guard.table.s.turn, after_turn);
+            assert_eq!(guard.view(Some(x), 0, false)["takeback"]["mine"], true);
+            assert_eq!(guard.view(Some(me), 0, false)["takeback"]["mine"], false);
+            assert_eq!(guard.view(Some(me), 0, false)["can_undo"], false);
+            let v0 = guard.table.version;
+            guard.step(None);
+            assert_eq!(guard.table.version, v0);
+            assert!(guard.answer_takeback(true, Some(me)).is_err());
+            guard.answer_takeback(true, Some(x)).unwrap();
+            assert!(guard.answer_takeback(true, Some(x)).is_err());
+            guard.answer_takeback(false, Some(y)).unwrap();
+            assert!(guard.table.takeback.is_none());
+            assert_eq!(
+                guard.view(Some(me), 0, false)["takeback_result"]["ok"],
+                false
+            );
+            assert_eq!(guard.view(Some(me), 0, false)["can_undo"], false);
+            assert!(guard.undo(Some(me)).is_err());
+        }
+        play_until_sync(
+            &g,
+            |inner| {
+                inner.table.s.phase == Phase::Main
+                    && inner.table.humans.contains(&inner.table.s.actor())
+            },
+            4000,
+        );
+        {
+            let mut guard = g.lock();
+            let me = guard.table.s.actor();
+            let others: Vec<usize> = guard
+                .table
+                .humans
+                .iter()
+                .copied()
+                .filter(|&q| q != me)
+                .collect();
+            let (x, y) = (others[0], others[1]);
+            let before_turn = guard.table.s.turn;
+            guard.act(Some(&json!(["end"])), Some(me)).unwrap();
+            guard.undo(Some(me)).unwrap();
+            guard.answer_takeback(true, Some(x)).unwrap();
+            guard.answer_takeback(true, Some(y)).unwrap();
+            assert!(guard.table.takeback.is_none());
+            assert_eq!(guard.table.s.turn, before_turn);
+            assert_eq!(guard.table.s.actor(), me);
+            // Withdrawal by asker.
+            guard.act(Some(&json!(["end"])), Some(me)).unwrap();
+            guard.undo(Some(me)).unwrap();
+            guard.answer_takeback(false, Some(me)).unwrap();
+            assert!(guard.table.takeback.is_none());
+            assert_eq!(guard.view(Some(x), 0, false)["takeback_result"]["by"], me);
+        }
+        g.close();
+
+        // Persist mute + pending takeback across restart.
+        let g2 = WebGame::new(NewGameOptions {
+            opponents: 1,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(26)),
+            humans: Some(vec!["Ann".into(), "Bo".into()]),
+            mode: "online".into(),
+            persist: true,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        g2.lock().table.open.clear();
+        play_until_sync(
+            &g2,
+            |inner| {
+                inner.table.s.turn >= 4
+                    && inner.table.s.phase == Phase::Main
+                    && inner.table.humans.contains(&inner.table.s.actor())
+            },
+            4000,
+        );
+        let (me, other, gid2) = {
+            let mut guard = g2.lock();
+            let me = guard.table.s.actor();
+            let other = guard
+                .table
+                .humans
+                .iter()
+                .copied()
+                .find(|&q| q != me)
+                .unwrap();
+            guard.mute_offers(other, true);
+            guard.act(Some(&json!(["end"])), Some(me)).unwrap();
+            guard.undo(Some(me)).unwrap();
+            (me, other, g2.gid.clone())
+        };
+        g2.close();
+        let r2 = WebGame::resume_in(&tmp.path, &gid2, None, true, "").unwrap();
+        {
+            let mut guard = r2.lock();
+            assert_eq!(guard.view(Some(other), 0, false)["mute_offers"], true);
+            assert_eq!(guard.view(Some(me), 0, false)["mute_offers"], false);
+            assert_eq!(guard.view(Some(other), 0, false)["takeback"]["mine"], true);
+            guard.answer_takeback(true, Some(other)).unwrap();
+            assert!(guard.table.takeback.is_none());
+            assert_eq!(guard.table.s.actor(), me);
+        }
+        r2.close();
+    }
+
+    // 8. Human-to-human offers + counters, online offer expiry, muting bot offers, redo review id, second-person takeback label.
+    {
+        for (mode, lapses) in [("online", true), ("hotseat", false)] {
+            let g = WebGame::new(NewGameOptions {
+                opponents: 1,
+                level: "easy".into(),
+                seed: Some(Seed::from_u64(25)),
+                humans: Some(vec!["Ann".into(), "Bo".into()]),
+                mode: mode.into(),
+                persist: false,
+                home_dir: tmp.path.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+            {
+                let mut guard = g.lock();
+                guard.table.open.clear();
+                let (a, b) = (guard.table.humans[0], guard.table.humans[1]);
+                guard.table.s.phase = Phase::Main;
+                guard.table.s.current = a;
+                guard.table.s.turn = 3;
+                guard.table.s.hands[a] = [2, 0, 0, 0, 0];
+                guard.table.s.hands[b] = [0, 0, 0, 0, 2];
+                guard
+                    .make_offer(
+                        Some(&json!([1, 0, 0, 0, 0])),
+                        Some(&json!([0, 0, 0, 0, 1])),
+                        Some(a),
+                    )
+                    .unwrap();
+                assert!(!guard.expire_offer(None));
+                let future = guard
+                    .table
+                    .offer
+                    .as_ref()
+                    .and_then(|o| o.due)
+                    .unwrap_or(0.0)
+                    + OFFER_SECONDS
+                    + 1.0;
+                assert_eq!(guard.expire_offer(Some(future)), lapses, "mode {mode}");
+            }
+            g.close();
+        }
+
+        // Human-to-human counter-offer.
+        let g = WebGame::new(NewGameOptions {
+            opponents: 1,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(25)),
+            humans: Some(vec!["Ann".into(), "Bo".into()]),
+            mode: "hotseat".into(),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let (a, b) = (guard.table.humans[0], guard.table.humans[1]);
+            guard.table.s.phase = Phase::Main;
+            guard.table.s.current = a;
+            guard.table.s.turn = 3;
+            guard.table.s.hands[a] = [2, 0, 0, 0, 0];
+            guard.table.s.hands[b] = [0, 0, 0, 0, 2];
+            guard
+                .make_offer(
+                    Some(&json!([1, 0, 0, 0, 0])),
+                    Some(&json!([0, 0, 0, 0, 1])),
+                    Some(a),
+                )
+                .unwrap();
+            assert!(
+                guard
+                    .act(
+                        Some(&json!(["trade", b, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1]])),
+                        Some(a)
+                    )
+                    .is_err()
+            );
+            guard
+                .respond(
+                    false,
+                    Some(b),
+                    Some(&json!({ "give": [2, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1] })),
+                )
+                .unwrap();
+            guard
+                .act(
+                    Some(&json!(["trade", b, [2, 0, 0, 0, 0], [0, 0, 0, 0, 1]])),
+                    Some(a),
+                )
+                .unwrap();
+            assert_eq!(guard.table.s.hands[a], [0, 0, 0, 0, 1]);
+            assert_eq!(guard.table.s.hands[b], [2, 0, 0, 0, 1]);
+            assert!(guard.table.offer.is_none());
+        }
+        g.close();
+
+        // Muting bot offers + redone move id + second-person takeback label.
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(27)),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let h = guard.table.human;
+            let bot = (0..guard.table.s.n).find(|&p| p != h).unwrap();
+            guard.table.s.phase = Phase::Main;
+            guard.table.s.current = bot;
+            guard.table.s.turn = 5;
+            for p in 0..guard.table.s.n {
+                guard.table.s.hands[p] = [2, 2, 2, 2, 2];
+            }
+            guard.bot_propose(bot, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], "offers");
+            assert_eq!(guard.table.pending_for(h).unwrap()["from"], bot);
+            let marks = guard.table.history.len();
+            guard.mute_offers(h, true);
+            assert!(guard.table.offer.is_none());
+            assert_eq!(guard.table.history.len(), marks);
+            assert_eq!(guard.view(Some(h), 0, false)["mute_offers"], true);
+            for p in 0..guard.table.s.n {
+                guard.table.s.hands[p] = [2, 2, 2, 2, 2];
+            }
+            guard.bot_propose(bot, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], "offers");
+            assert!(guard.table.pending_for(h).is_none());
+            guard.mute_offers(h, false);
+            for p in 0..guard.table.s.n {
+                guard.table.s.hands[p] = [2, 2, 2, 2, 2];
+            }
+            guard.bot_propose(bot, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], "offers");
+            assert_eq!(guard.table.pending_for(h).unwrap()["from"], bot);
+
+            // Redone move has a different decision id.
+            guard.snapshot("first try", h);
+            let old_id = guard.table.history.last().unwrap().id;
+            guard.do_undo();
+            guard.snapshot("second try", h);
+            assert!(!guard.is_live(old_id));
+            assert!(guard.is_live(guard.table.history.last().unwrap().id));
+        }
+        g.close();
+
+        // Take-back wording in second person.
+        let g = WebGame::new(NewGameOptions {
+            opponents: 1,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(27)),
+            humans: Some(vec!["Ann".into(), "Bo".into()]),
+            mode: "online".into(),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let (ann, bo) = (guard.table.humans[0], guard.table.humans[1]);
+            guard.snapshot("accept Ann's offer", bo);
+            let mut answers = BTreeMap::new();
+            answers.insert(ann, None);
+            guard.table.takeback = Some(TakebackState {
+                from: bo,
+                label: "accept Ann's offer".to_string(),
+                answers,
+            });
+            assert_eq!(
+                guard.view(Some(ann), 0, false)["takeback"]["label"],
+                "accept your offer"
+            );
+            guard.answer_takeback(true, Some(ann)).unwrap();
+            assert_eq!(
+                guard.view(Some(ann), 0, false)["takeback_result"]["label"],
+                "accept your offer"
+            );
+            assert_eq!(
+                guard.view(Some(bo), 0, false)["takeback_result"]["label"],
+                "accept Ann's offer"
+            );
+        }
+        g.close();
+    }
+
+    // 9. Countering a bot's offer + bots naming their price + 6 players special building phase.
+    {
+        let g = WebGame::new(NewGameOptions {
+            opponents: 2,
+            level: "hard".into(),
+            seed: Some(Seed::from_u64(26)),
+            seat: Some(1),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut guard = g.lock();
+            let (h, bot) = (0, 1);
+            guard.table.s.phase = Phase::Main;
+            guard.table.s.current = bot;
+            guard.table.s.turn = 3;
+            guard.table.s.hands[h] = [0, 0, 0, 0, 3];
+            guard.table.s.hands[bot] = [4, 0, 0, 0, 0];
+            guard.bot_propose(bot, [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], "offers");
+            assert_eq!(
+                guard.view(None, 0, false)["pending_offer"]["counters_left"],
+                2
+            );
+            for bad in [
+                json!({ "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1] }),
+                json!({ "give": [1, 0, 0, 0, 0], "get": [0, 0, 0, 0, 9] }),
+                json!({ "give": [1, 0, 0, 0, 0], "get": [1, 0, 0, 0, 0] }),
+                json!({ "give": [0, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1] }),
+                json!("x"),
+                json!({ "give": [1], "get": [1] }),
+            ] {
+                assert!(guard.respond(false, None, Some(&bad)).is_err());
+            }
+            assert!(guard.table.offer.is_some());
+            guard
+                .respond(
+                    false,
+                    None,
+                    Some(&json!({ "give": [4, 0, 0, 0, 0], "get": [0, 0, 0, 0, 1] })),
+                )
+                .unwrap();
+            let po = guard.view(None, 0, false)["pending_offer"].clone();
+            if !po.is_null() {
+                assert_eq!(po["counters_left"], 1);
+                assert!(po["note"].as_str().unwrap().contains("turned"));
+                guard.respond(true, None, None).unwrap();
+                assert_eq!(guard.table.s.hands[h], [1, 0, 0, 0, 2]);
+            } else {
+                assert_eq!(guard.table.s.hands[h], [4, 0, 0, 0, 2]);
+            }
+            assert!(guard.table.offer.is_none());
+        }
+        g.close();
+
+        // Bots make legal counter-offers.
+        let mut hits = 0usize;
+        for seed in 30..42u64 {
+            let g = WebGame::new(NewGameOptions {
+                opponents: 2,
+                level: "hard".into(),
+                seed: Some(Seed::from_u64(seed)),
+                seat: Some(1),
+                persist: false,
+                home_dir: tmp.path.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+            play_until_sync(
+                &g,
+                |inner| {
+                    inner.table.s.turn >= 1
+                        && inner.table.s.actor() == inner.table.human
+                        && inner.table.s.phase == Phase::Main
+                },
+                300,
+            );
+            {
+                let mut guard = g.lock();
+                if guard.table.s.phase == Phase::Main {
+                    guard.table.s.hands[0] = [3, 3, 2, 0, 0];
+                    guard.table.s.hands[1] = [0, 0, 0, 3, 3];
+                    guard.table.s.hands[2] = [0, 0, 0, 3, 3];
+                    let hands_copy = guard.table.s.hands.clone();
+                    if let Some(ref mut belief) = guard.table.s.belief {
+                        for viewer_belief in belief.iter_mut().take(3) {
+                            for (q, slot) in viewer_belief.iter_mut().enumerate().take(3) {
+                                *slot = std::array::from_fn(|r| f64::from(hands_copy[q][r]));
+                            }
+                        }
+                    }
+                    let my_offer = guard
+                        .make_offer(
+                            Some(&json!([1, 0, 0, 0, 0])),
+                            Some(&json!([0, 0, 0, 0, 1])),
+                            None,
+                        )
+                        .unwrap();
+                    for r in my_offer["replies"].as_array().unwrap() {
+                        if let Some(c) = r["counter"].as_object() {
+                            let give: Vec<i32> = c["give"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|x| x.as_i64().unwrap() as i32)
+                                .collect();
+                            if give
+                                .iter()
+                                .enumerate()
+                                .all(|(i, &n)| n <= guard.table.s.hands[0][i])
+                            {
+                                hits += 1;
+                                assert_eq!(r["ok"], false);
+                                let p = r["p"].as_u64().unwrap();
+                                guard
+                                    .act(Some(&json!(["trade", p, c["give"], c["get"]])), None)
+                                    .unwrap();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            g.close();
+        }
+        assert!(hits > 0, "no bot ever made a counter-offer");
+
+        // 6 players with large board & special_build phase.
+        let g6 = WebGame::new(NewGameOptions {
+            opponents: 5,
+            level: "easy".into(),
+            seed: Some(Seed::from_u64(27)),
+            seat: Some(1),
+            persist: false,
+            home_dir: tmp.path.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut seen_special = false;
+        play_until_sync(
+            &g6,
+            |inner| {
+                if inner.table.s.phase == Phase::Special {
+                    seen_special = true;
+                }
+                inner.table.s.turn >= 14
+            },
+            4000,
+        );
+        {
+            let guard = g6.lock();
+            let v = guard.view(None, 0, false);
+            assert_eq!(v["n"], 6);
+            assert_eq!(v["large"], true);
+            assert_eq!(v["special_build"], true);
+            assert_eq!(guard.table.geometry["hexes"].as_array().unwrap().len(), 30);
+            assert!(seen_special);
+        }
+        g6.close();
+    }
+}
+
+#[tokio::test]
+async fn online_lobby_seat_keys_takeback_long_poll_and_host_routes() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    // 1. Lobby, join, seat keys, and header-only auth.
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "seed": 51, "name": "Host" })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    let gid = st["gid"].as_str().unwrap().to_string();
+    assert_eq!(st["lobby"], true);
+    assert!(st["seed"].is_null());
+    let (host_seat, host_key) = st["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+
+    // Nothing moves until everyone is in.
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("act?g={gid}"),
+            Some(json!({ "action": ["end"] })),
+            Some(&host_key),
+            &[],
+        )
+        .await
+        .0,
+        400
+    );
+    api_call(
+        srv.port,
+        &format!("step?g={gid}"),
+        Some(json!({})),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("state?g={gid}"),
+            None,
+            Some(&host_key),
+            &[]
+        )
+        .await
+        .1["ev_total"],
+        0
+    );
+
+    // Remote visitor without invite gets nogame; with invite gets lobby; ?t= ignored; Basic ignored; wrong Bearer -> 403.
+    let away = [("X-Forwarded-For", "203.0.113.9")];
+    assert_eq!(
+        api_call(srv.port, "board", None, None, &away).await.1,
+        json!({ "nogame": true })
+    );
+    assert_eq!(
+        api_call(srv.port, &format!("board?g={gid}"), None, None, &away)
+            .await
+            .1["join"],
+        true
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("state?g={gid}&t={host_key}"),
+            None,
+            None,
+            &away
+        )
+        .await
+        .1["join"],
+        true
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("state?g={gid}"),
+            None,
+            None,
+            &[
+                ("X-Forwarded-For", "203.0.113.9"),
+                ("Authorization", &format!("Basic {host_key}"))
+            ],
+        )
+        .await
+        .1["join"],
+        true
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("state?g={gid}"),
+            None,
+            Some("wrong"),
+            &away
+        )
+        .await
+        .0,
+        403
+    );
+
+    // Guest joins.
+    let (jc, joined) = api_call(
+        srv.port,
+        &format!("join?g={gid}"),
+        Some(json!({ "name": "Guest" })),
+        None,
+        &away,
+    )
+    .await;
+    assert_eq!(jc, 200);
+    assert_eq!(joined["lobby"], false);
+    assert!(joined.get("board").is_some());
+    let (guest_seat, guest_key) = joined["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+    assert_ne!(guest_seat, host_seat);
+    assert_eq!(joined["players"][guest_seat]["name"], "Guest");
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("join?g={gid}"),
+            Some(json!({ "name": "Late" })),
+            None,
+            &[]
+        )
+        .await
+        .0,
+        400
+    );
+
+    // Resume returns only host key; mid-game replay/export/branch hide opponent hands.
+    let (_, resumed) = api_call(srv.port, "resume", Some(json!({ "id": gid })), None, &[]).await;
+    assert_eq!(resumed["tokens"].as_object().unwrap().len(), 1);
+    assert!(resumed["tokens"].get(host_seat.to_string()).is_some());
+    assert_eq!(
+        api_call(srv.port, &format!("replay?id={gid}&k=0"), None, None, &[])
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("replay?id={gid}&k=0&reveal=1"),
+            None,
+            None,
+            &[]
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("replay?id={gid}&k=0&seat={guest_seat}"),
+            None,
+            None,
+            &[]
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("replay_hint?id={gid}&k=0&seat={guest_seat}"),
+            None,
+            None,
+            &[]
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        api_call(srv.port, &format!("export?id={gid}"), None, None, &[])
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        api_call(
+            srv.port,
+            "branch",
+            Some(json!({ "id": gid, "entry": 0 })),
+            None,
+            &[]
+        )
+        .await
+        .0,
+        403
+    );
+
+    // Evict from memory (simulate restart): guest rejoins with their seat key (even if owner is different).
+    srv.app.evict_live_game(&gid);
+    let (rc, back) = api_call(
+        srv.port,
+        &format!("state?g={gid}"),
+        None,
+        Some(&guest_key),
+        &away,
+    )
+    .await;
+    assert_eq!(rc, 200);
+    assert_eq!(back["human"], guest_seat);
+    srv.app.evict_live_game(&gid);
+    assert_eq!(
+        srv.app.get(Some(&gid), Some(&"0".repeat(32))).unwrap().gid,
+        gid
+    );
+
+    // 2. Online take-back over HTTP + ?ep= reset_log.
+    let g = srv.app.live_game(&gid).unwrap();
+    let g_for_play = Arc::clone(&g);
+    tokio::task::spawn_blocking(move || {
+        play_until_sync(
+            &g_for_play,
+            |inner| {
+                inner.table.s.turn >= 3
+                    && inner.table.s.phase == Phase::Main
+                    && inner.table.humans.contains(&inner.table.s.actor())
+            },
+            4000,
+        );
+    })
+    .await
+    .unwrap();
+    let me = g.lock().table.s.actor();
+    let other = if me == host_seat {
+        guest_seat
+    } else {
+        host_seat
+    };
+    let me_key = if me == host_seat {
+        &host_key
+    } else {
+        &guest_key
+    };
+    let other_key = if other == host_seat {
+        &host_key
+    } else {
+        &guest_key
+    };
+    let n0 = api_call(srv.port, &format!("state?g={gid}"), None, Some(me_key), &[])
+        .await
+        .1["ev_total"]
+        .as_u64()
+        .unwrap();
+    api_call(
+        srv.port,
+        &format!("act?g={gid}"),
+        Some(json!({ "action": ["end"] })),
+        Some(me_key),
+        &[],
+    )
+    .await;
+    let (_, asked) = api_call(
+        srv.port,
+        &format!("undo?g={gid}"),
+        Some(json!({})),
+        Some(me_key),
+        &[],
+    )
+    .await;
+    assert!(asked["undone"].is_null());
+    assert_eq!(asked["takeback"]["waiting"], json!([other]));
+    assert_eq!(
+        api_call(
+            srv.port,
+            &format!("takeback?g={gid}"),
+            Some(json!({ "ok": true })),
+            Some(me_key),
+            &[]
+        )
+        .await
+        .0,
+        400
+    );
+    let (_, done) = api_call(
+        srv.port,
+        &format!("takeback?g={gid}&since={n0}&ep=0"),
+        Some(json!({ "ok": true })),
+        Some(other_key),
+        &[],
+    )
+    .await;
+    assert!(done["takeback"].is_null());
+    assert_eq!(done["takeback_result"]["ok"], true);
+    assert_eq!(done["epoch"], 1);
+    assert_eq!(done["ev_total"], n0);
+    assert_eq!(done["reset_log"], true);
+    assert_eq!(done["events"][0]["i"], 0);
+    let (_, fresh) = api_call(
+        srv.port,
+        &format!("state?g={gid}&since={n0}&ep=1"),
+        None,
+        Some(me_key),
+        &[],
+    )
+    .await;
+    assert!(fresh.get("reset_log").is_none());
+    assert_eq!(fresh["events"], json!([]));
+
+    // 3. Long-poll wait cap (MAX_WAITS_EACH = 8) & instant wakeup on bump.
+    let v_now = g.lock().table.version;
+    let mut handles = Vec::new();
+    for _ in 0..MAX_WAITS_EACH {
+        let port = srv.port;
+        let path = format!("wait?g={gid}&v={v_now}");
+        handles.push(tokio::spawn(async move {
+            api_call(
+                port,
+                &path,
+                None,
+                None,
+                &[("X-Forwarded-For", "203.0.113.7")],
+            )
+            .await
+        }));
+    }
+    for _ in 0..200 {
+        if srv.app.active_waits("203.0.113.7") == MAX_WAITS_EACH {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(srv.app.active_waits("203.0.113.7"), MAX_WAITS_EACH);
+    let (over_c, _) = api_call(
+        srv.port,
+        &format!("wait?g={gid}&v={v_now}"),
+        None,
+        None,
+        &[("X-Forwarded-For", "203.0.113.7")],
+    )
+    .await;
+    assert_eq!(over_c, 429);
+    let (other_ip_c, _) = api_call(
+        srv.port,
+        &format!("wait?g={gid}&v={}", v_now.saturating_sub(1)),
+        None,
+        None,
+        &[("X-Forwarded-For", "203.0.113.99")],
+    )
+    .await;
+    assert_eq!(other_ip_c, 200);
+    g.lock().bump();
+    for h in handles {
+        assert_eq!(h.await.unwrap().0, 200);
+    }
+    assert_eq!(srv.app.wait_map_len(), 0);
+    api_call(srv.port, "delete", Some(json!({ "id": gid })), None, &[]).await;
+
+    // 4. Stale steps do nothing, start with bots, and host routes (games/export/import/replay/stats/branch/delete).
+    let (_, solo) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": 2, "seed": 52, "seat": 3, "level": "easy" })),
+        None,
+        &[],
+    )
+    .await;
+    let v0 = solo["version"].as_u64().unwrap();
+    let (_, a) = api_call(srv.port, "step", Some(json!({ "v": v0 })), None, &[]).await;
+    assert!(a["version"].as_u64().unwrap() > v0);
+    let (_, b) = api_call(srv.port, "step", Some(json!({ "v": v0 })), None, &[]).await;
+    assert_eq!(b["version"], a["version"]);
+
+    let (_, onl) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 3, "opponents": 0, "seed": 53 })),
+        None,
+        &[],
+    )
+    .await;
+    let ogid = onl["gid"].as_str().unwrap().to_string();
+    let okey = onl["tokens"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (_, started) = api_call(
+        srv.port,
+        &format!("start?g={ogid}"),
+        Some(json!({})),
+        Some(&okey),
+        &[],
+    )
+    .await;
+    assert_eq!(started["lobby"], false);
+    assert_eq!(
+        started["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["bot"] == true)
+            .count(),
+        2
+    );
+
+    let (_, hot) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "hotseat", "humans": 2, "opponents": 1, "seed": 53 })),
+        None,
+        &[],
+    )
+    .await;
+    let hgid = hot["gid"].as_str().unwrap().to_string();
+    let hg = srv.app.live_game(&hgid).unwrap();
+    let hg_clone = Arc::clone(&hg);
+    tokio::task::spawn_blocking(move || {
+        play_until_sync(&hg_clone, |inner| inner.table.s.turn >= 2, 4000);
+        hg_clone.lock().save(true);
+    })
+    .await
+    .unwrap();
+
+    let (_, games_list) = api_call(srv.port, "games", None, None, &[]).await;
+    assert!(
+        games_list["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["id"] == hgid && g["live"] == true)
+    );
+    let (_, raw) = api_call(srv.port, &format!("export?id={hgid}"), None, None, &[]).await;
+    assert_eq!(raw["seed"], 53);
+    let (_, imported) = api_call(
+        srv.port,
+        "import",
+        Some(json!({ "record": raw })),
+        None,
+        &[],
+    )
+    .await;
+    let new_id = imported["id"].as_str().unwrap().to_string();
+    let (_, rp) = api_call(
+        srv.port,
+        &format!("replay?id={new_id}&k=5"),
+        None,
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(rp["replay"]["k"], 5);
+    assert!(rp.get("board").is_some());
+    assert_eq!(
+        api_call(
+            srv.port,
+            "import",
+            Some(json!({ "record": { "version": 1 } })),
+            None,
+            &[]
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        api_call(srv.port, "replay?id=nope", None, None, &[])
+            .await
+            .0,
+        400
+    );
+    assert!(
+        api_call(srv.port, "stats", None, None, &[])
+            .await
+            .1
+            .get("games")
+            .is_some()
+    );
+    let (_, branch) = api_call(
+        srv.port,
+        "branch",
+        Some(json!({ "id": new_id, "entry": 6 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_ne!(branch["gid"], hgid);
+    assert_ne!(branch["gid"], new_id);
+    assert_eq!(
+        api_call(srv.port, "delete", Some(json!({ "id": new_id })), None, &[])
+            .await
+            .1["deleted"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn account_game_isolation_joining_forced_names_and_per_host_live_cap() {
+    let srv = TestServer::start(ServerConfig {
+        accounts: true,
+        host_key: Some(HOST_KEY.to_string()),
+        ..ServerConfig::default()
+    })
+    .await;
+
+    let mut admin = TestBrowser::new(srv.port);
+    assert_eq!(
+        admin
+            .call("host", Some(json!({ "key": HOST_KEY })), &[])
+            .await
+            .status,
+        200
+    );
+
+    let mut ada = TestBrowser::new(srv.port);
+    let mut ada_a = TestAuthenticator::new("localhost");
+    assert_eq!(ada.sign_up("Ada", &mut ada_a).await.status, 200);
+
+    let mut bob = TestBrowser::new(srv.port);
+    let mut bob_a = TestAuthenticator::new("localhost");
+    assert_eq!(bob.sign_up("Bob", &mut bob_a).await.status, 200);
+
+    let users = admin.call("accounts", None, &[]).await.json()["users"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let ada_id = users.iter().find(|u| u["name"] == "Ada").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bob_id = users.iter().find(|u| u["name"] == "Bob").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    admin
+        .call("accounts", Some(json!({ "id": ada_id, "host": true })), &[])
+        .await;
+
+    // Host plays under account name (solo + online), non-host joins under account name, anonymous join -> 403.
+    let solo = ada
+        .call(
+            "new",
+            Some(json!({ "opponents": 2, "seed": 3, "name": "Mallory" })),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(
+        solo["players"][solo["human"].as_u64().unwrap() as usize]["name"],
+        "Ada"
+    );
+    let online = ada
+        .call(
+            "new",
+            Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "names": ["Mallory", "Eve"] })),
+            &[],
+        )
+        .await
+        .json();
+    let ogid = online["gid"].as_str().unwrap().to_string();
+    assert_eq!(
+        online["players"][online["human"].as_u64().unwrap() as usize]["name"],
+        "Ada"
+    );
+    assert_eq!(
+        TestBrowser::new(srv.port)
+            .call(
+                &format!("join?g={ogid}"),
+                Some(json!({ "name": "Eve" })),
+                &[]
+            )
+            .await
+            .status,
+        403
+    );
+    let joined = bob
+        .call(
+            &format!("join?g={ogid}"),
+            Some(json!({ "name": "Not Bob" })),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(
+        joined["players"][joined["human"].as_u64().unwrap() as usize]["name"],
+        "Bob"
+    );
+    ada.call("delete", Some(json!({ "id": ogid })), &[]).await;
+
+    // Isolation between Ada and Bob.
+    admin
+        .call("accounts", Some(json!({ "id": bob_id, "host": true })), &[])
+        .await;
+    let sgid = solo["gid"].as_str().unwrap().to_string();
+    srv.app.live_game(&sgid).unwrap().lock().save(true);
+    assert_eq!(
+        ada.call("games", None, &[]).await.json()["games"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        bob.call("games", None, &[]).await.json()["games"],
+        json!([])
+    );
+    assert!(
+        bob.call("state", None, &[])
+            .await
+            .json()
+            .get("gid")
+            .is_none()
+    );
+    assert_eq!(
+        bob.call(&format!("state?g={sgid}"), None, &[]).await.json()["join"],
+        true
+    );
+    assert_eq!(
+        bob.call("resume", Some(json!({ "id": sgid })), &[])
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        bob.call("delete", Some(json!({ "id": sgid })), &[])
+            .await
+            .json()["deleted"],
+        false
+    );
+    assert_eq!(
+        bob.call(&format!("export?id={sgid}"), None, &[])
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        bob.call(&format!("replay?id={sgid}"), None, &[])
+            .await
+            .status,
+        400
+    );
+    srv.app.evict_live_game(&sgid);
+    assert_eq!(
+        bob.call(&format!("state?g={sgid}"), None, &[]).await.json(),
+        json!({ "nogame": true })
+    );
+    assert_eq!(
+        ada.call(&format!("state?g={sgid}"), None, &[]).await.json()["gid"],
+        sgid
+    );
+
+    // One host can't push the other's live games out (MAX_LIVE_EACH = 4).
+    let bob_game = bob
+        .call("new", Some(json!({ "opponents": 2, "seed": 1 })), &[])
+        .await
+        .json();
+    assert_eq!(bob_game["own"], true);
+    let bgid = bob_game["gid"].as_str().unwrap().to_string();
+    let mut made = Vec::new();
+    for i in 0..(MAX_LIVE_EACH + 3) {
+        let r = ada
+            .call("new", Some(json!({ "opponents": 2, "seed": i })), &[])
+            .await
+            .json();
+        made.push(r["gid"].as_str().unwrap().to_string());
+    }
+    assert!(srv.app.live_game(&bgid).is_some());
+    let ada_live_count = srv
+        .app
+        .live_game_ids()
+        .iter()
+        .filter(|id| made.contains(id))
+        .count();
+    assert_eq!(ada_live_count, MAX_LIVE_EACH);
+    assert_ne!(
+        bob.call(&format!("state?g={}", made.last().unwrap()), None, &[])
+            .await
+            .json()["own"],
+        true
+    );
+}

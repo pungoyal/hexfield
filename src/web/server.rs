@@ -30,10 +30,13 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Sleep, sleep};
 
 use crate::VERSION;
+use crate::game::IllegalAction;
 use crate::record::Record;
+use crate::rng::Seed;
 use crate::store;
 use crate::web::accounts::{self, AccountError, Accounts, SessionUser};
 use crate::web::passkey::{self, ChallengeError, ChallengeStore, PasskeyError, host_name};
+use crate::web::session::{MODES, NewGameOptions, Replay, WebGame};
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 8765;
@@ -46,6 +49,7 @@ pub const MAX_LIVE_EACH: usize = 4;
 pub const MAX_CONN: usize = 200;
 pub const MAX_WAITS_EACH: usize = 8;
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const WAIT_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub const RATE: f64 = 100.0;
 pub const BURST: f64 = 300.0;
@@ -232,6 +236,12 @@ struct CachedStatic {
     content_type: String,
 }
 
+struct SessionPool {
+    games: HashMap<String, Arc<WebGame>>,
+    latest: HashMap<String, Arc<WebGame>>,
+    replays: HashMap<(String, String), Arc<Replay>>,
+}
+
 /// Shared application state for the HTTP server.
 pub struct App {
     pub persist: bool,
@@ -244,6 +254,8 @@ pub struct App {
     pub behind_proxy: AtomicBool,
     pub accounts: Option<Arc<Accounts>>,
     pub challenges: ChallengeStore,
+    sessions: Mutex<SessionPool>,
+    loading: Mutex<()>,
     buckets: Mutex<HashMap<BucketKey, Bucket>>,
     waits: Mutex<HashMap<Option<String>, usize>>,
     static_cache: Mutex<HashMap<PathBuf, CachedStatic>>,
@@ -290,12 +302,24 @@ impl App {
             behind_proxy: AtomicBool::new(config.behind_proxy),
             accounts,
             challenges: ChallengeStore::new(),
+            sessions: Mutex::new(SessionPool {
+                games: HashMap::new(),
+                latest: HashMap::new(),
+                replays: HashMap::new(),
+            }),
+            loading: Mutex::new(()),
             buckets: Mutex::new(HashMap::new()),
             waits: Mutex::new(HashMap::new()),
             static_cache: Mutex::new(HashMap::new()),
             in_flight: Arc::new(Semaphore::new(MAX_CONN)),
             epoch: Instant::now(),
         })
+    }
+
+    fn lock_sessions(&self) -> std::sync::MutexGuard<'_, SessionPool> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Set or clear the host key (stored as its lowercase SHA-256 hex digest).
@@ -396,13 +420,354 @@ impl App {
             .insert(key, Bucket { tokens, last: now });
     }
 
-    /// Remove all saved (and, in Part 2, live) games belonging to a deleted account.
+    /// Count of open long-polls currently tracked for `client`.
+    pub fn active_waits(&self, client: &str) -> usize {
+        self.waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&Some(client.to_string()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Total number of tracked wait entries (should be 0 once all long-polls end).
+    pub fn wait_map_len(&self) -> usize {
+        self.waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    // ------------------------------------------------------------ Live sessions & LRU
+
+    /// The newest live game of the local host (`owner == ""`).
+    pub fn game(&self) -> Option<Arc<WebGame>> {
+        self.lock_sessions().latest.get("").cloned()
+    }
+
+    /// Lookup an already-loaded live game by id without reading from disk.
+    pub fn live_game(&self, gid: &str) -> Option<Arc<WebGame>> {
+        self.lock_sessions().games.get(gid).cloned()
+    }
+
+    /// List all currently loaded live game ids.
+    pub fn live_game_ids(&self) -> Vec<String> {
+        self.lock_sessions().games.keys().cloned().collect()
+    }
+
+    /// Remove a live game from memory (saving and closing it) without deleting it from disk.
+    pub fn evict_live_game(&self, gid: &str) -> Option<Arc<WebGame>> {
+        let g = {
+            let mut pool = self.lock_sessions();
+            let g = pool.games.remove(gid)?;
+            if pool
+                .latest
+                .get(&g.owner)
+                .is_some_and(|cur| Arc::ptr_eq(cur, &g))
+            {
+                pool.latest.remove(&g.owner);
+            }
+            g
+        };
+        g.close();
+        Some(g)
+    }
+
+    /// Register `game` in the live pool, evicting oldest games over `MAX_LIVE_EACH` / `MAX_LIVE`.
+    pub fn add(&self, game: Arc<WebGame>) -> Arc<WebGame> {
+        let dropped: Vec<Arc<WebGame>> = {
+            let mut pool = self.lock_sessions();
+            pool.games.insert(game.gid.clone(), Arc::clone(&game));
+            pool.latest.insert(game.owner.clone(), Arc::clone(&game));
+
+            let mut entries: Vec<(f64, Arc<WebGame>)> = pool
+                .games
+                .values()
+                .map(|g| (g.touched(), Arc::clone(g)))
+                .collect();
+            entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+            let mut drop_ids: HashSet<String> = HashSet::new();
+            let mut drop_games: Vec<Arc<WebGame>> = Vec::new();
+
+            if !game.owner.is_empty() {
+                let mine: Vec<&Arc<WebGame>> = entries
+                    .iter()
+                    .filter(|(_, g)| g.owner == game.owner)
+                    .map(|(_, g)| g)
+                    .collect();
+                let extra = mine.len().saturating_sub(MAX_LIVE_EACH);
+                for g in mine.into_iter().take(extra) {
+                    drop_ids.insert(g.gid.clone());
+                    drop_games.push(Arc::clone(g));
+                }
+            }
+
+            let remaining: Vec<&Arc<WebGame>> = entries
+                .iter()
+                .filter(|(_, g)| !drop_ids.contains(&g.gid))
+                .map(|(_, g)| g)
+                .collect();
+            let extra_all = remaining.len().saturating_sub(MAX_LIVE);
+            for g in remaining.into_iter().take(extra_all) {
+                drop_ids.insert(g.gid.clone());
+                drop_games.push(Arc::clone(g));
+            }
+
+            for g in &drop_games {
+                pool.games.remove(&g.gid);
+                if pool
+                    .latest
+                    .get(&g.owner)
+                    .is_some_and(|cur| Arc::ptr_eq(cur, g))
+                {
+                    pool.latest.remove(&g.owner);
+                }
+            }
+            drop_games
+        };
+
+        for g in dropped {
+            g.close();
+        }
+        game
+    }
+
+    /// Retrieve a live game by id (or the owner's latest game when `gid` is empty),
+    /// loading from disk if persisted (including online games owned by another host).
+    pub fn get(&self, gid: Option<&str>, owner: Option<&str>) -> Option<Arc<WebGame>> {
+        let Some(gid) = gid.filter(|s| !s.is_empty()) else {
+            let o = owner?;
+            return self.lock_sessions().latest.get(o).cloned();
+        };
+        if let Some(g) = self.lock_sessions().games.get(gid).cloned() {
+            return Some(g);
+        }
+        if !self.persist {
+            return None;
+        }
+        let _load_guard = self
+            .loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(g) = self.lock_sessions().games.get(gid).cloned() {
+            return Some(g);
+        }
+        let mut loaded =
+            owner.and_then(|o| WebGame::resume_in(&self.home_dir, gid, None, self.persist, o).ok());
+        if loaded.is_none()
+            && let Some(other) = store::online_owner_in(&self.home_dir, gid)
+            && Some(other.as_str()) != owner
+        {
+            loaded = WebGame::resume_in(&self.home_dir, gid, None, self.persist, &other).ok();
+        }
+        loaded.map(|g| self.add(g))
+    }
+
+    /// Retrieve one of `owner`'s own games, or `None`.
+    pub fn own(&self, gid: &str, owner: &str) -> Option<Arc<WebGame>> {
+        let g = self.get(Some(gid), Some(owner))?;
+        (g.owner == owner).then_some(g)
+    }
+
+    /// Create and register a new live game from a parsed request body.
+    pub fn new_game(
+        &self,
+        body: &JsonBody,
+        owner: &str,
+        forced_name: Option<&str>,
+    ) -> Result<Arc<WebGame>, IllegalAction> {
+        let opp = body.get_num("opponents", Some(3))?.unwrap_or(3);
+        let seed = body.get_seed("seed")?;
+        let mut seat = body.get_num("seat", None)?;
+
+        let mode = body.get_str("mode").unwrap_or_else(|| "solo".to_string());
+        if !MODES.contains(&mode.as_str()) {
+            return Err(IllegalAction::new("unknown mode"));
+        }
+
+        let name = forced_name
+            .map(str::to_owned)
+            .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| "You".to_string());
+
+        let mut humans: Option<Vec<String>> = None;
+        if mode != "solo" {
+            let mut raw_names: Vec<Option<String>> = body
+                .get_value("names")
+                .and_then(|v| v.as_array().cloned())
+                .map(|arr| {
+                    arr.into_iter()
+                        .map(|item| match item {
+                            Value::Null => None,
+                            Value::String(s) if !s.is_empty() => Some(s),
+                            Value::String(_) => None,
+                            other => Some(other.to_string()),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(fnm) = forced_name
+                && !raw_names.is_empty()
+            {
+                raw_names[0] = Some(fnm.to_string());
+            }
+            let default_count = if body.get_value("names").is_some_and(|v| v.is_array()) {
+                raw_names.len() as i64
+            } else {
+                2
+            };
+            let count = body
+                .get_num("humans", Some(default_count))?
+                .unwrap_or(default_count);
+            if !(2..=6).contains(&count) {
+                return Err(IllegalAction::new("2 to 6 human players"));
+            }
+            let host_fallback = forced_name
+                .map(str::to_owned)
+                .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
+                .unwrap_or_else(|| "Host".to_string());
+            let mut list = Vec::with_capacity(count as usize);
+            for i in 0..(count as usize) {
+                let nm = raw_names.get(i).and_then(|x| x.clone()).unwrap_or_else(|| {
+                    if i == 0 {
+                        host_fallback.clone()
+                    } else {
+                        format!("Player {}", i + 1)
+                    }
+                });
+                list.push(nm);
+            }
+            humans = Some(list);
+            seat = None;
+        }
+
+        let human_count = humans.as_ref().map_or(1, Vec::len) as i64;
+        if !(0..=5).contains(&opp) || !(3..=6).contains(&(opp + human_count)) {
+            return Err(IllegalAction::new("a game has 3 to 6 players"));
+        }
+        let seat_opt = match seat {
+            Some(0) | None => None,
+            Some(s) if (1..=(opp + 1)).contains(&s) => Some(s as usize),
+            Some(_) => return Err(IllegalAction::new("seat out of range")),
+        };
+
+        let review = match body.get_value("review") {
+            None => true,
+            Some(_) => body.get_truthy("review"),
+        };
+        let level = body.get_str("level").unwrap_or_else(|| "hard".to_string());
+        let styles = body
+            .get_str("styles")
+            .unwrap_or_else(|| "mixed".to_string());
+        let dice = body.get_str("dice").unwrap_or_else(|| "random".to_string());
+        let layout = body
+            .get_str("layout")
+            .unwrap_or_else(|| "random".to_string());
+
+        let is_online = mode == "online";
+        let game = WebGame::new(NewGameOptions {
+            opponents: opp as usize,
+            level,
+            seed,
+            seat: seat_opt,
+            name,
+            review,
+            styles,
+            dice,
+            layout,
+            humans,
+            mode,
+            persist: self.persist,
+            owner: owner.to_string(),
+            home_dir: self.home_dir.clone(),
+        })?;
+
+        if !owner.is_empty() && self.persist {
+            let _ = store::prune_in(&self.home_dir, USER_GAMES, owner);
+        }
+        if is_online {
+            game.lock().save(true);
+        }
+        Ok(self.add(game))
+    }
+
+    /// Open or return a cached [`Replay`] for `(owner, gid)` (LRU cap of 8).
+    pub fn replay(&self, gid: &str, owner: &str) -> Result<Arc<Replay>, String> {
+        let live = self
+            .lock_sessions()
+            .games
+            .get(gid)
+            .filter(|g| g.owner == owner)
+            .cloned();
+        let live_entries_len = if let Some(ref g) = live {
+            let mut guard = g.lock();
+            guard.save(true);
+            Some(guard.table.rec.entries.len())
+        } else {
+            None
+        };
+
+        let key = (owner.to_string(), gid.to_string());
+        if let Some(cached) = self.lock_sessions().replays.get(&key).cloned() {
+            let stale =
+                live_entries_len.is_some_and(|n| cached.lock().table.rec.entries.len() != n);
+            if !stale {
+                return Ok(cached);
+            }
+        }
+
+        let r = Replay::open_in(&self.home_dir, gid, owner)?;
+        let mut pool = self.lock_sessions();
+        pool.replays.insert(key, Arc::clone(&r));
+        if pool.replays.len() > 8 {
+            let mut items: Vec<(f64, (String, String))> = pool
+                .replays
+                .iter()
+                .map(|(k, v)| (v.lock().touched, k.clone()))
+                .collect();
+            items.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let drop_n = items.len().saturating_sub(8);
+            for (_, old_key) in items.into_iter().take(drop_n) {
+                pool.replays.remove(&old_key);
+            }
+        }
+        Ok(r)
+    }
+
+    /// Remove all live and saved games belonging to a deleted account.
     pub fn forget(&self, owner: &str) {
+        let gone: Vec<Arc<WebGame>> = {
+            let mut pool = self.lock_sessions();
+            let ids: Vec<String> = pool
+                .games
+                .iter()
+                .filter(|(_, g)| g.owner == owner)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut out = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(g) = pool.games.remove(&id) {
+                    out.push(g);
+                }
+            }
+            pool.latest.remove(owner);
+            pool.replays.retain(|(o, _), _| o != owner);
+            out
+        };
+        for g in gone {
+            g.lock().persist = false;
+            g.close();
+        }
         store::delete_owner_in(&self.home_dir, owner);
     }
 
-    /// Graceful shutdown hook (closes any live sessions in Part 2).
+    /// Graceful shutdown: save and close every live game.
     pub fn close(&self) {
+        let live: Vec<Arc<WebGame>> = self.lock_sessions().games.values().cloned().collect();
+        for g in live {
+            g.close();
+        }
         self.waits
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -427,6 +792,44 @@ impl App {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(name)
+    }
+}
+
+/// RAII guard tracking open long-polls per remote client network.
+struct WaitGuard {
+    app: Arc<App>,
+    who: Option<String>,
+}
+
+impl WaitGuard {
+    fn acquire(app: Arc<App>, who: Option<String>) -> Result<Self, ()> {
+        let mut waits = app
+            .waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = waits.entry(who.clone()).or_insert(0);
+        if who.is_some() && *entry >= MAX_WAITS_EACH {
+            return Err(());
+        }
+        *entry += 1;
+        drop(waits);
+        Ok(Self { app, who })
+    }
+}
+
+impl Drop for WaitGuard {
+    fn drop(&mut self) {
+        let mut waits = self
+            .app
+            .waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = waits.get_mut(&self.who) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                waits.remove(&self.who);
+            }
+        }
     }
 }
 
@@ -457,6 +860,10 @@ impl JsonBody {
         let fields: BTreeMap<String, Box<RawValue>> =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         Ok(Self { fields })
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.fields.contains_key(key)
     }
 
     pub fn get_raw(&self, key: &str) -> Option<&RawValue> {
@@ -496,6 +903,59 @@ impl JsonBody {
         self.get_value(key)
             .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
             .and_then(|n| i32::try_from(n).ok())
+    }
+
+    pub fn get_i64_strict(&self, key: &str) -> Option<i64> {
+        self.get_value(key)
+            .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
+    }
+
+    pub fn get_u64_strict(&self, key: &str) -> Option<u64> {
+        self.get_value(key)
+            .and_then(|v| if v.is_boolean() { None } else { v.as_u64() })
+    }
+
+    /// Parse an optional integer field (matching Python's `num(key, default)` in `App.new`).
+    pub fn get_num(&self, key: &str, default: Option<i64>) -> Result<Option<i64>, IllegalAction> {
+        let Some(v) = self.get_value(key) else {
+            return Ok(default);
+        };
+        match v {
+            Value::Null => Ok(default),
+            Value::String(ref s) if s.is_empty() => Ok(default),
+            Value::String(ref s) => s
+                .trim()
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| IllegalAction::new(format!("{key} must be a number"))),
+            Value::Number(ref n) => n
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| IllegalAction::new(format!("{key} must be a number"))),
+            _ => Err(IllegalAction::new(format!("{key} must be a number"))),
+        }
+    }
+
+    /// Parse an optional arbitrary-precision integer seed without `f64` rounding.
+    pub fn get_seed(&self, key: &str) -> Result<Option<Seed>, IllegalAction> {
+        let Some(raw) = self.get_raw(key) else {
+            return Ok(None);
+        };
+        let text = raw.get().trim();
+        if text == "null" || text == "\"\"" {
+            return Ok(None);
+        }
+        if let Ok(s) = serde_json::from_str::<String>(text) {
+            if s.is_empty() {
+                return Ok(None);
+            }
+            return Seed::from_decimal_str(&s)
+                .map(Some)
+                .map_err(|_| IllegalAction::new(format!("{key} must be a number")));
+        }
+        Seed::from_raw_json(raw)
+            .map(Some)
+            .map_err(|_| IllegalAction::new(format!("{key} must be a number")))
     }
 
     pub fn get_truthy(&self, key: &str) -> bool {
@@ -687,8 +1147,9 @@ fn py_repr(s: &str) -> String {
 
 // ------------------------------------------------------------------ Request context
 
-struct ReqCtx<'a> {
-    app: &'a App,
+#[derive(Clone)]
+struct ReqCtx {
+    app: Arc<App>,
     method: Method,
     peer: IpAddr,
     headers: HeaderMap,
@@ -701,8 +1162,8 @@ struct ReqCtx<'a> {
     account: Option<SessionUser>,
 }
 
-impl<'a> ReqCtx<'a> {
-    fn new(app: &'a App, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
+impl ReqCtx {
+    fn new(app: Arc<App>, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
         let proxied = has_proxy_headers(&headers);
         let behind_proxy = app.behind_proxy();
         let remote = remote_addr(peer, &headers, behind_proxy);
@@ -960,11 +1421,11 @@ fn load_static(app: &App, full: &Path) -> io::Result<CachedStatic> {
     Ok(entry)
 }
 
-fn serve_static(ctx: &ReqCtx<'_>, url_path: &str) -> Response {
+fn serve_static(ctx: &ReqCtx, url_path: &str) -> Response {
     let Some(full) = resolve_static_path(&ctx.app.static_dir, url_path) else {
         return send_error(&ctx.method, StatusCode::NOT_FOUND, "not found", &[]);
     };
-    let Ok(asset) = load_static(ctx.app, &full) else {
+    let Ok(asset) = load_static(&ctx.app, &full) else {
         return send_error(&ctx.method, StatusCode::NOT_FOUND, "not found", &[]);
     };
 
@@ -1012,7 +1473,7 @@ fn serve_static(ctx: &ReqCtx<'_>, url_path: &str) -> Response {
 
 // ------------------------------------------------------------------ Request guard & body reading
 
-fn check_guard(ctx: &ReqCtx<'_>) -> Option<Response> {
+fn check_guard(ctx: &ReqCtx) -> Option<Response> {
     if !ctx.host.is_empty() && !ctx.app.is_known_host(&ctx.host) {
         return Some(send_error(
             &ctx.method,
@@ -1102,7 +1563,7 @@ async fn read_json_body(headers: &HeaderMap, body: Body, limit: usize) -> Result
 
 // ------------------------------------------------------------------ Route handlers
 
-fn handle_healthz(ctx: &ReqCtx<'_>) -> Response {
+fn handle_healthz(ctx: &ReqCtx) -> Response {
     let build = std::env::var("HEXFIELD_BUILD").ok();
     send_json(
         &ctx.method,
@@ -1116,7 +1577,7 @@ fn handle_healthz(ctx: &ReqCtx<'_>) -> Response {
     )
 }
 
-fn handle_host_login(ctx: &ReqCtx<'_>, body: &JsonBody) -> Response {
+fn handle_host_login(ctx: &ReqCtx, body: &JsonBody) -> Response {
     let Some(expected) = ctx.app.host_key_hash() else {
         return send_error(&ctx.method, StatusCode::FORBIDDEN, "wrong host key", &[]);
     };
@@ -1135,7 +1596,7 @@ fn handle_host_login(ctx: &ReqCtx<'_>, body: &JsonBody) -> Response {
     )
 }
 
-fn handle_me(ctx: &ReqCtx<'_>) -> Response {
+fn handle_me(ctx: &ReqCtx) -> Response {
     let accounts_enabled = ctx.app.accounts.is_some();
     let user = ctx
         .account
@@ -1155,7 +1616,7 @@ fn handle_me(ctx: &ReqCtx<'_>) -> Response {
     )
 }
 
-fn handle_auth(ctx: &ReqCtx<'_>, route: &str, body: &JsonBody) -> Response {
+fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
     if route == "me" {
         return handle_me(ctx);
     }
@@ -1529,7 +1990,7 @@ fn check_unfinished_online(rec: &Record) -> Result<(), &'static str> {
 }
 
 fn handle_host_routes(
-    ctx: &ReqCtx<'_>,
+    ctx: &ReqCtx,
     route: &str,
     query: &HashMap<String, Vec<String>>,
     body: &JsonBody,
@@ -1552,6 +2013,14 @@ fn handle_host_routes(
 
     match route {
         "games" => {
+            let live_ids: HashSet<String> = ctx
+                .app
+                .lock_sessions()
+                .games
+                .values()
+                .filter(|g| g.owner == owner)
+                .map(|g| g.gid.clone())
+                .collect();
             let games = match store::list_games_in(&ctx.app.home_dir, 60, owner) {
                 Ok(g) => g,
                 Err(e) => return cant_open(&e),
@@ -1560,10 +2029,10 @@ fn handle_host_routes(
             let out: Vec<Value> = games
                 .into_iter()
                 .map(|g| {
+                    let is_live = live_ids.contains(&g.id);
                     let mut v = serde_json::to_value(g).expect("GameSummary serializes");
                     if let Some(obj) = v.as_object_mut() {
-                        // Part 2 checks live session map for this owner.
-                        obj.insert("live".to_string(), Value::Bool(false));
+                        obj.insert("live".to_string(), Value::Bool(is_live));
                     }
                     v
                 })
@@ -1579,15 +2048,37 @@ fn handle_host_routes(
             Ok(stats) => send_json(&ctx.method, StatusCode::OK, &stats, &[]),
             Err(e) => cant_open(&e),
         },
-        "delete" if post => match store::delete_in(&ctx.app.home_dir, &gid, owner) {
-            Ok(deleted) => send_json(
-                &ctx.method,
-                StatusCode::OK,
-                &json!({ "deleted": deleted }),
-                &[],
-            ),
-            Err(e) => cant_open(&e),
-        },
+        "delete" if post => {
+            let removed = {
+                let mut pool = ctx.app.lock_sessions();
+                let g = pool.games.get(&gid).filter(|g| g.owner == owner).cloned();
+                if let Some(ref game) = g {
+                    pool.games.remove(&gid);
+                    if pool
+                        .latest
+                        .get(owner)
+                        .is_some_and(|cur| Arc::ptr_eq(cur, game))
+                    {
+                        pool.latest.remove(owner);
+                    }
+                }
+                pool.replays.remove(&(owner.to_string(), gid.clone()));
+                g
+            };
+            if let Some(g) = removed {
+                g.lock().persist = false;
+                g.close();
+            }
+            match store::delete_in(&ctx.app.home_dir, &gid, owner) {
+                Ok(deleted) => send_json(
+                    &ctx.method,
+                    StatusCode::OK,
+                    &json!({ "deleted": deleted }),
+                    &[],
+                ),
+                Err(e) => cant_open(&e),
+            }
+        }
         "import" if post => {
             let Some(raw_rec) = body.get_raw("record") else {
                 return cant_open(&"not a Hexfield game file");
@@ -1633,47 +2124,149 @@ fn handle_host_routes(
             )
         }
         "resume" | "branch" if post => {
-            // Extension point for Part 2 (`session.rs` live games).
-            send_error(
-                &ctx.method,
-                StatusCode::NOT_IMPLEMENTED,
-                "game sessions not yet wired",
-                &[],
-            )
+            let g = if route == "branch" {
+                let Some(entry) = body.get_i64_strict("entry").filter(|&n| n >= 0) else {
+                    return send_error(
+                        &ctx.method,
+                        StatusCode::BAD_REQUEST,
+                        "entry must be a number",
+                        &[],
+                    );
+                };
+                let (rec, _) = match store::load_in(&ctx.app.home_dir, &gid, owner) {
+                    Ok(pair) => pair,
+                    Err(e) => return cant_open(&e),
+                };
+                if let Err(msg) = check_unfinished_online(&rec) {
+                    return send_error(&ctx.method, StatusCode::FORBIDDEN, msg, &[]);
+                }
+                let g = match WebGame::resume_in(
+                    &ctx.app.home_dir,
+                    &gid,
+                    Some(entry as usize),
+                    ctx.app.persist,
+                    owner,
+                ) {
+                    Ok(g) => ctx.app.add(g),
+                    Err(e) => return cant_open(&e),
+                };
+                g.lock().save(true);
+                g
+            } else {
+                let Some(g) = ctx.app.own(&gid, owner) else {
+                    return send_error(
+                        &ctx.method,
+                        StatusCode::BAD_REQUEST,
+                        "no such saved game",
+                        &[],
+                    );
+                };
+                ctx.app
+                    .lock_sessions()
+                    .latest
+                    .insert(owner.to_string(), Arc::clone(&g));
+                g
+            };
+
+            let guard = g.lock();
+            let seat = guard.table.humans[0];
+            let mine: &[usize] = if guard.table.mode == "online" && route == "resume" {
+                &guard.table.humans[..1]
+            } else {
+                &guard.table.humans
+            };
+            let mut out = guard.view(Some(seat), 0, false);
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("board".to_string(), guard.table.geometry.clone());
+                obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
+            }
+            send_json(&ctx.method, StatusCode::OK, &out, &[])
         }
         "replay" | "replay_hint" => {
-            // Extension point for Part 2 (`session.rs` replay).
-            send_error(
-                &ctx.method,
-                StatusCode::NOT_IMPLEMENTED,
-                "game sessions not yet wired",
-                &[],
-            )
+            let r = match ctx.app.replay(&gid, owner) {
+                Ok(r) => r,
+                Err(e) => return cant_open(&e),
+            };
+            let mut guard = r.lock();
+            let k = match query_first(query, "k").unwrap_or("0").parse::<i64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    return send_error(
+                        &ctx.method,
+                        StatusCode::BAD_REQUEST,
+                        "k and seat must be numbers",
+                        &[],
+                    );
+                }
+            };
+            let default_seat = guard.table.human.to_string();
+            let seat_i64 = match query_first(query, "seat")
+                .unwrap_or(&default_seat)
+                .parse::<i64>()
+            {
+                Ok(v) => v,
+                Err(_) => {
+                    return send_error(
+                        &ctx.method,
+                        StatusCode::BAD_REQUEST,
+                        "k and seat must be numbers",
+                        &[],
+                    );
+                }
+            };
+            if seat_i64 < 0 || (seat_i64 as usize) >= guard.table.s.n {
+                return send_error(&ctx.method, StatusCode::BAD_REQUEST, "no such seat", &[]);
+            }
+            let seat = seat_i64 as usize;
+            let reveal = query_first(query, "reveal") == Some("1");
+            if !guard.finished() && (seat != guard.table.human || reveal) {
+                return send_error(
+                    &ctx.method,
+                    StatusCode::FORBIDDEN,
+                    "the other hands show once the game is over",
+                    &[],
+                );
+            }
+            guard.seek(k);
+            if route == "replay_hint" {
+                return match guard.hint_here(Some(seat)) {
+                    Ok(hint) => {
+                        send_json(&ctx.method, StatusCode::OK, &json!({ "hint": hint }), &[])
+                    }
+                    Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+                };
+            }
+            let mut out = guard.view(Some(seat), 0, reveal);
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("board".to_string(), guard.table.geometry.clone());
+            }
+            send_json(&ctx.method, StatusCode::OK, &out, &[])
         }
         _ => send_error(&ctx.method, StatusCode::NOT_FOUND, "unknown route", &[]),
     }
 }
 
-fn handle_api(
-    ctx: &ReqCtx<'_>,
-    route: &str,
-    query: &HashMap<String, Vec<String>>,
-    body: &JsonBody,
+async fn handle_api(
+    ctx: ReqCtx,
+    route: String,
+    query: HashMap<String, Vec<String>>,
+    body: JsonBody,
 ) -> Response {
-    if let Some(since_str) = query_first(query, "since")
-        && since_str.parse::<i64>().is_err()
-    {
-        return send_error(
-            &ctx.method,
-            StatusCode::BAD_REQUEST,
-            "since must be a number",
-            &[],
-        );
-    }
+    let since_raw = match query_first(&query, "since").unwrap_or("0").parse::<i64>() {
+        Ok(n) => n.max(0) as usize,
+        Err(_) => {
+            return send_error(
+                &ctx.method,
+                StatusCode::BAD_REQUEST,
+                "since must be a number",
+                &[],
+            );
+        }
+    };
 
     let owner = ctx.owner();
-    if HOST_ONLY.contains(&route) {
-        let Some(owner) = owner else {
+    if HOST_ONLY.contains(&route.as_str()) {
+        let Some(owner_str) = owner.clone() else {
             let msg = if ctx.app.accounts.is_none() {
                 "only the host can do that"
             } else if ctx.account.is_some() {
@@ -1684,21 +2277,295 @@ fn handle_api(
             return send_error(&ctx.method, StatusCode::FORBIDDEN, msg, &[]);
         };
         if route != "new" {
-            return handle_host_routes(ctx, route, query, body, &owner);
-        }
-        if ctx.method == Method::POST {
-            // Extension point for Part 2 (`session.rs` new game creation).
-            return send_error(
-                &ctx.method,
-                StatusCode::NOT_IMPLEMENTED,
-                "game sessions not yet wired",
-                &[],
-            );
+            let route_owned = route;
+            return tokio::task::spawn_blocking(move || {
+                handle_host_routes(&ctx, &route_owned, &query, &body, &owner_str)
+            })
+            .await
+            .unwrap_or_else(|_| {
+                send_error(
+                    &Method::GET,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal error",
+                    &[],
+                )
+            });
         }
     }
 
-    // Part 2 looks up the live/disk game session here; when none is active, Python returns `{"nogame": true}`.
-    send_json(&ctx.method, StatusCode::OK, &json!({ "nogame": true }), &[])
+    let post = ctx.method == Method::POST;
+    if route == "new" && post {
+        let app = Arc::clone(&ctx.app);
+        let owner_str = owner.clone().unwrap_or_default();
+        let forced_name = if !ctx.local() {
+            ctx.account.as_ref().map(|u| u.name.clone())
+        } else {
+            None
+        };
+        let res = tokio::task::spawn_blocking(move || {
+            app.new_game(&body, &owner_str, forced_name.as_deref())
+        })
+        .await
+        .expect("spawn_blocking new_game");
+        return match res {
+            Ok(g) => {
+                let guard = g.lock();
+                let seat = guard.table.humans[0];
+                let mine: &[usize] = if guard.table.mode == "online" {
+                    &guard.table.humans[..1]
+                } else {
+                    &guard.table.humans
+                };
+                let mut out = guard.view(Some(seat), since_raw, false);
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("board".to_string(), guard.table.geometry.clone());
+                    obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
+                    if let Some(lan) = ctx.app.lan() {
+                        obj.insert("lan".to_string(), Value::String(lan));
+                    }
+                    obj.insert(
+                        "own".to_string(),
+                        Value::Bool(owner.as_deref() == Some(g.owner.as_str())),
+                    );
+                }
+                send_json(&ctx.method, StatusCode::OK, &out, &[])
+            }
+            Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+        };
+    }
+
+    let gid = query_first(&query, "g").map(str::to_owned);
+    let app = Arc::clone(&ctx.app);
+    let owner_clone = owner.clone();
+    let Some(game) =
+        tokio::task::spawn_blocking(move || app.get(gid.as_deref(), owner_clone.as_deref()))
+            .await
+            .expect("spawn_blocking get")
+    else {
+        return send_json(&ctx.method, StatusCode::OK, &json!({ "nogame": true }), &[]);
+    };
+
+    // Long poll: wait asynchronously until version moves past `v` (25s timeout).
+    if route == "wait" {
+        let v = match query_first(&query, "v").unwrap_or("-1").parse::<i64>() {
+            Ok(n) => n,
+            Err(_) => {
+                return send_error(
+                    &ctx.method,
+                    StatusCode::BAD_REQUEST,
+                    "v must be a number",
+                    &[],
+                );
+            }
+        };
+        let who = ctx.remote_peer().then(|| ctx.client.clone());
+        let Ok(_wait_guard) = WaitGuard::acquire(Arc::clone(&ctx.app), who) else {
+            return send_error(
+                &ctx.method,
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many open waits",
+                &[("retry-after".to_string(), "2".to_string())],
+            );
+        };
+        if v >= 0 {
+            game.wait(v as u64, WAIT_TIMEOUT).await;
+        }
+    }
+
+    let method_for_err = ctx.method.clone();
+    let local_for_err = ctx.local();
+    tokio::task::spawn_blocking(move || {
+        execute_game_route(
+            &ctx,
+            &game,
+            &route,
+            &query,
+            &body,
+            owner.as_deref(),
+            since_raw,
+        )
+    })
+    .await
+    .unwrap_or_else(|e| {
+        let msg = if local_for_err {
+            format!("JoinError: {e}")
+        } else {
+            "internal error".to_string()
+        };
+        send_error(&method_for_err, StatusCode::INTERNAL_SERVER_ERROR, msg, &[])
+    })
+}
+
+fn execute_game_route(
+    ctx: &ReqCtx,
+    g: &Arc<WebGame>,
+    route: &str,
+    query: &HashMap<String, Vec<String>>,
+    body: &JsonBody,
+    owner: Option<&str>,
+    mut since: usize,
+) -> Response {
+    let post = ctx.method == Method::POST;
+    let mut guard = g.lock();
+    guard.expire_offer(None);
+
+    let mut extra = Map::new();
+    let seat: usize;
+
+    if route == "join" && post {
+        let name = if ctx.app.accounts.is_some() && !ctx.local() {
+            let Some(ref acc_user) = ctx.account else {
+                return send_error(
+                    &ctx.method,
+                    StatusCode::FORBIDDEN,
+                    "sign in to join a game",
+                    &[],
+                );
+            };
+            Some(acc_user.name.clone())
+        } else {
+            body.get_str("name")
+        };
+        let (joined_seat, token) = match guard.join(name.as_deref()) {
+            Ok(pair) => pair,
+            Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+        };
+        seat = joined_seat;
+        extra.insert("board".to_string(), guard.table.geometry.clone());
+        let mut toks = Map::new();
+        toks.insert(seat.to_string(), Value::String(token));
+        extra.insert("tokens".to_string(), Value::Object(toks));
+    } else {
+        let key = seat_key(&ctx.headers);
+        let found = guard.seat_of(key.as_deref());
+        if found.is_none() && key.is_some() {
+            return send_error(
+                &ctx.method,
+                StatusCode::FORBIDDEN,
+                "that seat key doesn't belong to this game",
+                &[],
+            );
+        }
+        seat = match found {
+            Some(s) => s,
+            None => {
+                if owner != Some(g.owner.as_str()) || guard.table.mode == "online" {
+                    return send_json(&ctx.method, StatusCode::OK, &guard.lobby(), &[]);
+                }
+                guard.table.humans[0]
+            }
+        };
+
+        match route {
+            "board" => {
+                extra.insert("board".to_string(), guard.table.geometry.clone());
+            }
+            "state" | "wait" => {}
+            "step" if post => {
+                guard.step(body.get_u64_strict("v"));
+            }
+            "act" if post => {
+                let raw_action = body.get_value("action");
+                if let Err(e) = guard.act(raw_action.as_ref(), Some(seat)) {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            }
+            "respond" if post => {
+                let accept = body.get_truthy("accept");
+                let counter = body.get_value("counter");
+                if let Err(e) = guard.respond(accept, Some(seat), counter.as_ref()) {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            }
+            "offer" if post => {
+                let give = body.get_value("give");
+                let get = body.get_value("get");
+                if let Err(e) = guard.make_offer(give.as_ref(), get.as_ref(), Some(seat)) {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            }
+            "undo" if post => match guard.undo(Some(seat)) {
+                Ok(undone) => {
+                    let did_undo = undone.is_some();
+                    extra.insert(
+                        "undone".to_string(),
+                        undone.map_or(Value::Null, Value::String),
+                    );
+                    if did_undo {
+                        since = 0;
+                        extra.insert("reset_log".to_string(), Value::Bool(true));
+                    }
+                }
+                Err(e) => {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            },
+            "takeback" if post => {
+                if let Err(e) = guard.answer_takeback(body.get_truthy("ok"), Some(seat)) {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            }
+            "start" if post => {
+                if seat != guard.table.humans[0] {
+                    return send_error(
+                        &ctx.method,
+                        StatusCode::FORBIDDEN,
+                        "only the host can start the game",
+                        &[],
+                    );
+                }
+                guard.fill_with_bots(None);
+            }
+            "hint" => match guard.table.hint(Some(seat)) {
+                Ok(h) => {
+                    extra.insert("hint".to_string(), h);
+                }
+                Err(e) => {
+                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
+                }
+            },
+            "eval" => {
+                let ev = guard.table.evaluate(Some(seat));
+                extra.insert("eval".to_string(), ev);
+            }
+            "settings" if post => {
+                if body.contains_key("review") {
+                    guard
+                        .table
+                        .review_on
+                        .insert(seat, body.get_truthy("review"));
+                }
+                if body.contains_key("mute_offers") {
+                    guard.mute_offers(seat, body.get_truthy("mute_offers"));
+                }
+            }
+            _ => {
+                return send_error(&ctx.method, StatusCode::NOT_FOUND, "unknown route", &[]);
+            }
+        }
+    }
+
+    if let Some(ep) = query_first(query, "ep")
+        && ep != guard.table.epoch.to_string()
+    {
+        since = 0;
+        extra.insert("reset_log".to_string(), Value::Bool(true));
+    }
+    if let Some(lan) = ctx.app.lan() {
+        extra.insert("lan".to_string(), Value::String(lan));
+    }
+    extra.insert(
+        "own".to_string(),
+        Value::Bool(owner.is_some_and(|o| o == g.owner)),
+    );
+
+    let mut out = guard.view(Some(seat), since, false);
+    if let Some(obj) = out.as_object_mut() {
+        for (k, v) in extra {
+            obj.insert(k, v);
+        }
+    }
+    send_json(&ctx.method, StatusCode::OK, &out, &[])
 }
 
 // ------------------------------------------------------------------ Top-level Axum handler
@@ -1722,14 +2589,17 @@ async fn handle_request(
         );
     };
 
-    let ctx = ReqCtx::new(&app, method.clone(), peer.ip(), headers);
+    let verbose = app.verbose;
+    let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers);
+    let remote_for_log = ctx.remote.clone();
+    let method_for_log = ctx.method.clone();
 
     let resp = match method {
         Method::GET | Method::HEAD | Method::POST => {
             if let Some(blocked) = check_guard(&ctx) {
                 blocked
             } else {
-                dispatch_request(&ctx, &uri, body).await
+                dispatch_request(ctx, &uri, body).await
             }
         }
         _ => send_error(
@@ -1740,12 +2610,12 @@ async fn handle_request(
         ),
     };
 
-    if app.verbose {
+    if verbose {
         let path_and_query = uri.path_and_query().map_or(uri.path(), |pq| pq.as_str());
         eprintln!(
             "{} {} {} {}",
-            ctx.remote,
-            ctx.method,
+            remote_for_log,
+            method_for_log,
             path_and_query,
             resp.status().as_u16()
         );
@@ -1754,7 +2624,7 @@ async fn handle_request(
     resp
 }
 
-async fn dispatch_request(ctx: &ReqCtx<'_>, uri: &axum::http::Uri, body: Body) -> Response {
+async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Response {
     let path = uri.path();
     let query = parse_query(uri.query());
 
@@ -1780,17 +2650,17 @@ async fn dispatch_request(ctx: &ReqCtx<'_>, uri: &axum::http::Uri, body: Body) -
             }
         };
         if route == "host" {
-            return handle_host_login(ctx, &parsed);
+            return handle_host_login(&ctx, &parsed);
         }
         if ACCOUNT_ROUTES.contains(&route) {
-            return handle_auth(ctx, route, &parsed);
+            return handle_auth(&ctx, route, &parsed);
         }
-        return handle_api(ctx, route, &query, &parsed);
+        return handle_api(ctx, route.to_string(), query, parsed).await;
     }
 
     // GET or HEAD
     if path == "/healthz" {
-        return handle_healthz(ctx);
+        return handle_healthz(&ctx);
     }
     if let Some(route) = path.strip_prefix("/api/") {
         if ctx.method == Method::HEAD {
@@ -1803,12 +2673,12 @@ async fn dispatch_request(ctx: &ReqCtx<'_>, uri: &axum::http::Uri, body: Body) -
         }
         let empty = JsonBody::empty();
         if ACCOUNT_ROUTES.contains(&route) {
-            return handle_auth(ctx, route, &empty);
+            return handle_auth(&ctx, route, &empty);
         }
-        return handle_api(ctx, route, &query, &empty);
+        return handle_api(ctx, route.to_string(), query, empty).await;
     }
 
-    serve_static(ctx, path)
+    serve_static(&ctx, path)
 }
 
 /// Build the Axum router backed by `app`.
