@@ -1,0 +1,44 @@
+[package]
+name = "hexfield"
+version = "3.1.0"
+edition = "2024"
+description = "A hex-board settling and trading game against tough bots, with a built-in coach."
+license = "MIT"
+repository = "https://github.com/pungoyal/hexfield"
+default-run = "hexfield"
+
+[lib]
+name = "hexfield"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hexfield"
+path = "src/bin/hexfield.rs"
+
+[[bin]]
+name = "hexfield-web"
+path = "src/bin/hexfield-web.rs"
+
+[[bin]]
+name = "selfplay"
+path = "src/bin/selfplay.rs"
+
+[[bin]]
+name = "tune"
+path = "src/bin/tune.rs"
+
+[dependencies]
+axum = "0.8"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+getrandom = "0.4"
+p256 = { version = "0.14", features = ["ecdsa"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+subtle = "2"
+tar = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
