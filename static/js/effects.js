@@ -1,16 +1,24 @@
 // What a change looks like: dice, flying cards, the turn recap, toasts.
 
+import { clearSpotlight } from "./board.js";
 import { renderDice } from "./panels.js";
+import { playSound } from "./sound.js";
 import { B, G, S, els } from "./state.js";
 import { hexName } from "./text.js";
 import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./util.js";
 
 // ------------------------------------------------------------------ effects
 export function effects(evs) {
+  let playedRoll = false, playedGain = false, playedBuild = null, playedTrade = false, playedVenture = false, playedBandit = false, playedAward = false, playedWin = false;
   for (const e of evs) {
     if (e.kind === "roll" && S.last_roll) {
-      renderDice(true);
       const total = S.last_roll[2];
+      G.lastRollGain = [0, 0, 0, 0, 0];
+      for (const x of evs) {
+        if (x.kind === "produce" && x.p === S.human) parseCards(x.msg).forEach((n, r) => { G.lastRollGain[r] += n; });
+      }
+      renderDice(true);
+      playedRoll = total === 7 ? "seven" : "roll";
       if (total !== 7) {
         B.hexes.forEach((h, i) => {
           if (h.num === total && i !== S.bandit) { flash(els.hex[i], "produce", 1300); flash(els.token[i], "produce", 1300); }
@@ -23,22 +31,40 @@ export function effects(evs) {
       const total = c.reduce((a, b) => a + b, 0);
       if (e.p !== null && total) delta($("#players").children[e.p], e.kind === "discard" ? -total : total);
       if (e.p === S.human && e.kind === "produce") {
+        playedGain = true;
         c.forEach((n, r) => {
           if (!n) return;
           flash($("#hand").children[r], "bump", 500);
           delta($("#hand").children[r], n, "card-delta");
         });
       }
+      if (e.kind === "discard") playedBandit = true;
     }
+    if (e.kind === "build") playedBuild = /town/.test(e.msg) ? "town" : playedBuild || "build";
+    if (e.kind === "trade") playedTrade = true;
+    if (e.kind === "venture") playedVenture = true;
+    if (e.kind === "bandit") playedBandit = true;
+    if (e.kind === "win") playedWin = true;
     if (e.kind === "steal" || e.kind === "private_steal") {
+      playedBandit = true;
       const tail = e.msg.replace(/\)$/, "").split(" from ").at(-1).toLowerCase();
       const victim = e.victim ?? (tail === "you" ? S.human : S.players.findIndex((pl) => pl.name.toLowerCase() === tail));
       if (victim >= 0) flash($("#players").children[victim], "shake", 450);
     }
-    if (e.kind === "award") toast(e.msg, "", pc(e.p ?? 0));
+    if (e.kind === "award") { playedAward = true; toast(e.msg, "", pc(e.p ?? 0)); }
     if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "var(--brass)");
     if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
   }
+  if (playedWin) playSound("win");
+  else if (playedAward) playSound("award");
+  else if (playedRoll) {
+    playSound(playedRoll);
+    if (playedGain) setTimeout(() => playSound("produce"), 210);
+  } else if (playedBuild) playSound(playedBuild);
+  else if (playedTrade) playSound("trade");
+  else if (playedVenture) playSound("venture");
+  else if (playedBandit) playSound("bandit");
+  else if (playedGain) playSound("produce");
 }
 
 // A roll pays out visibly: one card per card collected leaves the hex and lands on the
@@ -203,14 +229,21 @@ export function wireCockpit(onChange) {
   });
 }
 
+export function syncDrawerState() {
+  const dlg = openModal();
+  document.body.classList.toggle("drawer-open", !!(dlg && dlg.matches(".trade, .botoffer")));
+}
+
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts
 const dlgSize = new ResizeObserver((es) => { if (es.some((e) => e.target.open)) raiseToasts(); });
 export function modal(dlg) {
+  clearSpotlight();
   if (dlg.closest("#desk-slot")) {
     dlg.classList.remove("docked-passive");
     if (!dlg.open) dlg.show();
     if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
     raiseToasts();
+    syncDrawerState();
     return;
   }
   dlg.showModal();
@@ -219,6 +252,7 @@ export function modal(dlg) {
   // and Enter would press that instead of the dialog's ↵ action
   if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus(); }
   raiseToasts();
+  syncDrawerState();
 }
 export function raiseToasts(force = false) {
   const b = $("#toasts");
@@ -257,23 +291,28 @@ function crowded() {
   return d.left < 230 && innerHeight - d.bottom < TOAST_ROOM && d.top < TOAST_ROOM;
 }
 document.addEventListener("close", () => {
+  syncDrawerState();
   if (crowded()) return;
   if ($("#toasts").children.length) raiseToasts();
   for (const args of held.splice(0).slice(-3)) toast(...args);
 }, true);
-export function toast(title, sub = "", color = "var(--accent)", ms = 4200) {
+export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onClick = null) {
   const box = $("#toasts");
-  if (color !== "var(--worst)" && !$("#dlg-over").open && crowded()) { held.push([title, sub, color, ms]); return; }
+  if (color !== "var(--worst)" && !$("#dlg-over").open && crowded()) { held.push([title, sub, color, ms, onClick]); return; }
   // the result screen already says it all: only problems may speak over it
   if ($("#dlg-over").open && color !== "var(--worst)") return;
   if (!box.matches(":popover-open") || openModal()) raiseToasts(color === "var(--worst)"); // problems are shown wherever you are
   else placeToasts();
   const t = document.createElement("div");
-  t.className = "toast";
+  t.className = `toast${onClick ? " clickable" : ""}`;
   t.style.setProperty("--tc", color);
   t.innerHTML = `<div class="t-body"><div class="t-title">${esc(title)}</div>${sub ? `<div class="t-sub">${esc(sub)}</div>` : ""}</div><button class="t-x" aria-label="Dismiss">✕</button>`;
   const kill = () => { t.classList.add("out"); setTimeout(() => t.remove(), 250); };
-  t.querySelector(".t-x").onclick = kill;
+  t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
+  if (onClick) {
+    t.title = "Click to inspect on board";
+    t.onclick = () => { onClick(); kill(); };
+  }
   box.prepend(t);
   while (box.children.length > 3) box.lastChild.remove();
   setTimeout(kill, ms);

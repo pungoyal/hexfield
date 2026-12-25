@@ -29,6 +29,9 @@
   <symbol id="i-help" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1.2 16h-2.4v-2.4h2.4zm2.3-7.6c-.6.9-1.5 1.3-2 1.8-.4.4-.4.8-.4 1.6h-2.3c0-1.4.2-2.1 1-2.8.8-.8 1.7-1 1.8-2 .1-.8-.5-1.5-1.6-1.5-1 0-1.6.6-1.7 1.6H8c.1-2.4 1.8-3.6 4-3.6 3.4 0 4.6 2.8 3.5 4.9z"/></symbol>
   <symbol id="i-coach" viewBox="0 0 24 24"><path d="M12 3 1 9l11 6 9-4.9V17h2V9L12 3zm-6.8 9.2V16c0 2.2 3.1 4 6.8 4s6.8-1.8 6.8-4v-3.8L12 16l-6.8-3.8z"/></symbol>
   <symbol id="i-log" viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h11v2H4z"/></symbol>
+  <symbol id="i-sound-on" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></symbol>
+  <symbol id="i-sound-off" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
 </svg>
 
 <div class="app">
@@ -43,6 +46,8 @@
     <div class="status" id="status" aria-live="polite"></div>
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
+      <button class="btn ghost icon-only" id="btn-sound" aria-pressed="true" aria-label="Mute tabletop sound effects" title="Mute tabletop sound effects"><svg><use href="#i-sound-on"/></svg></button>
+      <button class="btn ghost speed-pill" id="btn-speed" title="Bot speed (click or Shift+F to cycle)"><svg><use href="#i-bolt"/></svg><span id="speed-label">Normal</span></button>
       <button class="btn ghost" id="btn-undo" data-key="U" title="Undo your last decision (U)"><svg><use href="#i-undo"/></svg><span>Undo</span></button>
       <button class="btn ghost" id="btn-stats" data-key="⇧S" title="Dice statistics (Shift+S)"><svg><use href="#i-dice"/></svg><span>Dice</span></button>
       <button class="btn ghost study-toggle" id="btn-study" aria-pressed="false" title="Open or close Deep Study coach rail"><svg><use href="#i-coach"/></svg><span id="study-label">Coach</span></button>
@@ -164,6 +169,20 @@
         <p class="muted" id="new-intro"></p>
       </div>
     </div>
+    <div class="presets" id="new-presets" role="group" aria-label="Quick presets">
+      <button class="preset" type="button" data-preset="classic">
+        <span class="pr-title">Classic 4P</span>
+        <span class="pr-meta">3 Hard bots · 19 hexes</span>
+      </button>
+      <button class="preset" type="button" data-preset="practice">
+        <span class="pr-title">Chill Practice</span>
+        <span class="pr-meta">3 Medium · Balanced dice</span>
+      </button>
+      <button class="preset" type="button" data-preset="grand">
+        <span class="pr-title">6P Grand Island</span>
+        <span class="pr-meta">5 Hard bots · 30 hexes</span>
+      </button>
+    </div>
     <fieldset class="seg"><legend>Who plays</legend>
       <label><input type="radio" name="mode" value="solo" checked>Just me</label>
       <label title="Several people share this device and pass it around"><input type="radio" name="mode" value="hotseat">Pass and play</label>
@@ -180,21 +199,23 @@
       <div class="names" id="new-names"></div>
       <p class="seg-note muted" id="new-multi-note"></p>
     </div>
-    <fieldset class="seg"><legend>Bots</legend>
-      <label class="opp" data-key="0"><input type="radio" name="opponents" value="0">None</label>
-      <label class="opp" data-key="1"><input type="radio" name="opponents" value="1">1</label>
-      <label class="opp" data-key="2"><input type="radio" name="opponents" value="2">2</label>
-      <label class="opp" data-key="3"><input type="radio" name="opponents" value="3" checked>3</label>
-      <label class="opp" data-key="4"><input type="radio" name="opponents" value="4">4</label>
-      <label class="opp" data-key="5"><input type="radio" name="opponents" value="5">5</label>
-    </fieldset>
+    <div class="seg-row2">
+      <fieldset class="seg"><legend>Bots</legend>
+        <label class="opp" data-key="0"><input type="radio" name="opponents" value="0">None</label>
+        <label class="opp" data-key="1"><input type="radio" name="opponents" value="1">1</label>
+        <label class="opp" data-key="2"><input type="radio" name="opponents" value="2">2</label>
+        <label class="opp" data-key="3"><input type="radio" name="opponents" value="3" checked>3</label>
+        <label class="opp" data-key="4"><input type="radio" name="opponents" value="4">4</label>
+        <label class="opp" data-key="5"><input type="radio" name="opponents" value="5">5</label>
+      </fieldset>
+      <fieldset class="seg"><legend>Bot strength</legend>
+        <label data-key="E"><input type="radio" name="level" value="easy">Easy</label>
+        <label data-key="M"><input type="radio" name="level" value="medium">Medium</label>
+        <label data-key="H"><input type="radio" name="level" value="hard" checked>Hard</label>
+      </fieldset>
+    </div>
     <p class="seg-note muted" id="new-size-note"></p>
-    <fieldset class="seg"><legend>Bot strength</legend>
-      <label data-key="E"><input type="radio" name="level" value="easy">Easy</label>
-      <label data-key="M"><input type="radio" name="level" value="medium">Medium</label>
-      <label data-key="H"><input type="radio" name="level" value="hard" checked>Hard</label>
-    </fieldset>
-    <p class="seg-note muted">Easy plays its first idea and slips often · Medium looks two moves ahead · Hard searches four moves deep and never slips on purpose.</p>
+    <p class="seg-note muted" id="new-level-note">Easy plays its first idea and slips often · Medium looks two moves ahead · Hard searches four moves deep and never slips on purpose.</p>
     <fieldset class="seg" id="new-seat"><legend>Your seat</legend>
       <label data-key="⇧0"><input type="radio" name="seat" value="" checked>Random</label>
       <label data-key="⇧1"><input type="radio" name="seat" value="1">1st</label>
@@ -251,12 +272,16 @@
     <form method="dialog"><button class="btn ghost icon-only" aria-label="Close" data-key="Esc">✕</button></form>
   </div>
   <div class="trade-cols">
+    <div class="quick-unlock" id="quick-unlock" hidden></div>
     <section class="trade-col" aria-labelledby="bank-h">
       <h3 id="bank-h">Bank &amp; docks <span class="muted">· one click per trade</span></h3>
       <div class="bank-trade" id="bank-trade"></div>
     </section>
     <section class="trade-col" aria-labelledby="offer-h">
-      <h3 id="offer-h">Offer to players</h3>
+      <div class="offer-head">
+        <h3 id="offer-h">Offer to players</h3>
+        <div class="offer-presets" id="offer-presets"></div>
+      </div>
       <div class="pick-label">You give</div>
       <div class="picks" id="offer-give"></div>
       <div class="pick-label">You want</div>

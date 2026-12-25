@@ -2,7 +2,7 @@
 
 import { act, render, undo } from "./app.js";
 import { moveBandit, banditHits, targetsNow } from "./board.js";
-import { closeCoach, setStudy } from "./coach.js";
+import { clearPinnedReview, closeCoach, setStudy } from "./coach.js";
 import { passivateTrade, toast } from "./effects.js";
 import { replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
@@ -234,6 +234,7 @@ export function onKey(e) {
     if (keyBuf) { keyBuf = ""; renderKeys(); }
     else if (G.mode) { G.mode = null; render(); }
     else if ($("#coach-out").children.length) closeCoach();
+    else if (clearPinnedReview()) { /* unpinned board comparison */ }
     else if ($("#recap").classList.contains("show")) $("#recap").classList.remove("show");
     else if (document.body.classList.contains("study-open") && !session.replay) setStudy(false);
     else return;

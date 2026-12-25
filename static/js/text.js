@@ -28,6 +28,21 @@ export function production(p) {
 export const BUILD_NAMES = { trail: "Trail", settle: "Village", town: "Town", venture: "Venture" };
 export const BUILD_ORDER = ["town", "settle", "venture", "trail"]; // most valuable first: what a recommendation aims for
 
+// Whether the human player still has supply/targets to build `costKey` at all.
+export function canEverBuild(costKey) {
+  if (!S) return false;
+  if (costKey === "venture") return S.deck > 0;
+  const left = S.players[S.human]?.left;
+  if (costKey === "town") {
+    return (left ? left.town > 0 : true) && S.v_owner.some((o, v) => o === S.human && S.v_level[v] === 1);
+  }
+  if (costKey === "settle") return left ? left.village > 0 : true;
+  if (costKey === "trail") return left ? left.trail > 0 : true;
+  return true;
+}
+
+export const availableBuildOrder = () => BUILD_ORDER.filter(canEverBuild);
+
 // bank/dock trades needed before `hand` covers `cost`, at your trade rates
 export const tradesShort = (hand, cost) => tradesNeeded(hand, cost, S.ratios);
 

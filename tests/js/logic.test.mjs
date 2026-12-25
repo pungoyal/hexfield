@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  RES, accuracy, assignCodes, keyLabel, parseCards, windfallPicks, scored, totalLost, tradesNeeded,
+  RES, accuracy, assignCodes, bestUnlockTrade, keyLabel, offerTemplateForBuild, parseCards, windfallPicks, scored, totalLost, tradesNeeded, unlockTradeFor,
 } from "../../static/js/logic.js";
 
 const COSTS = { trail: [1, 1, 0, 0, 0], settle: [1, 1, 1, 1, 0], town: [0, 0, 0, 2, 3], venture: [0, 0, 1, 1, 1] };
@@ -71,6 +71,22 @@ test("windfallPicks completes the best build it can", () => {
   assert.notDeepEqual(windfallPicks([0, 0, 0, 2, 1], [19, 19, 19, 19, 1], COSTS, ORDER), [4, 4], "the bank has one stone");
   const picks = windfallPicks([3, 3, 3, 3, 3], [0, 0, 5, 0, 0], COSTS, ORDER);
   assert.deepEqual(picks, [2, 2], "only wool left in the bank");
+});
+
+test("bestUnlockTrade and unlockTradeFor find optimal 1-click bank/dock trades", () => {
+  const bank = [19, 19, 19, 19, 19];
+  assert.deepEqual(bestUnlockTrade([6, 0, 0, 1, 0], [4, 4, 4, 4, 4], bank, COSTS, ORDER), { build: "trail", give: 0, get: 1, ratio: 4 });
+  assert.deepEqual(unlockTradeFor([5, 0, 2, 1, 1], [4, 4, 2, 4, 4], bank, COSTS.settle), { give: 0, get: 1, ratio: 4 });
+  assert.deepEqual(unlockTradeFor([5, 0, 3, 1, 1], [4, 4, 2, 4, 4], bank, COSTS.settle), { give: 2, get: 1, ratio: 2 });
+  assert.equal(bestUnlockTrade([6, 0, 0, 1, 0], [4, 4, 4, 4, 4], [19, 0, 19, 19, 19], COSTS, ORDER), null);
+  assert.deepEqual(bestUnlockTrade([4, 0, 0, 2, 2], [4, 4, 4, 4, 4], bank, COSTS, ORDER), { build: "town", give: 0, get: 4, ratio: 4 });
+  assert.equal(unlockTradeFor([1, 1, 0, 0, 0], [4, 4, 4, 4, 4], bank, COSTS.trail), null);
+});
+
+test("offerTemplateForBuild fills missing cards and offers most abundant surplus", () => {
+  assert.deepEqual(offerTemplateForBuild([6, 0, 0, 1, 0], COSTS.settle), { give: [1, 0, 0, 0, 0], want: [0, 1, 1, 0, 0] });
+  assert.deepEqual(offerTemplateForBuild([0, 0, 0, 2, 1], COSTS.town), { give: [0, 0, 0, 0, 0], want: [0, 0, 0, 0, 2] });
+  assert.equal(offerTemplateForBuild([1, 1, 1, 1, 0], COSTS.settle), null);
 });
 
 // ---- the artwork (DOM-free)

@@ -111,3 +111,44 @@ export function windfallPicks(hand, bank, costs, order) {
   const low = RES.map((_, r) => r).filter((r) => avail(r, 1)).sort((a, b) => hand[a] - hand[b]);
   return [low[0], low[1] ?? low[0]];
 }
+
+// Single bank/dock trade { give, get, ratio } that unlocks `cost` in one click, or null.
+export function unlockTradeFor(hand, ratios, bank, cost) {
+  if (covers(hand, cost)) return null;
+  const missing = cost.flatMap((c, r) => Array(Math.max(0, c - hand[r])).fill(r));
+  if (missing.length !== 1) return null;
+  const get = missing[0];
+  if (!bank[get]) return null;
+  let best = null;
+  for (let give = 0; give < 5; give++) {
+    if (give === get) continue;
+    const ratio = ratios[give];
+    const left = hand[give] - ratio;
+    if (left < cost[give]) continue;
+    if (!best || ratio < best.ratio || (ratio === best.ratio && left > best.left)) {
+      best = { give, get, ratio, left };
+    }
+  }
+  return best ? { give: best.give, get: best.get, ratio: best.ratio } : null;
+}
+
+// Best single-click bank/dock trade unlocking the highest-priority unaffordable build.
+export function bestUnlockTrade(hand, ratios, bank, costs, order) {
+  for (const build of order) {
+    const tr = unlockTradeFor(hand, ratios, bank, costs[build]);
+    if (tr) return { build, ...tr };
+  }
+  return null;
+}
+
+// Quick-fill player trade offer for a target build: ask for missing cards, offer 1 surplus card.
+export function offerTemplateForBuild(hand, cost) {
+  if (covers(hand, cost)) return null;
+  const want = cost.map((c, r) => Math.max(0, c - hand[r]));
+  const give = [0, 0, 0, 0, 0];
+  const surplus = RES.map((_, r) => ({ r, spare: hand[r] - cost[r] }))
+    .filter((x) => !want[x.r] && x.spare > 0)
+    .sort((a, b) => b.spare - a.spare);
+  if (surplus.length) give[surplus[0].r] = 1;
+  return { give, want };
+}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Browser UX overhaul:
+  * **Tactile tabletop audio:** zero-dependency procedural Web Audio Foley cues for dice rolls, 7/bandit alerts, resource payouts, wooden builds, town upgrades, brass trades, ventures, awards, and turn starts, with a top-bar mute toggle.
+  * **1-click smart trading & quick-fill offers:** the status bar and Trade desk surface the optimal 1-click bank/dock trade to unlock your highest-priority build, build buttons show a `1⇄` badge when 1 trade away, unavailable bank rows collapse into a compact summary bar, and **Offer to players** includes one-click **For Trail / Village / Town / Venture** quick-fill chips.
+  * **Interactive board cross-highlighting & build previews:** hovering any hand card or income row spotlights matching resource hexes and 2:1 docks; hovering any income number spotlights all matching dice hexes; hovering a player card isolates their network on the board; hovering a build button previews its card spend/shortfall in your hand and legal spots on the island.
+  * **Clearer hierarchy & zero overlaps:** 5-chip player telemetry cards (cards, ventures, rangers, trail, income/roll), inline roll payout chips on the dice tray (which now glides clear of laptop trade drawers), card-style Coach move reviews with clickable board comparison and clickable mistake toasts, quick-start presets in **Set the Table**, a top-bar bot speed pill, quiet-until-keyboard keycap badges that never overlap button labels, and non-clipping mobile cost pips and ocean-corner dice pill.
 * Full Rust rewrite (Edition 2024, `rustc 1.100.1+`) of the game engine, AI/coach,
   terminal UI (`hexfield`), web server (`hexfield-web`), backup tool, and multi-core
   self-play/tuning binaries (`selfplay`, `tune`), backed by minimal pinned Cargo

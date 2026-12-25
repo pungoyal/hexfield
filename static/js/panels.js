@@ -1,7 +1,8 @@
 // The side panels and the tray: players, hand, actions, status, dice, bank, income, log.
 
+import { bestUnlockTrade, unlockTradeFor } from "./logic.js";
 import { B, G, S, TOUCH, awaited, can, myDecision, roundName, session } from "./state.js";
-import { BUILD_NAMES, hexName, plain, production, tradesShort } from "./text.js";
+import { BUILD_NAMES, availableBuildOrder, canEverBuild, hexName, plain, production, tradesShort } from "./text.js";
 import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, resIcon, setHTML } from "./util.js";
 
 export function renderPlayers() {
@@ -19,6 +20,7 @@ export function renderPlayers() {
   const turn = S.phase.startsWith("setup") ? S.actor : S.current;
   S.players.forEach((pl, p) => {
     const el = box.children[p];
+    el.dataset.p = p;
     el.classList.toggle("active", p === turn && S.phase !== "game_over");
     el.classList.toggle("me", p === S.human);
     const wait = due.includes(p);
@@ -37,20 +39,21 @@ export function renderPlayers() {
     const owe = S.discards_pending[p] ? ` · discarding ${S.discards_pending[p]}` : "";
     const inc = production(p).total;
     const perRoll = (inc / 36).toFixed(1);
+    const leftTip = pl.left ? `Pieces left: ${pl.left.trail} trails · ${pl.left.village} villages · ${pl.left.town} towns` : "";
     const race = Array.from({ length: 10 }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
     const html = `
       <div class="p-head">
-        <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name">${esc(pl.name)}</span>
+        <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
         <span class="p-tag" ${pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>${awards}
-        <span class="p-fame">${hid}<b>${pl.fame}</b><small>fame</small></span>
+        <span class="p-fame" title="${pl.fame} of 10 fame${leftTip ? ` · ${leftTip}` : ""}">${hid}<b>${pl.fame}</b><small>/ 10</small></span>
       </div>
       <div class="p-race" title="${pl.fame} of 10 fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
-        <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b>&nbsp;card${pl.cards === 1 ? "" : "s"}</span>
-        <span title="Ventures held"><b>${pl.ventures}</b>&nbsp;vn</span>
-        <span title="Rangers played (3+ and the most wins Great Patrol)"><b>${pl.rangers}</b>&nbsp;rg</span>
-        <span title="Great Trail (5+ and the longest wins Great Trail)">trail&nbsp;<b>${pl.trail}</b></span>
-        <span title="Income: ${inc} pips — about ${(inc / 36).toFixed(2)} cards per roll${p === S.human ? "" : " (from their buildings)"}"><b>${perRoll}</b>/roll</span>
+        <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b><small>cards</small></span>
+        <span title="Ventures held"><b>${pl.ventures}</b><small>vent</small></span>
+        <span title="Rangers played (3+ and the most wins Great Patrol)"><b>${pl.rangers}</b><small>rng</small></span>
+        <span title="Longest continuous trail (5+ wins Great Trail)${pl.left ? ` · ${pl.left.trail} trails left` : ""}"><b>${pl.trail}</b><small>trail</small></span>
+        <span class="st-inc ${inc > 0 ? "has" : ""}" title="Income: ${inc} pips — about ${(inc / 36).toFixed(2)} cards per roll${p === S.human ? "" : " (from their buildings)"}"><b>${perRoll}</b><small>/roll</small></span>
       </div>
       ${badges.length || owe ? `<div class="p-badges">${badges.join("")}${owe ? `<span class="muted" style="font-size:12px">${owe}</span>` : ""}</div>` : ""}
       ${pl.hand ? `<div class="p-open" title="This player's cards (replay with all cards shown)">${pl.hand.map((n, r) => (n ? `<span>${resIcon(r)}${n}</span>` : "")).join("") || `<span class="muted">no cards</span>`}${pl.venture_cards.some(Boolean) ? `<span class="muted">· ${pl.venture_cards.map((n, k) => (n ? `${n} ${VENTURES[k].name.toLowerCase()}` : "")).filter(Boolean).join(", ")}</span>` : ""}</div>` : ""}
@@ -62,9 +65,11 @@ export function renderPlayers() {
 export function renderHand() {
   const hand = $("#hand");
   if (!hand.children.length) {
-    hand.replaceChildren(...RES.map((r) => {
+    hand.replaceChildren(...RES.map((r, i) => {
       const d = document.createElement("div");
       d.className = `rcard r-${r}`;
+      d.dataset.res = r;
+      d.dataset.r = i;
       d.innerHTML = `${cardArt("card", r)}<span class="n"></span><span class="lbl">${r}</span>`;
       return d;
     }));
@@ -74,7 +79,7 @@ export function renderHand() {
     const n = S.hand[i];
     c.querySelector(".n").textContent = n;
     c.classList.toggle("zero", n === 0);
-    c.title = `${n} ${r}`;
+    c.title = `${n} ${r} · trade ${S.ratios[i]}:1 (hover to highlight ${r} hexes)`;
   });
   const size = S.hand.reduce((a, b) => a + b, 0);
   setHTML($("#hand-cap"), `<span>Your hand</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">a 7 costs you ${Math.floor(size / 2)}</span>` : ""}`);
@@ -187,16 +192,30 @@ export function renderActions() {
   };
   for (const [id, kind, cost, label] of BUILD_BUTTONS) {
     const b = $(id), ok = (main || special) && can(kind);
+    const unlock = !ok && main && (S.legal.kinds || []).includes("bank") && canEverBuild(cost)
+      ? unlockTradeFor(S.hand, S.ratios, S.bank, COSTS[cost]) : null;
     b.disabled = !ok || G.busy;
     b.classList.toggle("ready", ok);
+    b.classList.toggle("near-trade", !!unlock);
+    b.dataset.cost = cost;
     go(b, ok);
     if (b.dataset.mode) b.setAttribute("aria-pressed", String(G.mode === b.dataset.mode));
-    b.title = why(kind, COSTS[cost], label);
+    b.title = unlock
+      ? `${label} — 1 bank trade away (${unlock.ratio} ${RES[unlock.give]} → 1 ${RES[unlock.get]})`
+      : why(kind, COSTS[cost], label);
     // costs: one icon per card, dimmed where your hand comes up short
     let c = b.querySelector(".cost");
     if (!c) { c = document.createElement("span"); c.className = "cost"; b.append(c); }
     setHTML(c, COSTS[cost].flatMap((n, r) => Array.from({ length: n }, (_, k) => resIcon(r, `ri ${k < S.hand[r] ? "" : "miss"}`))).join(""));
+    let chip = b.querySelector(".near-badge");
+    if (unlock) {
+      if (!chip) { chip = document.createElement("span"); chip.className = "near-badge"; b.append(chip); }
+      chip.textContent = "1⇄";
+    } else if (chip) {
+      chip.remove();
+    }
   }
+  if (!(main || special)) previewHandCost(null);
   $("#btn-trade").disabled = !main || G.busy;
   $("#btn-hint-tray").disabled = !(mine || S.pending_offer) || !!session.replay;
   go($("#btn-trade"), main);
@@ -217,6 +236,20 @@ export function renderActions() {
   end.title = special ? "Done building: pass to the next player (E)" : "End your turn (E)";
 }
 
+// Highlight the cards in your hand that a hovered build will spend (or is missing).
+export function previewHandCost(costKey) {
+  const hand = $("#hand");
+  if (!hand || !S) return;
+  const cost = costKey ? COSTS[costKey] : null;
+  RES.forEach((_, i) => {
+    const c = hand.children[i];
+    if (!c) return;
+    const need = cost ? cost[i] : 0;
+    c.classList.toggle("cost-ok", need > 0 && S.hand[i] >= need);
+    c.classList.toggle("cost-miss", need > 0 && S.hand[i] < need);
+  });
+}
+
 // the build that is fewest bank trades away: [cost name, trades], if any is in reach
 export function nearBuild() {
   return BUILD_BUTTONS.map(([, , cost]) => [cost, tradesShort(S.hand, COSTS[cost])]).filter(([, n]) => n > 0 && n < Infinity).sort((a, b) => a[1] - b[1])[0];
@@ -228,8 +261,13 @@ export function mainStatus() {
   const vs = playableVentures(), vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
   if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]} <kbd>${$(id).dataset.key}</kbd>`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
   if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : " — or end turn <kbd>E</kbd>"}`;
+  const quick = (S.legal.kinds || []).includes("bank")
+    ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder()) : null;
+  if (quick) {
+    return `${BUILD_NAMES[quick.build]} is 1 trade away <button class="pill-trade" data-quick-bank="${quick.give}:${quick.get}:${quick.build}" title="Execute this bank trade in one click">${quick.ratio} ${RES[quick.give]} → ${RES[quick.get]}</button>`;
+  }
   const near = nearBuild();
-  if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trade${near[1] > 1 ? "s" : ""} away <kbd>T</kbd>`;
+  if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trades away <kbd>T</kbd>`;
   return "Nothing to build — trade <kbd>T</kbd> or end turn <kbd>E</kbd>";
 }
 const playableVentures = () => VENTURES.filter((d, k) => d.play && S.ventures[k] && can(d.play));
@@ -257,15 +295,15 @@ export function renderStatus(thinker) {
   } else if (S.actor === S.human && myDecision()) {
     mine = true; p = S.human;
     switch (S.phase) {
-      case "setup_village": text = `Place your ${S.setup_idx < S.n ? "first" : "second"} village — ${TOUCH ? "tap a spot" : "click one · Space shows letters and pips"}`; break;
-      case "setup_trail": text = `Place a trail next to it — ${TOUCH ? "tap one" : "click one · Space shows letters"}`; break;
+      case "setup_village": text = `Place your ${S.setup_idx < S.n ? "1st" : "2nd"} village · ${TOUCH ? "tap a spot" : "click a spot or press <kbd>Space</kbd> for aids"}`; break;
+      case "setup_trail": text = `Place a trail next to it · ${TOUCH ? "tap one" : "click or press <kbd>Space</kbd> for letters"}`; break;
       case "pre_roll": { const vs = playableVentures(); text = vs.length ? `Roll the dice <kbd>R</kbd> — or play ${vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ")} first` : "Roll the dice"; break; }
-      case "main": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap the button again to cancel" : "click a spot · Space shows letters · Esc to cancel"}` : mainStatus(); break;
+      case "main": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}` : mainStatus(); break;
       case "discard": text = `Discard ${S.discard_owed} cards`; break;
-      case "move_bandit": text = `Move the bandit — ${TOUCH ? "tap a hex" : "click a hex · Space shows letters"}`; break;
+      case "move_bandit": text = `Move the bandit · ${TOUCH ? "tap a hex" : "click a hex or press <kbd>Space</kbd>"}`; break;
       case "free_trails": text = `Place a free trail (${S.free_trails} left)`; break;
-      case "special_build": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · Space shows letters · Esc to cancel"}`
-        : `Special building phase after ${name(S.current)}'s turn — build, or pass <kbd>E</kbd>`; break;
+      case "special_build": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`
+        : `Special build after ${name(S.current)}'s turn — build, or pass <kbd>E</kbd>`; break;
       default: text = S.phase;
     }
   } else {
@@ -295,7 +333,10 @@ export function renderDice(animate) {
   const [d1, d2, total] = r;
   const die = (n, red) => `<div class="die ${red ? "red" : ""}">${Array.from({ length: 9 }, (_, i) => `<i class="${(PIP_LAYOUT[n] || []).includes(i) ? "on" : ""}"></i>`).join("")}</div>`;
   const who = G.lastRoller === null || G.lastRoller === undefined ? "" : G.lastRoller === S.human ? "You rolled" : `${esc(S.players[G.lastRoller].name)} rolled`;
-  const html = (who ? `<span class="d-who">${who}</span>` : "") + `<span class="d-row">${d1 ? die(d1, false) + die(d2, true) : ""}<span class="total ${total === 7 ? "seven" : ""}">${total}</span></span>`;
+  const gain = G.lastRollGain && G.lastRollGain.some(Boolean)
+    ? `<span class="d-gain">${G.lastRollGain.map((n, i) => (n ? `<span class="dg">${resIcon(i)}+${n}</span>` : "")).join("")}</span>`
+    : total === 7 && !S.phase.startsWith("setup") && S.phase !== "pre_roll" ? `<span class="d-seven">Bandit!</span>` : "";
+  const html = (who ? `<span class="d-who">${who}${gain}</span>` : "") + `<span class="d-row">${d1 ? die(d1, false) + die(d2, true) : ""}<span class="total ${total === 7 ? "seven" : ""}">${total}</span></span>`;
   // before a roll the dice on show are the previous player's
   box.classList.toggle("stale", S.phase === "pre_roll" || S.phase.startsWith("setup"));
   box.title = box.classList.contains("stale") ? `Last roll: ${who.replace(" rolled", "")} — not yours this turn` : "";
@@ -316,9 +357,9 @@ export function renderEcon() {
   const top = Math.max(10, ...pr.pips.map((n, r) => n + pr.blocked[r]));
   const rows = RES.map((r, i) => {
     const n = pr.pips[i], bl = pr.blocked[i];
-    const nums = pr.nums[i].sort((a, b) => b.pips - a.pips).map((x) => `<span class="ec-num ${x.n === 6 || x.n === 8 ? "hot" : ""}">${x.n}${x.lv > 1 ? "<sup>×2</sup>" : ""}</span>`).join("");
+    const nums = pr.nums[i].sort((a, b) => b.pips - a.pips).map((x) => `<span class="ec-num ${x.n === 6 || x.n === 8 ? "hot" : ""}" data-num="${x.n}" title="Hover to highlight all ${x.n} hexes">${x.n}${x.lv > 1 ? "<sup>×2</sup>" : ""}</span>`).join("");
     const ratio = S.ratios[i];
-    return `<div class="ec-row ${n ? "" : "none"}" title="${r}: ${n} pips${bl ? ` (+${bl} blocked by the bandit)` : ""} · trade ${ratio}:1">
+    return `<div class="ec-row ${n ? "" : "none"}" data-res="${r}" title="${r}: ${n} pips${bl ? ` (+${bl} blocked by the bandit)` : ""} · trade ${ratio}:1 (hover to highlight ${r} hexes)">
       ${resIcon(i)}
       <span class="ec-bar"><i style="width:${(100 * n) / top}%;background:var(--${r})"></i>${bl ? `<i class="bl" style="width:${(100 * bl) / top}%"></i>` : ""}</span>
       <span class="ec-n">${n || "—"}</span>
