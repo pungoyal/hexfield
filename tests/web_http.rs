@@ -10,18 +10,20 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::{HeaderMap, HeaderValue};
+use axum::serve::Listener as _;
 use flate2::read::GzDecoder;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{DerSignature, SigningKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWrite;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use hexfield::web::passkey::{self, b64u};
 use hexfield::web::server::{
-    App, BURST, BucketKey, MAX_BODY, RATE, SECURITY_HEADERS, SIGNUP_BURST, ServerConfig,
-    client_key, remote_addr, serve_with_shutdown,
+    App, BURST, BucketKey, CappedListener, MAX_BODY, RATE, SECURITY_HEADERS, SIGNUP_BURST,
+    ServerConfig, client_key, remote_addr, serve_with_shutdown,
 };
 
 const HOST_KEY: &str = "hhhhhhhhhhhhhhhhhhhhhhhh";
@@ -2838,6 +2840,13 @@ async fn online_lobby_seat_keys_takeback_long_poll_and_host_routes() {
     assert_eq!(fresh["events"], json!([]));
 
     // 3. Long-poll wait cap (MAX_WAITS_EACH = 8) & instant wakeup on bump.
+    // Drain background reviews so a late review completion can't bump version while waits spawn.
+    tokio::task::spawn_blocking({
+        let g = Arc::clone(&g);
+        move || g.join_reviews()
+    })
+    .await
+    .unwrap();
     let v_now = g.lock().table.version;
     let mut handles = Vec::new();
     for _ in 0..MAX_WAITS_EACH {
@@ -3212,4 +3221,218 @@ async fn account_game_isolation_joining_forced_names_and_per_host_live_cap() {
             .json()["own"],
         true
     );
+}
+
+#[tokio::test]
+async fn graceful_shutdown_wakes_active_long_poll_immediately() {
+    let mut srv = TestServer::start(ServerConfig::default()).await;
+
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "seed": 77, "name": "Host" })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    let gid = st["gid"].as_str().unwrap().to_string();
+    let v_now = st["version"].as_u64().unwrap();
+
+    let port = srv.port;
+    let wait_path = format!("wait?g={gid}&v={v_now}");
+    let wait_task = tokio::spawn(async move {
+        api_call(
+            port,
+            &wait_path,
+            None,
+            None,
+            &[("X-Forwarded-For", "203.0.113.42")],
+        )
+        .await
+    });
+
+    for _ in 0..200 {
+        if srv.app.active_waits("203.0.113.42") == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(srv.app.active_waits("203.0.113.42"), 1);
+
+    // Trigger graceful shutdown while /api/wait is open; both the long-poll and the server must finish fast (<2s).
+    let t0 = std::time::Instant::now();
+    srv.shutdown.take().unwrap().send(()).unwrap();
+    let server_handle = srv.handle.take().unwrap();
+    let (wait_res, srv_res) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(wait_task, server_handle)
+    })
+    .await
+    .expect("graceful shutdown stalled on open /api/wait");
+
+    assert_eq!(wait_res.unwrap().0, 200);
+    srv_res.unwrap();
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "shutdown took {:?}",
+        t0.elapsed()
+    );
+    assert_eq!(srv.app.wait_map_len(), 0);
+}
+
+#[tokio::test]
+async fn idle_timeout_stream_times_out_stalled_writes() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut capped = CappedListener::with_limits(listener, 1, Duration::from_millis(120));
+
+    // Peer connects and never reads, letting the TCP send/recv buffers fill up.
+    let _stalled_peer = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let (mut stream, _) = capped.accept().await;
+
+    let chunk = vec![b'x'; 256 * 1024];
+    let t0 = std::time::Instant::now();
+    let err = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let res =
+                std::future::poll_fn(|cx| std::pin::Pin::new(&mut stream).poll_write(cx, &chunk))
+                    .await;
+            match res {
+                Ok(n) if n > 0 => {}
+                Ok(_) => break std::io::Error::new(std::io::ErrorKind::WriteZero, "write zero"),
+                Err(e) => break e,
+            }
+        }
+    })
+    .await
+    .expect("stalled write never timed out");
+
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "write timeout took {:?}",
+        t0.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn six_player_fill_with_bots_handles_colliding_ai_names() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({
+            "mode": "online",
+            "humans": 6,
+            "opponents": 0,
+            "seed": 88,
+            "names": ["Host", "Vera", "Magnus", "Kasimir", "Ingrid", "Tobias"]
+        })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    let gid = st["gid"].as_str().unwrap().to_string();
+    let host_key = st["tokens"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (sc, started) = api_call(
+        srv.port,
+        &format!("start?g={gid}"),
+        Some(json!({})),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(sc, 200, "start failed: {started}");
+    assert_eq!(started["lobby"], false);
+    let players = started["players"].as_array().unwrap();
+    assert_eq!(players.len(), 6);
+    assert_eq!(players.iter().filter(|p| p["bot"] == true).count(), 5);
+    let names: std::collections::HashSet<&str> = players
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names.len(),
+        6,
+        "expected 6 unique player names: {players:?}"
+    );
+}
+
+#[tokio::test]
+async fn zero_human_imported_record_does_not_panic_on_resume_branch_or_state() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    let all_bot_record = json!({
+        "version": 3,
+        "seed": 42,
+        "seats": [
+            { "name": "Vera", "kind": "bot", "level": "easy", "style": "balanced" },
+            { "name": "Magnus", "kind": "bot", "level": "easy", "style": "balanced" },
+            { "name": "Kasimir", "kind": "bot", "level": "easy", "style": "balanced" }
+        ],
+        "options": { "dice": "random", "layout": "random" },
+        "meta": { "mode": "solo", "created": 1700000000.0 },
+        "entries": [],
+        "reviews": [],
+        "luck": { "dice": [], "steal": [], "deck": [] }
+    });
+
+    let (ic, imp) = api_call(
+        srv.port,
+        "import",
+        Some(json!({ "record": all_bot_record })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(ic, 200, "import failed: {imp}");
+    let gid = imp["id"].as_str().unwrap().to_string();
+
+    // Replay works cleanly for all-bot records.
+    let (rc, rp) = api_call(srv.port, &format!("replay?id={gid}&k=0"), None, None, &[]).await;
+    assert_eq!(rc, 200, "replay failed: {rp}");
+
+    // Live-game routes reject 0-human records safely instead of panicking on humans[0].
+    let (res_c, _) = api_call(srv.port, "resume", Some(json!({ "id": gid })), None, &[]).await;
+    assert_eq!(res_c, 400);
+    let (br_c, _) = api_call(
+        srv.port,
+        "branch",
+        Some(json!({ "id": gid, "entry": 0 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(br_c, 400);
+    let (st_c, st) = api_call(srv.port, &format!("state?g={gid}"), None, None, &[]).await;
+    assert_eq!(st_c, 200);
+    assert_eq!(st, json!({ "nogame": true }));
+}
+
+#[tokio::test]
+async fn malformed_host_headers_rejected_with_403() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    for bad_host in ["[foo", ":8765", "[]"] {
+        let resp = send_http(
+            srv.port,
+            "GET",
+            "/healthz".to_string(),
+            vec![("Host".into(), bad_host.into())],
+            vec![],
+        )
+        .await;
+        assert_eq!(resp.status, 403, "expected 403 for Host: {bad_host}");
+    }
 }
