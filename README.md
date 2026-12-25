@@ -132,17 +132,17 @@ Built-in hardening: host-header allowlist, cross-site `POST` rejection, strict C
 Every push to `main` runs `test`, `browser`, and `image` (builds, smoke-tests, pushes `ghcr.io/pungoyal/hexfield:<sha>` with build provenance attestation), then runs `deploy`:
 
 1. Renders `.env` from the `oracle-cloud` GitHub environment matching [`.env.example`](.env.example) (`APP_IMAGE` first; blank values abort).
-2. Copies `compose.yaml` and `.env` to `/opt/hexfield`, pulls the public image without server registry login, runs `backup` while the old server keeps serving, and replaces `hexfield` via `docker compose up -d --wait --no-deps hexfield`.
+2. Copies `compose.yaml` and `.env` to `/opt/hexfield`, pulls the public image without server registry login, runs `backup` while the old server keeps serving, and replaces `app` via `docker compose up -d --wait --no-deps app`.
 3. Marks healthy releases as `*.good` and prunes old images; on failure rolls back to `*.good` (except SSH exit `255`, where outcome is unknown). Re-run a past `main` run's `deploy` job to roll back manually.
 
 **Backups.** `backup` (`hexfield-web --backup /data /backups`) tars saved games and an online SQLite backup of `accounts.db` into `hexfield_backups` as `hexfield-YYYYMMDDTHHMMSSZ.tar.gz` before every start (retained 30 days, minimum 7). Restore on the server:
 
 ```sh
 cd /opt/hexfield
-docker compose stop hexfield
-docker compose run --rm --no-deps -v hexfield_backups:/backups --entrypoint sh hexfield \
+docker compose stop app
+docker compose run --rm --no-deps -v hexfield_backups:/backups --entrypoint sh app \
   -c 'cd /data && tar -xzf /backups/hexfield-<time>.tar.gz && rm -f accounts.db-wal accounts.db-shm'
-docker compose up -d --wait hexfield
+docker compose up -d --wait app
 ```
 
 **Environment config (`oracle-cloud`):**

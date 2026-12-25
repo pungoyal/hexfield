@@ -41,7 +41,7 @@ from them, it is on purpose:
   registry login (the package is public). If the server needs to know something, it goes
   in one of the two files.
 - Deploy one compose file that publishes no host port: the server is shared, and Caddy
-  reaches `hexfield:8765` over the edge network. `compose.override.yaml` only adds the
+  reaches the `app` service as `hexfield:8765`, its alias on the edge network. `compose.override.yaml` only adds the
   loopback port for local use and is never copied to the server.
 - The app's compose healthcheck is the deploy gate. Never add a curl loop to CI.
 - `backup` runs before the server on every `up`. Keep it: updates merge and deploy

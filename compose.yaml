@@ -20,8 +20,7 @@ services:
       - data:/data
       - backups:/backups
 
-  # Not `web`: the service name is its name on the shared network, where Caddy finds it.
-  hexfield:
+  app:
     <<: *hardening
     image: ${APP_IMAGE:?APP_IMAGE is not set}
     restart: unless-stopped
@@ -54,7 +53,10 @@ services:
       start_period: 20s
       start_interval: 1s
     networks:
-      - edge
+      edge:
+        # `app` is ambiguous on a network shared with other projects; Caddy finds it by this.
+        aliases:
+          - hexfield
 
 volumes:
   data:
