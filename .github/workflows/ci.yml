@@ -101,9 +101,14 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
+      # The short SHA names the image; /healthz still reports the full one.
+      - id: tag
+        run: |
+          echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -163,7 +168,7 @@ jobs:
     timeout-minutes: 15
     env:
       DEPLOY_DIR: /opt/hexfield
-      APP_IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+      APP_IMAGE: ghcr.io/${{ github.repository }}:${{ needs.image.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
