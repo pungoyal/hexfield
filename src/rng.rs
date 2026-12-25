@@ -110,6 +110,107 @@ impl Seed {
         ((hi << 32) | lo) >= threshold
     }
 
+    /// Exact arbitrary-precision `self * mul + add` (handles 0, negative, and 129-bit+ seeds).
+    pub fn mul_add(&self, mul: u64, add: i64) -> Self {
+        // 1. Multiply magnitude by `mul`.
+        let mut prod = Vec::new();
+        if mul != 0 && !self.limbs.is_empty() {
+            let mul128 = mul as u128;
+            let mut carry: u128 = 0;
+            prod.reserve(self.limbs.len() + 2);
+            for &limb in &self.limbs {
+                let acc = (limb as u128) * mul128 + carry;
+                prod.push(acc as u32);
+                carry = acc >> 32;
+            }
+            while carry > 0 {
+                prod.push(carry as u32);
+                carry >>= 32;
+            }
+        }
+        let prod_neg = self.negative && !prod.is_empty();
+
+        // 2. Convert `add` to signed magnitude limbs.
+        let add_mag = add.unsigned_abs();
+        let mut add_limbs = Vec::new();
+        if add_mag != 0 {
+            add_limbs.push(add_mag as u32);
+            let hi = (add_mag >> 32) as u32;
+            if hi != 0 {
+                add_limbs.push(hi);
+            }
+        }
+        let add_neg = add < 0;
+
+        // 3. Combine signed magnitudes.
+        if prod.is_empty() {
+            return Self::from_le_limbs(add_neg, add_limbs);
+        }
+        if add_limbs.is_empty() {
+            return Self::from_le_limbs(prod_neg, prod);
+        }
+        if prod_neg == add_neg {
+            return Self::from_le_limbs(prod_neg, Self::add_limbs(&prod, &add_limbs));
+        }
+        match Self::cmp_limbs(&prod, &add_limbs) {
+            std::cmp::Ordering::Equal => Self::zero(),
+            std::cmp::Ordering::Greater => {
+                Self::from_le_limbs(prod_neg, Self::sub_limbs(&prod, &add_limbs))
+            }
+            std::cmp::Ordering::Less => {
+                Self::from_le_limbs(add_neg, Self::sub_limbs(&add_limbs, &prod))
+            }
+        }
+    }
+
+    fn cmp_limbs(a: &[u32], b: &[u32]) -> std::cmp::Ordering {
+        a.len().cmp(&b.len()).then_with(|| {
+            for (&x, &y) in a.iter().rev().zip(b.iter().rev()) {
+                match x.cmp(&y) {
+                    std::cmp::Ordering::Equal => continue,
+                    ord => return ord,
+                }
+            }
+            std::cmp::Ordering::Equal
+        })
+    }
+
+    fn add_limbs(a: &[u32], b: &[u32]) -> Vec<u32> {
+        let len = a.len().max(b.len());
+        let mut out = Vec::with_capacity(len + 1);
+        let mut carry: u64 = 0;
+        for i in 0..len {
+            let av = a.get(i).copied().unwrap_or(0) as u64;
+            let bv = b.get(i).copied().unwrap_or(0) as u64;
+            let sum = av + bv + carry;
+            out.push(sum as u32);
+            carry = sum >> 32;
+        }
+        if carry > 0 {
+            out.push(carry as u32);
+        }
+        out
+    }
+
+    /// Subtract `b` from `a` assuming `a >= b`.
+    fn sub_limbs(a: &[u32], b: &[u32]) -> Vec<u32> {
+        let mut out = Vec::with_capacity(a.len());
+        let mut borrow: i64 = 0;
+        for (i, &al) in a.iter().enumerate() {
+            let av = al as i64;
+            let bv = b.get(i).copied().unwrap_or(0) as i64;
+            let mut diff = av - bv - borrow;
+            if diff < 0 {
+                diff += 1i64 << 32;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            out.push(diff as u32);
+        }
+        out
+    }
+
     /// Key slice passed to CPython's MT19937 `init_by_array` (uses `[0]` for seed 0).
     pub fn mt_key(&self) -> &[u32] {
         static ZERO_KEY: [u32; 1] = [0];

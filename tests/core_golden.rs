@@ -1828,7 +1828,53 @@ fn rules_extra_edge_cases_fair_dice_deferred_win_and_seed_precision() {
     assert_eq!(Seed::from_decimal_str("-0").unwrap(), Seed::zero());
     assert!(Seed::from_decimal_str("12.34").is_err());
 
-    // 4. Board::describe_vertex & GameState::ratios & playable
+    // 4. Seed::mul_add exact arbitrary-precision arithmetic (0, negative, small, 129-bit+)
+    assert_eq!(Seed::zero().mul_add(13, 5), Seed::from_i64(5));
+    assert_eq!(Seed::zero().mul_add(13, -5), Seed::from_i64(-5));
+    assert_eq!(Seed::from_i64(5).mul_add(0, -5), Seed::from_i64(-5));
+    assert_eq!(Seed::from_i64(42).mul_add(13, 5), Seed::from_i64(551));
+    assert_eq!(Seed::from_i64(-1).mul_add(13, 5), Seed::from_i64(-8));
+    assert_eq!(Seed::from_i64(-1).mul_add(13, 20), Seed::from_i64(7));
+    assert_eq!(Seed::from_i64(-1).mul_add(13, 13), Seed::zero());
+    assert_eq!(Seed::from_i64(-1).mul_add(13, -5), Seed::from_i64(-18));
+    assert_eq!(Seed::from_i64(1).mul_add(13, -20), Seed::from_i64(-7));
+    assert_eq!(Seed::from_i64(1).mul_add(13, -13), Seed::zero());
+    assert_eq!(Seed::zero().mul_add(1, i64::MIN), Seed::from_i64(i64::MIN));
+
+    // 129-bit seed: (2^128 - 1) + 2^32 = 340282366920938463463374607436063178751
+    let s129 = Seed::from_decimal_str("340282366920938463463374607436063178751").unwrap();
+    assert_eq!(
+        s129.mul_add(13, 5).to_decimal_string(),
+        "4423670769972200025023869896668821323768"
+    );
+    assert_eq!(
+        s129.mul_add(31, 3).to_decimal_string(),
+        "10548753374549092367364612830517958541284"
+    );
+    assert_eq!(
+        s129.mul_add(7, -10).to_decimal_string(),
+        "2381976568446569244243622252052442251247"
+    );
+    let neg129 = Seed::from_decimal_str("-340282366920938463463374607436063178751").unwrap();
+    assert_eq!(
+        neg129.mul_add(13, 5).to_decimal_string(),
+        "-4423670769972200025023869896668821323758"
+    );
+    assert_eq!(
+        neg129.mul_add(13, -5).to_decimal_string(),
+        "-4423670769972200025023869896668821323768"
+    );
+    // Verify PyRandom parity on derived 129-bit sub-seed matches seat_plans / Python `seed * 13 + 5`
+    let sub = s129.mul_add(13, 5);
+    assert_eq!(
+        PyRandom::from_seed(&sub).getrandbits_u32(32),
+        PyRandom::from_seed(
+            &Seed::from_decimal_str("4423670769972200025023869896668821323768").unwrap()
+        )
+        .getrandbits_u32(32)
+    );
+
+    // 5. Board::describe_vertex & GameState::ratios & playable
     let sb = Board::new(Some(&Seed::from_u64(1)), false, Layout::Beginner, false);
     let desc = sb.describe_vertex(0);
     assert!(desc.contains("10 stone"));
