@@ -1,8 +1,11 @@
 #!/bin/sh
 set -e
-staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
-if [ -n "$staged" ]; then
-  echo "$staged" | xargs ruff check
-  echo "$staged" | xargs ruff format --check
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --locked
+if command -v node >/dev/null 2>&1; then
+  node --test tests/js/*.test.mjs
+  for f in static/js/*.js; do
+    node --check "$f"
+  done
 fi
-printf '%s\n' tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -P0 -n1 python3 -m unittest -f -q

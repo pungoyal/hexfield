@@ -13,6 +13,10 @@ concurrency:
   # Never cancel main: that could stop a deploy halfway.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # renovate: datasource=github-releases depName=rust-lang/rust
+  RUST_VERSION: 1.100.1
+
 jobs:
   # The ruleset on main requires the checks named test, browser and image.
   test:
@@ -22,33 +26,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: oldest
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          python-version: "3.11"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15"
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: python -m pip install -q --group dev
-      - run: ruff check --output-format github .
-      - run: ruff format --check .
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
       - name: Tests
-        run: printf '%s\n' tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -P0 -n1 python -m unittest -f
-      - name: Tests on the oldest Python in requires-python
-        run: printf '%s\n' tests/test_*.py | sed 's#/#.#; s#\.py$##' | xargs -P0 -n1 "$PYTHON" -m unittest -f
-        env:
-          PYTHON: ${{ steps.oldest.outputs.python-path }}
-      - name: Package
+        run: cargo test --locked
+      - name: Release build
+        run: cargo build --release --locked
+      - name: Browser client checks
         run: |
-          python -m build
-          twine check --strict dist/*
+          node --test tests/js/*.test.mjs
+          for f in static/js/*.js; do node --check "$f"; done
 
   browser:
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       # renovate: datasource=npm depName=playwright
       PLAYWRIGHT_VERSION: 1.66.0
@@ -56,25 +55,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
-          python-version: "3.15"
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      - run: cargo build --release --locked --bin hexfield-web
       # Google Chrome has no Linux arm64 build; Playwright's Chromium does.
       - run: |
           npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
           bin=$(find ~/.cache/ms-playwright -path '*/chromium-*' -type f -name chrome | head -1)
           if ldd "$bin" | grep -q "not found"; then sudo npx -y "playwright@$PLAYWRIGHT_VERSION" install-deps chromium; fi
           echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
-      - run: python -m unittest tests.test_js.ClientTests.test_in_a_real_browser tests.test_js.ClientTests.test_accounts_in_a_real_browser
-        env:
-          HEXFIELD_BROWSER_TESTS: "1"
+      - name: Browser E2E
+        run: |
+          tmp=$(mktemp -d)
+          HEXFIELD_HOME="$tmp" target/release/hexfield-web --port 8765 --no-browser &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+          for _ in $(seq 1 50); do
+            target/release/hexfield-web --healthcheck --port 8765 && break
+            sleep 0.1
+          done
+          node tools/e2e.mjs http://127.0.0.1:8765/
+      - name: Accounts E2E
+        run: |
+          tmp=$(mktemp -d)
+          key="admin-key-for-the-browser-test"
+          HEXFIELD_HOME="$tmp" target/release/hexfield-web --port 8766 --accounts --host-key "$key" --no-browser &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+          for _ in $(seq 1 50); do
+            target/release/hexfield-web --healthcheck --port 8766 && break
+            sleep 0.1
+          done
+          node tools/e2e-accounts.mjs http://localhost:8766/ "$key"
 
   image:
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write

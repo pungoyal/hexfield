@@ -576,7 +576,11 @@ async fn static_files_etag_304_gzip_head_webp_and_traversal() {
     assert!(webp.body.starts_with(b"RIFF") && &webp.body[8..12] == b"WEBP");
 
     // Directory traversal attempts return 404.
-    for path in ["/../server.py", "/%2e%2e/server.py", "/js/../../server.py"] {
+    for path in [
+        "/../Cargo.toml",
+        "/%2e%2e/Cargo.toml",
+        "/js/../../Cargo.toml",
+    ] {
         let r = send_http(srv.port, "GET", path.to_string(), vec![], vec![]).await;
         assert_eq!(r.status, 404, "traversal {path}");
     }

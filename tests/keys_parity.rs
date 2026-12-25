@@ -31,8 +31,7 @@ fn extract_data_keys(html: &str) -> Vec<String> {
 }
 
 fn html_scopes() -> HashMap<String, Vec<String>> {
-    let html = fs::read_to_string(repo_root().join("hexfield/web/static/index.html"))
-        .expect("read index.html");
+    let html = fs::read_to_string(repo_root().join("static/index.html")).expect("read index.html");
     let marker = "<!-- ============ dialogs";
     let (main_part, dialogs_part) = html
         .split_once(marker)
@@ -77,38 +76,32 @@ fn web_shortcuts() -> HashSet<char> {
 }
 
 fn cli_single_letter_commands() -> HashSet<char> {
-    // Check hexfield/cli.py if still present (same commands as Rust CLI).
-    let py_path = repo_root().join("hexfield/cli.py");
-    if let Ok(py) = fs::read_to_string(&py_path)
-        && let Some(start) = py.find("def common")
-    {
-        let block_all = &py[start..];
-        let end = block_all[1..]
-            .find("\n    def ")
-            .map_or(block_all.len(), |i| i + 1);
-        let block = &block_all[..end];
-        let mut out = HashSet::new();
-        for line in block.lines() {
-            if !line.contains("cmd in (") && !line.contains("cmd == \"") {
-                continue;
-            }
-            let mut rest = line;
-            while let Some(q1) = rest.find('"') {
-                rest = &rest[q1 + 1..];
-                let Some(q2) = rest.find('"') else { break };
-                let token = &rest[..q2];
-                if token.len() == 1 {
-                    out.insert(token.chars().next().unwrap());
-                }
-                rest = &rest[q2 + 1..];
-            }
+    let cli_rs = fs::read_to_string(repo_root().join("src/cli.rs")).expect("read src/cli.rs");
+    let start = cli_rs.find("fn common(").expect("fn common in src/cli.rs");
+    let block_all = &cli_rs[start..];
+    let end = block_all[1..]
+        .find("\n    fn ")
+        .map_or(block_all.len(), |i| i + 1);
+    let block = &block_all[..end];
+
+    let mut out = HashSet::new();
+    for line in block.lines() {
+        if !line.contains("=>") {
+            continue;
         }
-        return out;
+        let pattern = line.split("=>").next().unwrap_or("");
+        let mut rest = pattern;
+        while let Some(q1) = rest.find('"') {
+            rest = &rest[q1 + 1..];
+            let Some(q2) = rest.find('"') else { break };
+            let token = &rest[..q2];
+            if token.len() == 1 {
+                out.insert(token.chars().next().unwrap());
+            }
+            rest = &rest[q2 + 1..];
+        }
     }
-    // Fallback list matching the CLI's single-letter common commands.
-    ['q', 'h', 'b', 'r', 'e', 't', 'v', 'c', '?']
-        .into_iter()
-        .collect()
+    out
 }
 
 #[test]
@@ -142,8 +135,7 @@ fn undo_is_u_on_every_screen() {
     assert!(web_shortcuts().contains(&'r'), "parsed the main screen");
     assert!(scopes["main"].iter().any(|k| k == "U"));
 
-    let html = fs::read_to_string(repo_root().join("hexfield/web/static/index.html"))
-        .expect("read index.html");
+    let html = fs::read_to_string(repo_root().join("static/index.html")).expect("read index.html");
     let mut undo_buttons = 0usize;
     let mut rest = html.as_str();
     while let Some(pos) = rest.find("<button") {
@@ -188,8 +180,7 @@ fn cli_commands_avoid_hex_letters() {
 
 #[test]
 fn spot_letters_skip_shortcuts_and_start_on_the_home_row() {
-    let js = fs::read_to_string(repo_root().join("hexfield/web/static/js/keys.js"))
-        .expect("read keys.js");
+    let js = fs::read_to_string(repo_root().join("static/js/keys.js")).expect("read keys.js");
     let marker = "const KEY_ABC = [...\"";
     let start = js.find(marker).expect("KEY_ABC in keys.js") + marker.len();
     let end = js[start..].find('"').expect("closing quote");

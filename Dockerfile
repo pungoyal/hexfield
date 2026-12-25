@@ -1,18 +1,19 @@
-FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS build
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS build
 WORKDIR /src
-COPY pyproject.toml README.md LICENSE ./
-COPY hexfield ./hexfield
-RUN pip install --no-cache-dir --root-user-action=ignore --prefix=/install .
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked --bin hexfield-web
 
-FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 LABEL org.opencontainers.image.source=https://github.com/pungoyal/hexfield \
       org.opencontainers.image.description="Hexfield: a hex-board settling and trading game" \
       org.opencontainers.image.licenses=MIT
 RUN useradd --create-home --uid 10001 hexfield && install -d -o hexfield -m 700 /data /backups
-COPY --from=build /install /usr/local
+COPY --from=build /src/target/release/hexfield-web /usr/local/bin/hexfield-web
+COPY static /usr/local/share/hexfield/static
 USER hexfield
 WORKDIR /data
-ENV HEXFIELD_HOME=/data PYTHONUNBUFFERED=1
+ENV HEXFIELD_HOME=/data
 VOLUME /data
 EXPOSE 8765
 ENTRYPOINT ["hexfield-web", "--lan", "--no-browser"]

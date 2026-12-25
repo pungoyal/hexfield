@@ -13,7 +13,7 @@ services:
   backup:
     <<: *hardening
     image: ${APP_IMAGE:?APP_IMAGE is not set}
-    entrypoint: ["python", "-m", "hexfield.backup", "/data", "/backups"]
+    entrypoint: ["hexfield-web", "--backup", "/data", "/backups"]
     restart: "no"
     network_mode: none
     volumes:
@@ -47,7 +47,7 @@ services:
         max-size: "10m"
         max-file: "5"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
+      test: ["CMD", "hexfield-web", "--healthcheck"]
       interval: 10s
       timeout: 3s
       retries: 3

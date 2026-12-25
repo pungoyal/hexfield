@@ -141,7 +141,7 @@ fn system_hostname() -> Option<String> {
     None
 }
 
-/// Locate the static assets directory (`hexfield/web/static` in source, or installed layout).
+/// Locate the static assets directory (`static` in source, or installed layout).
 pub fn discover_static_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("HEXFIELD_STATIC_DIR") {
         let p = PathBuf::from(dir);
@@ -149,26 +149,26 @@ pub fn discover_static_dir() -> PathBuf {
             return p;
         }
     }
+    if let Ok(cwd) = std::env::current_dir() {
+        let local = cwd.join("static");
+        if local.join("index.html").is_file() {
+            return local;
+        }
+    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(bin_dir) = exe.parent()
     {
         let installed = bin_dir.join("../share/hexfield/static");
-        if installed.is_dir() {
+        if installed.join("index.html").is_file() {
             return installed;
         }
         let sibling = bin_dir.join("static");
-        if sibling.is_dir() {
+        if sibling.join("index.html").is_file() {
             return sibling;
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        let local = cwd.join("hexfield/web/static");
-        if local.is_dir() {
-            return local;
-        }
-    }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("hexfield/web/static");
-    if manifest.is_dir() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static");
+    if manifest.join("index.html").is_file() {
         return manifest;
     }
     PathBuf::from("/usr/local/share/hexfield/static")

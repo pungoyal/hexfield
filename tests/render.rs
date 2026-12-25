@@ -1,9 +1,6 @@
 //! Comprehensive tests for the Rust terminal renderer (`hexfield::render`),
-//! including permanent SHA-256 golden checksums and live byte-for-byte parity
-//! verification against Python `hexfield/render.py`.
-
-use std::path::Path;
-use std::process::Command;
+//! including permanent SHA-256 golden checksums and full byte-for-byte fixture
+//! verification captured from the reference renderer.
 
 use sha2::{Digest, Sha256};
 
@@ -689,114 +686,13 @@ fn golden_sha256_parity_with_python_reference() {
     }
 }
 
-/// Live byte-for-byte parity test against Python `hexfield/render.py` whenever the Python
-/// source tree is still present in the repository.
+/// Permanent byte-for-byte golden parity test against `tests/fixtures/render_golden.json`
+/// (captured directly from the reference Python renderer prior to cutover).
 #[test]
-fn byte_for_byte_parity_with_python_render() {
-    if !Path::new("hexfield/render.py").exists() {
-        return;
-    }
-
-    let py_script = r#"
-import json
-from hexfield.game import GameState
-from hexfield.render import Renderer
-from hexfield.constants import RANGER, PATHFINDER, HOARD, WINDFALL, LANDMARK
-import hexfield.render as R
-
-def make_4p():
-    s = GameState(4, seed=42, names=["You", "Vera", "Otto", "Nadia"])
-    for _ in range(8):
-        p = s.actor()
-        v = s.legal_villages(p, setup=True)[0]
-        s.apply(("settle", v))
-        e = s.legal_setup_trails(p)[0]
-        s.apply(("trail", e))
-    s.apply(("roll", 8))
-    s.last_roll = (3, 5, 8)
-    s.hands[0] = [3, 2, 2, 3, 4]
-    s.hands[1] = [1, 1, 0, 2, 1]
-    e0 = s.legal_trails(0)[0]
-    s.apply(("trail", e0))
-    v_town = s.villages[0][0]
-    s.apply(("town", v_town))
-    s.apply(("buy_venture",))
-    s.ventures[0][RANGER] = 2
-    s.ventures[0][PATHFINDER] = 1
-    s.ventures[0][LANDMARK] = 1
-    s.new_ventures[0][HOARD] = 1
-    s.new_ventures[0][WINDFALL] = 1
-    s.ventures[1][LANDMARK] = 2
-    s.rangers[0] = 3
-    s.longest = 0
-    s.patrol = 1
-    s.trail_len[0] = 5
-    s.bandit = 3
-    s.log("Vera steals a card from You", "steal", 1)
-    s.log("(Vera stole stone from You)", "private_steal", (1, 0))
-    s.log("(Otto stole clay from Nadia)", "private_steal", (2, 3))
-    s.log("(you drew: ranger)", "private", 1)
-    s.log("--- You's turn ---", "turn", 0)
-    s.log("You WINS with 10 fame!", "win", 0)
-    return s
-
-def make_6p():
-    s = GameState(6, seed=99, names=["You", "Vera", "Otto", "Nadia", "Hector", "Iris"])
-    for _ in range(12):
-        p = s.actor()
-        v = s.legal_villages(p, setup=True)[0]
-        s.apply(("settle", v))
-        e = s.legal_setup_trails(p)[0]
-        s.apply(("trail", e))
-    s.last_roll = (4, 3, 7)
-    s.hands[0] = [2, 1, 0, 2, 3]
-    v_town = s.villages[0][0]
-    s.apply(("roll", 6))
-    s.last_roll = (4, 3, 7)
-    s.apply(("town", v_town))
-    return s
-
-def render_case(s, color, term_w, vids, eids, hl):
-    R.term_width = lambda: term_w
-    r = Renderer(s, 0, color)
-    return {
-        "screen": r.screen(vertex_ids=vids, edge_ids=eids, highlight=hl),
-        "build_status": r.build_status(0),
-        "hand_chips": r.hand_chips(s.hands[0]),
-        "dice": r.dice(),
-        "pname_w": r.pname(0, 8),
-        "pname_none": r.pname(1),
-    }
-
-s4 = make_4p()
-s6 = make_6p()
-sb = GameState(4, seed=7, layout="beginner", names=["You", "Vera", "Otto", "Nadia"])
-
-out = {
-    "4p_color_wide": render_case(s4, True, 140, None, None, None),
-    "4p_nocolor_wide": render_case(s4, False, 140, None, None, None),
-    "4p_color_narrow": render_case(s4, True, 100, [0, 5, 12], [0, 10, 71], [0, 3]),
-    "4p_nocolor_narrow": render_case(s4, False, 100, [0, 5, 12], [0, 10, 71], [0, 3]),
-    "6p_color_wide": render_case(s6, True, 150, None, None, None),
-    "6p_nocolor_wide": render_case(s6, False, 150, [0, 79], [0, 100, 108], [0, 29]),
-    "6p_color_narrow": render_case(s6, True, 120, None, None, None),
-    "beginner_color_wide": render_case(sb, True, 140, None, None, None),
-}
-print(json.dumps(out))
-"#;
-
-    let output = Command::new("python3")
-        .arg("-c")
-        .arg(py_script)
-        .output()
-        .expect("failed to run python3 for render parity check");
-    assert!(
-        output.status.success(),
-        "python3 parity script failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let py: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("invalid JSON from python3");
+fn byte_for_byte_parity_with_golden_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/render_golden.json"))
+            .expect("invalid JSON in tests/fixtures/render_golden.json");
 
     let s4 = deterministic_4p_state();
     let s6 = deterministic_6p_state();
@@ -860,7 +756,7 @@ print(json.dumps(out))
 
     for (name, state, color, term_w, vids, eids, hl) in cases {
         let r = Renderer::new(state, 0, color);
-        let expected = &py[name];
+        let expected = &fixture[name];
 
         let got_screen = r.screen_with_width(term_w, vids, eids, hl);
         let exp_screen = expected["screen"].as_str().unwrap();
@@ -870,12 +766,12 @@ print(json.dumps(out))
             for (idx, (g, e)) in got_lines.iter().zip(exp_lines.iter()).enumerate() {
                 if g != e {
                     panic!(
-                        "mismatch in case `{name}` at line {idx}:\n  rust:   {g:?}\n  python: {e:?}"
+                        "mismatch in case `{name}` at line {idx}:\n  rust:    {g:?}\n  fixture: {e:?}"
                     );
                 }
             }
             panic!(
-                "line count mismatch in case `{name}`: rust={}, python={}",
+                "line count mismatch in case `{name}`: rust={}, fixture={}",
                 got_lines.len(),
                 exp_lines.len()
             );
