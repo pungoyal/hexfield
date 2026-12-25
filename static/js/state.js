@@ -25,11 +25,12 @@ export const G = {
   hintKey: null,
   aids: false,         // the board's letters, pip totals and best spot are on show (Space), until the decision changes
   lastRoller: null,    // who threw the dice on show
+  lastRollGain: null,  // cards the human collected on the last roll
   readyVentures: new Set(), // ventures playable at the last render, so a card rises only as it becomes playable
   me: null,            // who this browser is on the server (account.js)
 };
 export const prefs = { speed: store("speed", "normal"), autoroll: store("autoroll", true), reasons: store("reasons", true),
-  marks: store("marks", false), mute: store("mute", false) };
+  marks: store("marks", false), mute: store("mute", false), sound: store("sound", true) };
 
 // Which game this browser is in, and the seats it may act for. A solo game has one
 // token; pass-and-play holds one per human and `seat` says whose turn the screen shows.

@@ -61,7 +61,7 @@ export function buildBoard() {
       svg("line", { class: "jetty", ...at }, gDocks);
       svg("line", { class: "jetty-planks", ...at }, gDocks);
     }
-    const g = svg("g", { class: `dock-badge${dock.kind === "any" ? " any" : ""}`, transform: `translate(${bx.toFixed(1)} ${by.toFixed(1)})` }, gDocks);
+    const g = svg("g", { class: `dock-badge${dock.kind === "any" ? " any" : ""}`, "data-dock": dock.kind, transform: `translate(${bx.toFixed(1)} ${by.toFixed(1)})` }, gDocks);
     g.innerHTML = dockBadge(dock.kind);
     const title = svg("title", {}, g);
     title.textContent = dock.kind === "any" ? "3:1 dock — any resource" : `2:1 ${dock.kind} dock`;
@@ -143,6 +143,7 @@ export function renderPieces() {
     if (cur) cur.remove();
     const g = trailEl(e, o);
     g.dataset.o = o;
+    if (hlPlayer === o) g.classList.add("lit");
     if (G.prev) g.classList.add("pop");
     els.trails.appendChild(g);
     els.trailEls[e] = g;
@@ -156,6 +157,7 @@ export function renderPieces() {
     if (cur) cur.remove();
     const g = pieceEl(v, o, lv);
     g.dataset.k = key;
+    if (hlPlayer === o) g.classList.add("lit");
     if (!G.prev) g.firstChild.classList.remove("pop");
     else if (o !== S.human) ripple(B.vertices[v], o);
     els.pieces.appendChild(g);
@@ -219,6 +221,7 @@ export function renderTargets() {
   // reveal (Space rolls or ends the turn there), so both keep their pips.
   G.aids = TOUCH || t.quick;
   $("#board").classList.toggle("aids", G.aids);
+  if ($("#board").classList.contains("hl-build")) clearSpotlight();
   g.replaceChildren();
   $("#board").classList.toggle("robbing", t.h.length > 0);
   g.classList.toggle("quick", t.quick);
@@ -304,6 +307,71 @@ export function glowCompare(best, mine) {
   [...els.glow.children].slice(before).forEach((m) => m.classList.add("mine"));
 }
 export function clearGlow() { els.glow?.replaceChildren(); }
+
+// ------------------------------------------------------------------ interactive board spotlights
+// Hovering a resource card, income number, player card, or build button highlights
+// the matching elements directly on the island so strategy reads spatially at a glance.
+let hlPlayer = null;
+export function clearSpotlight() {
+  hlPlayer = null;
+  const b = $("#board");
+  if (!b) return;
+  b.classList.remove("hl-res", "hl-num", "hl-player", "hl-build");
+  for (const el of b.querySelectorAll(".lit")) el.classList.remove("lit");
+}
+
+export function highlightResource(resName) {
+  clearSpotlight();
+  if (!resName || !B) return;
+  const b = $("#board");
+  b.classList.add("hl-res");
+  B.hexes.forEach((h, i) => {
+    if (h.res === resName) {
+      els.hex[i]?.classList.add("lit");
+      els.token[i]?.classList.add("lit");
+    }
+  });
+  for (const d of b.querySelectorAll(`.dock-badge[data-dock="${resName}"]`)) d.classList.add("lit");
+}
+
+export function highlightNumber(num) {
+  clearSpotlight();
+  if (!num || !B) return;
+  const b = $("#board");
+  b.classList.add("hl-num");
+  B.hexes.forEach((h, i) => {
+    if (h.num === num) {
+      els.hex[i]?.classList.add("lit");
+      els.token[i]?.classList.add("lit");
+    }
+  });
+}
+
+export function highlightPlayer(p) {
+  clearSpotlight();
+  if (p === null || p === undefined || !S) return;
+  hlPlayer = p;
+  const b = $("#board");
+  b.classList.add("hl-player");
+  for (const [e, el] of Object.entries(els.trailEls || {})) {
+    if (S.e_owner[Number(e)] === p) el.classList.add("lit");
+  }
+  for (const [v, el] of Object.entries(els.pieceEls || {})) {
+    if (S.v_owner[Number(v)] === p) el.classList.add("lit");
+  }
+}
+
+export function previewBuild(mode) {
+  clearSpotlight();
+  if (!mode || G.mode || !els.targets) return;
+  const b = $("#board");
+  const matches = mode === "trail"
+    ? [...els.targets.querySelectorAll(".e-target")]
+    : [...els.targets.querySelectorAll(`.v-target.k-${mode}`)];
+  if (!matches.length) return;
+  b.classList.add("hl-build");
+  for (const el of matches) el.classList.add("lit");
+}
 
 // ------------------------------------------------------------------ board input
 export function onBoardClick(ev) {

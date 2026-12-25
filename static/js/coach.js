@@ -1,7 +1,7 @@
 // The coach panel: move reviews, hints, evaluation.
 
 import { act, apply } from "./app.js";
-import { clearGlow, glowFor } from "./board.js";
+import { clearGlow, glowCompare, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
 import { openModal, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
@@ -43,7 +43,29 @@ export function renderEvalBar(rows = null) {
 
 // the coach panel answers one decision; it closes once the game moves on
 export const decisionKey = () => `${S.gid}|${S.turn}|${S.phase}|${S.actor}|${S.ev_total}`;
-export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; clearGlow(); }
+let pinnedRev = null;
+export function clearPinnedReview() {
+  const had = !!pinnedRev;
+  pinnedRev = null;
+  for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned");
+  if (had) clearGlow();
+  return had;
+}
+export function pinReview(li) {
+  const next = pinnedRev === li ? null : li;
+  for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned");
+  pinnedRev = next;
+  if (pinnedRev) pinnedRev.classList.add("pinned");
+  restoreReviewGlow();
+}
+export function restoreReviewGlow() {
+  clearGlow();
+  if (pinnedRev && !pinnedRev.isConnected) pinnedRev = null;
+  if (pinnedRev) {
+    glowCompare(pinnedRev.dataset.b ? JSON.parse(pinnedRev.dataset.b) : null, pinnedRev.dataset.a ? JSON.parse(pinnedRev.dataset.a) : null);
+  }
+}
+export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; pinnedRev = null; for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned"); clearGlow(); }
 
 // ------------------------------------------------------------------ coach
 export function newReviews() {
@@ -51,7 +73,17 @@ export function newReviews() {
   if (revs.length < G.reviewsSeen) G.reviewsSeen = revs.length;
   // only real slips get a toast; best and good moves are listed in the coach panel
   for (const r of openModal() ? [] : scored(revs.slice(G.reviewsSeen)).filter((x) => x.delta >= 0.2)) {
-    toast(`${symbol(r.verdict)} ${r.verdict}  −${r.delta.toFixed(2)}`, `You: ${short(r.label)}\nBetter: ${short(r.best)}`, VERDICT_COLORS[r.verdict], 7000);
+    toast(
+      `${symbol(r.verdict)} ${r.verdict}  −${r.delta.toFixed(2)}`,
+      `You: ${short(r.label)}\nBetter: ${short(r.best)}`,
+      VERDICT_COLORS[r.verdict],
+      7000,
+      () => {
+        setStudy(true, "coach");
+        clearGlow();
+        glowCompare(r.best_action || null, r.action || null);
+      },
+    );
   }
   G.reviewsSeen = revs.length;
 }
@@ -62,6 +94,7 @@ export function renderReviews() {
   const key = revs.length + ":" + (revs.at(-1)?.delta ?? "") + ":" + S.review_on;
   if (ol.dataset.sig === key) return;
   ol.dataset.sig = key;
+  clearPinnedReview();
   $("#btn-review").disabled = !revs.length;
   const real = scored(revs);
   const lbl = $("#study-label");
@@ -84,10 +117,12 @@ export function renderReviews() {
 }
 
 export function reviewItem(r) {
-  return `<li class="rev v-${r.verdict}" ${r.action ? `data-a='${JSON.stringify(r.action)}'` : ""} ${r.best_action ? `data-b='${JSON.stringify(r.best_action)}'` : ""}>
-    <span class="vd vd-${r.verdict}" title="${r.verdict}">${symbol(r.verdict)}</span>
+  return `<li class="rev v-${r.verdict}" tabindex="0" title="Hover or click to compare on the board" ${r.action ? `data-a='${JSON.stringify(r.action)}'` : ""} ${r.best_action ? `data-b='${JSON.stringify(r.best_action)}'` : ""}>
+    <div class="rev-top">
+      <span class="vd-pill vd-${r.verdict}">${symbol(r.verdict)} ${r.verdict}</span>
+      <span class="loss-n">${r.delta >= 0.05 ? "−" + r.delta.toFixed(2) : "+0.00"}</span>
+    </div>
     <span class="rev-move">${esc(short(r.label))}</span>
-    <span class="loss-n">${r.delta >= 0.05 ? "−" + r.delta.toFixed(2) : ""}</span>
     ${r.delta >= 0.05 ? `<span class="best-line">${esc(engineLine(r))}</span>` : ""}</li>`;
 }
 

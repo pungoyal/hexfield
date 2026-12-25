@@ -44,7 +44,7 @@ Start locally with `hexfield-web` (or `hexfield-web --port 9000 --no-browser`). 
   * **Wide monitors (`≥1680px`):** Zero-popup three-column cockpit — **Players**, **Your income**, **Bank**, and live **Game Log** in the left rail; full-height island and centered player tray in the middle; permanently live **Trade** (swapping inline to incoming offers, **Discard**, or **Hoard/Windfall** picks) above live **Coach** on the right.
   * **Laptops (`900–1679px`):** Pure Table view with the full island in focus, board-visible side drawers for Trade and offers, and a collapsible **Coach** / **Log** study rail (opens on demand, `H`, or replay) with a position balance bar on the board edge.
   * **Phones (`<900px`):** Fits one screen — compact status bar, collapsible player strip, full-width board, hand counters, builds, and one primary action button; Coach, income, bank, and log sit just below.
-* **Information where you decide.** Left panel tracks pips per resource, numbers collected, bandit blocks, and trade rates. Hovering spots or moving the bandit previews income impact; dialogs show which builds a trade or discard unlocks or loses; **While you waited** summarizes opponent turns. Playable ventures rise in gold with hover/focus/long-press close-ups.
+* **Information where you decide.** Left panel tracks 5-chip player telemetry, pips per resource, numbers collected, bandit blocks, and trade rates. Hovering hand cards, income rows/numbers, player cards, or build buttons cross-highlights the board and hand costs in real time; the status bar and Trade desk offer 1-click build-unlock bank trades and quick-fill offer templates; the dice tray shows inline roll payouts; **While you waited** summarizes opponent turns; and procedural Web Audio tabletop Foley cues (with top-bar mute and bot-speed controls) bring every roll and build to life. Playable ventures rise in gold with hover/focus/long-press close-ups.
 * **Keyboard-first & accessible.** `R` roll, `1/2/3` trail/village/town, `D` venture, `T` focus/open Trade, `E` end turn, `H` hint, `U` undo everywhere, `Shift+M` mute bot offers, `Shift+C` colour-blind **Marks** (safe palette + seat numbers on pieces), `?` help. During spot placement, **Space** reveals ranked spot codes (`A` is best, then home-row letters); **Space** again executes the green-ringed obvious move. Every legal board spot is a focusable button, and animations respect `prefers-reduced-motion`.
 
 ## In the terminal
@@ -214,7 +214,7 @@ static/                 browser client root (index.html, app.css — no build st
 static/art/             22 illustrated WebP terrain tiles, resource cards, and venture plates
 static/js/              ES-module browser client:
                         app · state · board · art · panels · keys · coach · dialogs ·
-                        effects · games · account · text · util · logic (DOM-free)
+                        effects · sound · games · account · text · util · logic (DOM-free)
 tests/                  Rust integration & golden parity tests, tests/fixtures/, tests/js/ Node tests
 tools/                  browser.mjs, e2e.mjs, e2e-accounts.mjs
 ```

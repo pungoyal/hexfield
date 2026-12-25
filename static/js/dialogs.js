@@ -5,9 +5,9 @@ import { openAccount } from "./account.js";
 import { askCoachOffer } from "./coach.js";
 import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
-import { windfallPicks } from "./logic.js";
+import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
 import { G, S, api, myDecision } from "./state.js";
-import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
+import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
 import { $, $$, COSTS, RES, cardArt, delta, esc, icon, onThisComputer, pc, resIcon, save, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ dialogs
@@ -204,13 +204,27 @@ export function renderTrade() {
   trade.give = trade.give.map((n, r) => Math.min(n, S.hand[r]));
   $("#trade-count").textContent = `· ${S.hand.reduce((a, b) => a + b, 0)} cards in hand`;
 
-  $("#bank-trade").innerHTML = `<div class="bt-row bt-head"><span>You give</span><span class="bt-get">You get one <span class="muted">(→ how many you'd then hold)</span></span></div>` + RES.map((r, i) => {
+  // Quick Unlock banner: 1-click bank/dock trade that unlocks the best unaffordable build
+  const qu = $("#quick-unlock");
+  const buildOrder = availableBuildOrder();
+  if (qu) {
+    const best = live && (S.legal.kinds || []).includes("bank")
+      ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, buildOrder) : null;
+    qu.hidden = !best;
+    if (best) {
+      qu.innerHTML = `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`;
+    }
+  }
+
+  const affordRows = [];
+  const unavail = [];
+  RES.forEach((r, i) => {
     const ratio = S.ratios[i];
     const ok = live && S.hand[i] >= ratio;
     let cell = i * 4; // fixed letters per give/get pair, whatever is affordable
     if (!ok) {
-      // can't pay this rate: one compact line instead of a row of dead buttons
-      return `<div class="bt-row off"><div class="bt-give">${resIcon(i)}<b class="bt-have">${S.hand[i]}</b><span class="bt-rate ${ratio < 4 ? "dock" : ""}">${ratio}:1</span></div><span class="bt-need">${live ? `need ${ratio - S.hand[i]} more ${r} to trade at ${ratio}:1` : "trade after you roll, on your turn"}</span></div>`;
+      unavail.push({ r, i, ratio });
+      return;
     }
     const unlocks = (j) => {
       const after = S.hand.map((n, k) => n + (k === j) - (k === i ? ratio : 0));
@@ -219,8 +233,24 @@ export function renderTrade() {
     };
     const gets = RES.map((g, j) => j === i ? `<span class="bt-self" aria-hidden="true">·</span>` :
       `<button class="btn res-btn" data-give="${i}" data-get="${j}" data-key="${BANK_KEYS[cell++]}" ${S.bank[j] > 0 ? "" : "disabled"} title="Give ${ratio} ${r} (${S.hand[i]} → ${S.hand[i] - ratio}), get 1 ${g} (${S.hand[j]} → ${S.hand[j] + 1})${S.bank[j] ? "" : " — bank is out"}" aria-label="Give ${ratio} ${r} for 1 ${g}">${resIcon(j)}<span class="bt-cnt">${S.bank[j] ? `→ ${S.hand[j] + 1}` : "out"}</span>${unlocks(j)}</button>`).join("");
-    return `<div class="bt-row"><div class="bt-give">${resIcon(i)}<b class="bt-have">${S.hand[i]}</b><span class="bt-rate ${ratio < 4 ? "dock" : ""}">${ratio}:1</span><small class="bt-after">→ ${S.hand[i] - ratio}</small></div>${gets}</div>`;
-  }).join("");
+    affordRows.push(`<div class="bt-row"><div class="bt-give">${resIcon(i)}<b class="bt-have">${S.hand[i]}</b><span class="bt-rate ${ratio < 4 ? "dock" : ""}">${ratio}:1</span><small class="bt-after">→ ${S.hand[i] - ratio}</small></div>${gets}</div>`);
+  });
+  const unavailSummary = unavail.length
+    ? `<div class="bt-collapsed">${live
+      ? `<span class="bt-col-lbl">Need more:</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`
+      : `<span class="muted">Bank &amp; dock trades open after you roll on your turn.</span>`}</div>`
+    : "";
+  $("#bank-trade").innerHTML = (affordRows.length
+    ? `<div class="bt-row bt-head"><span>You give</span><span class="bt-get">You get one <span class="muted">(→ held after)</span></span></div>${affordRows.join("")}`
+    : "") + unavailSummary;
+
+  // Quick-fill offer templates for builds you don't yet cover
+  const op = $("#offer-presets");
+  if (op) {
+    const chips = live ? buildOrder.filter((b) => !covers(S.hand, COSTS[b])).map((b) =>
+      `<button class="op-chip" type="button" data-fill-build="${b}" title="Fill missing cards for ${BUILD_NAMES[b]}">For ${BUILD_NAMES[b]}</button>`) : [];
+    op.innerHTML = chips.join("");
+  }
 
   const tile = (side, r) => {
     const n = trade[side][r];
@@ -234,7 +264,7 @@ export function renderTrade() {
   const fmt = (c) => c.map((n, r) => n ? `${n} ${RES[r]}` : "").filter(Boolean).join(" + ");
   const ready = trade.give.some(Boolean) && trade.want.some(Boolean);
   $("#offer-summary").innerHTML = ready ? `<b>${fmt(trade.give)}</b> <span class="muted">for</span> <b>${fmt(trade.want)}</b><div class="th-builds">${buildChanges(S.hand, handPlus(S.hand, trade.want.map((n, r) => n - trade.give[r])))}</div>`
-    : `<span class="muted">${trade.give.some(Boolean) ? "Now pick what you want" : "Click your cards to give, then what you want"}</span>`;
+    : `<span class="muted">${trade.give.some(Boolean) ? "Now pick what you want" : trade.want.some(Boolean) ? "Now pick what you give" : "Click your cards to give, then what you want"}</span>`;
   $("#offer-send").disabled = !live || !ready || G.busy;
   $("#offer-clear").disabled = !trade.give.some(Boolean) && !trade.want.some(Boolean);
 
@@ -265,14 +295,8 @@ export function obviousTrade() {
   const accept = $("#offer-replies [data-q]:not(:disabled):not([data-counter])");
   if (accept) return setObvious(dlg, accept);
   if (!$("#offer-send").disabled && !trade.replies) return setObvious(dlg, $("#offer-send"));
-  let best = null, bestRank = Infinity, bestLeft = -1;
-  for (const b of $$("#bank-trade [data-give]:not(:disabled)")) {
-    const i = Number(b.dataset.give), j = Number(b.dataset.get);
-    const after = S.hand.map((n, k) => n + (k === j) - (k === i ? S.ratios[i] : 0));
-    const rank = BUILD_ORDER.findIndex((k) => !covers(S.hand, COSTS[k]) && covers(after, COSTS[k]));
-    const left = after[i]; // keep the most of what you give
-    if (rank >= 0 && (rank < bestRank || (rank === bestRank && left > bestLeft))) { best = b; bestRank = rank; bestLeft = left; }
-  }
+  const tr = bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder());
+  const best = tr ? $(`#bank-trade [data-give="${tr.give}"][data-get="${tr.get}"]:not(:disabled)`) : null;
   setObvious(dlg, best);
 }
 
@@ -297,6 +321,18 @@ export async function onTradeClick(e) {
   if (bank) {
     await act(["bank", Number(bank.dataset.give), Number(bank.dataset.get)]);
     return renderTrade();
+  }
+  const fill = e.target.closest("[data-fill-build]");
+  if (fill) {
+    const tpl = offerTemplateForBuild(S.hand, COSTS[fill.dataset.fillBuild]);
+    if (tpl) {
+      trade.give = tpl.give;
+      trade.want = tpl.want;
+      trade.replies = null;
+      trade.note = "";
+      renderTrade();
+    }
+    return;
   }
   const pick = e.target.closest("[data-side]");
   if (pick) {
@@ -546,6 +582,32 @@ export function syncNewGame(e) {
     : G.me?.accounts ? "You get a link to send the others. They sign in with a passkey to take their seat."
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."
     : "You get a link to send the others.";
+  // Keep preset cards synced with current form choices
+  const cur = { mode, opp: f.elements.opponents.value, level: f.elements.level.value, dice: f.elements.dice.value, layout: f.elements.layout.value };
+  for (const b of $$("#new-presets .preset")) {
+    const p = b.dataset.preset;
+    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random")
+      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random")
+      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random");
+    b.classList.toggle("on", match);
+    b.setAttribute("aria-pressed", String(match));
+  }
+}
+
+export function applyPreset(name) {
+  const f = $("#form-new");
+  const sets = {
+    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random" },
+    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random" },
+    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", layout: "random" },
+  }[name];
+  if (!sets) return;
+  for (const [k, v] of Object.entries(sets)) {
+    const r = f.querySelector(`[name="${k}"][value="${v}"]`);
+    if (r) r.checked = true;
+  }
+  f.dataset.bots = "chosen";
+  syncNewGame();
 }
 
 export function newGameOptions() {
