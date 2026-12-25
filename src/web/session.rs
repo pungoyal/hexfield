@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -321,7 +321,9 @@ fn replace_player_name_with_you(msg: &str, name: &str) -> String {
 
 /// Render a log line or decision label in second person for `seat`.
 pub fn format_you(names: &[String], msg: &str, seat: usize) -> String {
-    let name = &names[seat];
+    let Some(name) = names.get(seat) else {
+        return msg.to_string();
+    };
     let mut text = if name != "You" && names.iter().filter(|n| n.as_str() == name).count() == 1 {
         replace_player_name_with_you(msg, name)
     } else {
@@ -1284,8 +1286,9 @@ pub struct WebGameInner {
     pub home_dir: PathBuf,
     pub agents: Vec<Option<AIPlayer>>,
     pub tokens: HashMap<String, usize>,
-    pub touched: f64,
+    touched: Arc<AtomicU64>,
     saved_at: f64,
+    dirty: bool,
     serial: u64,
     monotonic_epoch: Instant,
     version_tx: watch::Sender<u64>,
@@ -1310,7 +1313,9 @@ impl WebGameInner {
 
     pub fn bump(&mut self) {
         self.table.version += 1;
-        self.touched = now_unix_f64();
+        self.dirty = true;
+        self.touched
+            .store(now_unix_f64().to_bits(), Ordering::Relaxed);
         self.version_tx.send_replace(self.table.version);
     }
 
@@ -1427,6 +1432,7 @@ impl WebGameInner {
         .is_ok()
         {
             self.saved_at = now;
+            self.dirty = false;
         }
     }
 
@@ -1459,20 +1465,42 @@ impl WebGameInner {
 
     pub fn fill_with_bots(&mut self, level: Option<&str>) {
         let lvl = level.unwrap_or_else(|| self.table.level()).to_string();
-        let mut free: Vec<&str> = AI_NAMES
+        let mut used: HashSet<String> = self
+            .table
+            .s
+            .names
+            .iter()
+            .enumerate()
+            .filter(|(p, _)| !self.table.open.contains(p))
+            .map(|(_, n)| n.clone())
+            .collect();
+        let mut free: Vec<String> = AI_NAMES
             .iter()
             .copied()
-            .filter(|b| !self.table.s.names.iter().any(|n| n == b))
+            .filter(|&b| !used.contains(b))
+            .map(str::to_owned)
             .collect();
         let open_seats: Vec<usize> = self.table.open.iter().copied().collect();
         let mut styles_sorted: Vec<&str> = STYLE_NAMES.to_vec();
         styles_sorted.sort_unstable();
         for seat in open_seats {
-            let bot_name = free.remove(0);
+            let bot_name = if !free.is_empty() {
+                free.remove(0)
+            } else {
+                let mut idx = 1usize;
+                loop {
+                    let cand = format!("Bot {idx}");
+                    if !used.contains(&cand) {
+                        break cand;
+                    }
+                    idx += 1;
+                }
+            };
+            used.insert(bot_name.clone());
             let mut rng = PyRandom::from_seed(&self.table.seed.mul_add(13, seat as i64));
             let style = *rng.choice(&styles_sorted);
-            self.table.rec.seats[seat] = Seat::bot(bot_name, &lvl, style);
-            self.table.s.names[seat] = bot_name.to_string();
+            self.table.rec.seats[seat] = Seat::bot(&bot_name, &lvl, style);
+            self.table.s.names[seat] = bot_name;
             self.agents[seat] = Self::make_agent(
                 &self.table.s.board,
                 &self.table.seed,
@@ -2323,6 +2351,7 @@ pub struct WebGame {
     pub gid: String,
     pub owner: String,
     inner: Mutex<WebGameInner>,
+    touched: Arc<AtomicU64>,
     version_rx: watch::Receiver<u64>,
     alive: Arc<AtomicBool>,
     pending: Arc<PendingTracker>,
@@ -2425,6 +2454,9 @@ impl WebGame {
     ) -> Result<Arc<Self>, IllegalAction> {
         let gid = gid.unwrap_or_else(store::new_id);
         let mut table = TableCore::new(rec, gid.clone(), true).map_err(IllegalAction::new)?;
+        if table.humans.is_empty() {
+            return Err(IllegalAction::new("a game needs at least one human player"));
+        }
         for h in &table.humans {
             table.review_on.insert(*h, review);
         }
@@ -2437,6 +2469,7 @@ impl WebGame {
         let (review_tx, review_rx) = mpsc::channel::<Option<ReviewJob>>();
         let alive = Arc::new(AtomicBool::new(true));
         let pending = Arc::new(PendingTracker::new());
+        let touched = Arc::new(AtomicU64::new(now_unix_f64().to_bits()));
         let board_for_worker = Arc::clone(&table.s.board);
         let seed_for_worker = table.seed.clone();
 
@@ -2447,8 +2480,9 @@ impl WebGame {
             home_dir,
             agents,
             tokens: HashMap::new(),
-            touched: now_unix_f64(),
+            touched: Arc::clone(&touched),
             saved_at: 0.0,
+            dirty: false,
             serial: 0,
             monotonic_epoch: Instant::now(),
             version_tx,
@@ -2473,6 +2507,7 @@ impl WebGame {
             gid,
             owner,
             inner: Mutex::new(inner),
+            touched,
             version_rx,
             alive: Arc::clone(&alive),
             pending: Arc::clone(&pending),
@@ -2523,19 +2558,21 @@ impl WebGame {
     }
 
     pub fn touched(&self) -> f64 {
-        self.lock().touched
+        f64::from_bits(self.touched.load(Ordering::Relaxed))
     }
 
     pub fn close(&self) {
         let was_alive = self.alive.swap(false, Ordering::AcqRel);
         let mut guard = self.lock();
-        if was_alive {
+        if was_alive || guard.dirty {
             guard.save(true);
+        }
+        if was_alive {
             // Wake any open long-polls cleanly.
             let v = guard.table.version;
             guard.version_tx.send_replace(v);
+            let _ = guard.review_tx.send(None);
         }
-        let _ = guard.review_tx.send(None);
     }
 
     /// Wait asynchronously until `version != self.version` (or timeout / close).
@@ -2569,6 +2606,9 @@ fn restore_inner(
     let entries = inner.table.rec.entries.clone();
     for (i, entry) in entries.iter().enumerate() {
         if let Entry::Mark { seat, label, extra } = entry {
+            if *seat >= inner.table.s.n {
+                return Err(IllegalAction::new("mark seat out of range"));
+            }
             let offer = extra.as_ref().and_then(TradeOfferState::from_json);
             inner.serial += 1;
             inner.table.history.push(UndoPoint {
@@ -2807,7 +2847,7 @@ impl ReplayMark {
 
 pub struct ReplayInner {
     pub table: TableCore,
-    pub touched: f64,
+    touched: Arc<AtomicU64>,
     pub total: usize,
     pub k: usize,
     cuts: Vec<usize>,
@@ -2819,7 +2859,7 @@ pub struct ReplayInner {
 impl ReplayInner {
     const EVERY: usize = 40;
 
-    fn new(gid: String, rec: Record) -> Result<Self, String> {
+    fn new(gid: String, rec: Record, touched: Arc<AtomicU64>) -> Result<Self, String> {
         let entries = rec.entries.clone();
         let mut cuts = Vec::new();
         let mut i = 0usize;
@@ -2866,7 +2906,7 @@ impl ReplayInner {
         let table = TableCore::new(rec, gid, false)?;
         let mut inner = Self {
             table,
-            touched: now_unix_f64(),
+            touched,
             total,
             k: 0,
             cuts,
@@ -2907,7 +2947,8 @@ impl ReplayInner {
             }
         }
         self.k = k;
-        self.touched = now_unix_f64();
+        self.touched
+            .store(now_unix_f64().to_bits(), Ordering::Relaxed);
         k
     }
 
@@ -2988,6 +3029,7 @@ impl ReplayInner {
 pub struct Replay {
     pub gid: String,
     inner: Mutex<ReplayInner>,
+    touched: Arc<AtomicU64>,
 }
 
 impl Replay {
@@ -2997,11 +3039,17 @@ impl Replay {
     }
 
     pub fn from_record(gid: String, rec: Record) -> Result<Arc<Self>, String> {
-        let inner = ReplayInner::new(gid.clone(), rec)?;
+        let touched = Arc::new(AtomicU64::new(now_unix_f64().to_bits()));
+        let inner = ReplayInner::new(gid.clone(), rec, Arc::clone(&touched))?;
         Ok(Arc::new(Self {
             gid,
             inner: Mutex::new(inner),
+            touched,
         }))
+    }
+
+    pub fn touched(&self) -> f64 {
+        f64::from_bits(self.touched.load(Ordering::Relaxed))
     }
 
     pub fn lock(&self) -> MutexGuard<'_, ReplayInner> {

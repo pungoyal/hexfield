@@ -374,7 +374,7 @@ export function renderLobby() {
     <ul class="seat-list">${S.players.map((p, i) => `<li><span class="dot" style="background:${pc(i)}"></span>${p.open ? `<i class="muted">open seat…</i>` : esc(p.name)}${p.bot ? ` <span class="p-tag">bot</span>` : i === S.human ? ` <span class="p-tag">you</span>` : ""}</li>`).join("")}</ul>
     <p class="muted">Send the others this link:</p>
     <div class="invite"><input readonly value="${esc(link)}" aria-label="Invite link" id="invite-link"><button class="btn" id="invite-copy">Copy</button></div>
-    ${reach ? `<p class="muted warn-note">Other devices can't reach this address. Stop the server and start it with <code>python3 -m hexfield.web --lan</code>.</p>` : ""}
+    ${reach ? `<p class="muted warn-note">Other devices can't reach this address. Stop the server and start it with <code>hexfield-web --lan</code>.</p>` : ""}
     ${host ? `<div class="dlg-actions"><button class="btn primary" id="lobby-start" title="Bots take the seats nobody has joined">Start now with bots in the open seats</button></div>` : `<p class="muted">The game starts when every seat is taken.</p>`}`);
 }
 

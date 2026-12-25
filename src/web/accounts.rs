@@ -351,8 +351,8 @@ impl Accounts {
     }
 
     /// Record a sign-in atomically. Returns `false` when `sign_count` did not advance
-    /// (a cloned passkey). A `sign_count` of `0` is always allowed for authenticators
-    /// that do not maintain a counter.
+    /// (a cloned passkey). A `sign_count` of `0` is allowed only when the stored counter
+    /// is also `0` (for authenticators that do not maintain a counter).
     pub fn used(&self, cred_id: &[u8], sign_count: u32) -> Result<bool, AccountError> {
         self.used_at(cred_id, sign_count, now_unix_secs())
     }
@@ -367,7 +367,7 @@ impl Accounts {
         let conn = self.lock_db();
         let count = i64::from(sign_count);
         let changed = conn.execute(
-            "update passkeys set sign_count = ?1, used = ?2 where id = ?3 and (?4 = 0 or sign_count < ?5)",
+            "update passkeys set sign_count = ?1, used = ?2 where id = ?3 and ((sign_count = 0 and ?4 = 0) or sign_count < ?5)",
             params![count, now_secs, cred_id, count, count],
         )?;
         Ok(changed == 1)

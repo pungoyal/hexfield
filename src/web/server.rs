@@ -247,11 +247,13 @@ pub struct App {
     pub persist: bool,
     pub home_dir: PathBuf,
     pub static_dir: PathBuf,
+    static_root: Option<PathBuf>,
     pub verbose: bool,
     pub lan: RwLock<Option<String>>,
     pub host_key_hash: RwLock<Option<String>>,
     pub hosts: RwLock<HashSet<String>>,
     pub behind_proxy: AtomicBool,
+    closing: AtomicBool,
     pub accounts: Option<Arc<Accounts>>,
     pub challenges: ChallengeStore,
     sessions: Mutex<SessionPool>,
@@ -290,16 +292,19 @@ impl App {
             .map(|k| sha256_hex(k.as_bytes()));
 
         let static_dir = config.static_dir.unwrap_or_else(discover_static_dir);
+        let static_root = std::fs::canonicalize(&static_dir).ok();
 
         Ok(Self {
             persist: config.persist,
             home_dir: config.home_dir,
             static_dir,
+            static_root,
             verbose: config.verbose,
             lan: RwLock::new(config.lan),
             host_key_hash: RwLock::new(host_key_hash),
             hosts: RwLock::new(hosts),
             behind_proxy: AtomicBool::new(config.behind_proxy),
+            closing: AtomicBool::new(false),
             accounts,
             challenges: ChallengeStore::new(),
             sessions: Mutex::new(SessionPool {
@@ -724,7 +729,7 @@ impl App {
             let mut items: Vec<(f64, (String, String))> = pool
                 .replays
                 .iter()
-                .map(|(k, v)| (v.lock().touched, k.clone()))
+                .map(|(k, v)| (v.touched(), k.clone()))
                 .collect();
             items.sort_by(|a, b| a.0.total_cmp(&b.0));
             let drop_n = items.len().saturating_sub(8);
@@ -762,8 +767,9 @@ impl App {
         store::delete_owner_in(&self.home_dir, owner);
     }
 
-    /// Graceful shutdown: save and close every live game.
+    /// Graceful shutdown: save and close every live game (idempotent).
     pub fn close(&self) {
+        self.closing.store(true, Ordering::Release);
         let live: Vec<Arc<WebGame>> = self.lock_sessions().games.values().cloned().collect();
         for g in live {
             g.close();
@@ -772,6 +778,10 @@ impl App {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
     }
 
     fn is_known_host(&self, name: &str) -> bool {
@@ -852,10 +862,6 @@ impl JsonBody {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.is_empty() {
             return Ok(Self::empty());
-        }
-        let val: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        if !val.is_object() {
-            return Err("body must be a JSON object".to_string());
         }
         let fields: BTreeMap<String, Box<RawValue>> =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
@@ -1158,26 +1164,36 @@ struct ReqCtx {
     client: String,
     raw_host: String,
     host: String,
+    malformed_host: bool,
     https: bool,
     account: Option<SessionUser>,
 }
 
 impl ReqCtx {
-    fn new(app: Arc<App>, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
+    async fn new(app: Arc<App>, method: Method, peer: IpAddr, headers: HeaderMap) -> Self {
         let proxied = has_proxy_headers(&headers);
         let behind_proxy = app.behind_proxy();
         let remote = remote_addr(peer, &headers, behind_proxy);
         let client = client_key(peer, &headers, behind_proxy);
+        let malformed_host = headers.get("host").is_some_and(|v| v.to_str().is_err());
         let raw_host = header_str(&headers, "host")
             .unwrap_or("")
             .trim()
             .to_string();
         let host = host_name(&raw_host);
         let https = is_https(&headers);
-        let account = app.accounts.as_ref().and_then(|acc| {
-            let token = cookie_value(&headers, SESSION)?;
-            acc.user(token).ok().flatten()
-        });
+        let account = if let Some(acc) = app.accounts.as_ref().map(Arc::clone)
+            && let Some(token) = cookie_value(&headers, SESSION)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+        {
+            tokio::task::spawn_blocking(move || acc.user(&token).ok().flatten())
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         Self {
             app,
             method,
@@ -1188,6 +1204,7 @@ impl ReqCtx {
             client,
             raw_host,
             host,
+            malformed_host,
             https,
             account,
         }
@@ -1231,7 +1248,7 @@ impl ReqCtx {
         format!(
             "{}://{}",
             if self.https { "https" } else { "http" },
-            self.raw_host
+            self.raw_host.to_ascii_lowercase()
         )
     }
 }
@@ -1307,6 +1324,15 @@ fn send_error(
     )
 }
 
+fn blocking_join_error(method: &Method, local: bool, err: tokio::task::JoinError) -> Response {
+    let msg = if local {
+        format!("JoinError: {err}")
+    } else {
+        "internal error".to_string()
+    };
+    send_error(method, StatusCode::INTERNAL_SERVER_ERROR, msg, &[])
+}
+
 // ------------------------------------------------------------------ Static assets
 
 fn guess_mime(path: &Path) -> (&'static str, bool) {
@@ -1332,7 +1358,11 @@ fn guess_mime(path: &Path) -> (&'static str, bool) {
     }
 }
 
-fn resolve_static_path(static_dir: &Path, url_path: &str) -> Option<PathBuf> {
+fn resolve_static_path(
+    static_root: Option<&Path>,
+    static_dir: &Path,
+    url_path: &str,
+) -> Option<PathBuf> {
     let raw_rel = if url_path.is_empty() || url_path == "/" {
         "index.html".to_string()
     } else {
@@ -1355,9 +1385,16 @@ fn resolve_static_path(static_dir: &Path, url_path: &str) -> Option<PathBuf> {
         clean.push("index.html");
     }
 
-    let root = std::fs::canonicalize(static_dir).ok()?;
+    let owned_root;
+    let root = match static_root {
+        Some(r) => r,
+        None => {
+            owned_root = std::fs::canonicalize(static_dir).ok()?;
+            &owned_root
+        }
+    };
     let full = std::fs::canonicalize(root.join(&clean)).ok()?;
-    if !full.starts_with(&root) || !full.is_file() {
+    if !full.starts_with(root) || !full.is_file() {
         return None;
     }
     Some(full)
@@ -1422,7 +1459,11 @@ fn load_static(app: &App, full: &Path) -> io::Result<CachedStatic> {
 }
 
 fn serve_static(ctx: &ReqCtx, url_path: &str) -> Response {
-    let Some(full) = resolve_static_path(&ctx.app.static_dir, url_path) else {
+    let Some(full) = resolve_static_path(
+        ctx.app.static_root.as_deref(),
+        &ctx.app.static_dir,
+        url_path,
+    ) else {
         return send_error(&ctx.method, StatusCode::NOT_FOUND, "not found", &[]);
     };
     let Ok(asset) = load_static(&ctx.app, &full) else {
@@ -1474,14 +1515,21 @@ fn serve_static(ctx: &ReqCtx, url_path: &str) -> Response {
 // ------------------------------------------------------------------ Request guard & body reading
 
 fn check_guard(ctx: &ReqCtx) -> Option<Response> {
-    if !ctx.host.is_empty() && !ctx.app.is_known_host(&ctx.host) {
+    if ctx.malformed_host
+        || (!ctx.raw_host.is_empty() && (ctx.host.is_empty() || !ctx.app.is_known_host(&ctx.host)))
+    {
+        let shown = if ctx.host.is_empty() {
+            &ctx.raw_host
+        } else {
+            &ctx.host
+        };
         return Some(send_error(
             &ctx.method,
             StatusCode::FORBIDDEN,
             format!(
                 "this server doesn't answer to {}: start it with --allow-host {}",
-                py_repr(&ctx.host),
-                ctx.host
+                py_repr(shown),
+                shown
             ),
             &[],
         ));
@@ -2169,7 +2217,14 @@ fn handle_host_routes(
             };
 
             let guard = g.lock();
-            let seat = guard.table.humans[0];
+            let Some(&seat) = guard.table.humans.first() else {
+                return send_error(
+                    &ctx.method,
+                    StatusCode::BAD_REQUEST,
+                    "this game has no human players",
+                    &[],
+                );
+            };
             let mine: &[usize] = if guard.table.mode == "online" && route == "resume" {
                 &guard.table.humans[..1]
             } else {
@@ -2278,72 +2333,79 @@ async fn handle_api(
         };
         if route != "new" {
             let route_owned = route;
+            let method_for_err = ctx.method.clone();
+            let local_for_err = ctx.local();
             return tokio::task::spawn_blocking(move || {
                 handle_host_routes(&ctx, &route_owned, &query, &body, &owner_str)
             })
             .await
-            .unwrap_or_else(|_| {
-                send_error(
-                    &Method::GET,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal error",
-                    &[],
-                )
-            });
+            .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
         }
     }
 
     let post = ctx.method == Method::POST;
     if route == "new" && post {
-        let app = Arc::clone(&ctx.app);
+        let method_for_err = ctx.method.clone();
+        let local_for_err = ctx.local();
         let owner_str = owner.clone().unwrap_or_default();
         let forced_name = if !ctx.local() {
             ctx.account.as_ref().map(|u| u.name.clone())
         } else {
             None
         };
-        let res = tokio::task::spawn_blocking(move || {
-            app.new_game(&body, &owner_str, forced_name.as_deref())
+        return tokio::task::spawn_blocking(move || {
+            match ctx.app.new_game(&body, &owner_str, forced_name.as_deref()) {
+                Ok(g) => {
+                    let guard = g.lock();
+                    let Some(&seat) = guard.table.humans.first() else {
+                        return send_error(
+                            &ctx.method,
+                            StatusCode::BAD_REQUEST,
+                            "this game has no human players",
+                            &[],
+                        );
+                    };
+                    let mine: &[usize] = if guard.table.mode == "online" {
+                        &guard.table.humans[..1]
+                    } else {
+                        &guard.table.humans
+                    };
+                    let mut out = guard.view(Some(seat), since_raw, false);
+                    if let Some(obj) = out.as_object_mut() {
+                        obj.insert("board".to_string(), guard.table.geometry.clone());
+                        obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
+                        if let Some(lan) = ctx.app.lan() {
+                            obj.insert("lan".to_string(), Value::String(lan));
+                        }
+                        obj.insert(
+                            "own".to_string(),
+                            Value::Bool(owner.as_deref() == Some(g.owner.as_str())),
+                        );
+                    }
+                    send_json(&ctx.method, StatusCode::OK, &out, &[])
+                }
+                Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+            }
         })
         .await
-        .expect("spawn_blocking new_game");
-        return match res {
-            Ok(g) => {
-                let guard = g.lock();
-                let seat = guard.table.humans[0];
-                let mine: &[usize] = if guard.table.mode == "online" {
-                    &guard.table.humans[..1]
-                } else {
-                    &guard.table.humans
-                };
-                let mut out = guard.view(Some(seat), since_raw, false);
-                if let Some(obj) = out.as_object_mut() {
-                    obj.insert("board".to_string(), guard.table.geometry.clone());
-                    obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
-                    if let Some(lan) = ctx.app.lan() {
-                        obj.insert("lan".to_string(), Value::String(lan));
-                    }
-                    obj.insert(
-                        "own".to_string(),
-                        Value::Bool(owner.as_deref() == Some(g.owner.as_str())),
-                    );
-                }
-                send_json(&ctx.method, StatusCode::OK, &out, &[])
-            }
-            Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
-        };
+        .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
     }
 
     let gid = query_first(&query, "g").map(str::to_owned);
     let app = Arc::clone(&ctx.app);
     let owner_clone = owner.clone();
-    let Some(game) =
-        tokio::task::spawn_blocking(move || app.get(gid.as_deref(), owner_clone.as_deref()))
+    let method_for_err = ctx.method.clone();
+    let local_for_err = ctx.local();
+    let game =
+        match tokio::task::spawn_blocking(move || app.get(gid.as_deref(), owner_clone.as_deref()))
             .await
-            .expect("spawn_blocking get")
-    else {
-        return send_json(&ctx.method, StatusCode::OK, &json!({ "nogame": true }), &[]);
-    };
+        {
+            Ok(Some(g)) => g,
+            Ok(None) => {
+                return send_json(&ctx.method, StatusCode::OK, &json!({ "nogame": true }), &[]);
+            }
+            Err(e) => return blocking_join_error(&method_for_err, local_for_err, e),
+        };
 
     // Long poll: wait asynchronously until version moves past `v` (25s timeout).
     if route == "wait" {
@@ -2367,13 +2429,11 @@ async fn handle_api(
                 &[("retry-after".to_string(), "2".to_string())],
             );
         };
-        if v >= 0 {
+        if v >= 0 && !ctx.app.is_closing() {
             game.wait(v as u64, WAIT_TIMEOUT).await;
         }
     }
 
-    let method_for_err = ctx.method.clone();
-    let local_for_err = ctx.local();
     tokio::task::spawn_blocking(move || {
         execute_game_route(
             &ctx,
@@ -2386,14 +2446,7 @@ async fn handle_api(
         )
     })
     .await
-    .unwrap_or_else(|e| {
-        let msg = if local_for_err {
-            format!("JoinError: {e}")
-        } else {
-            "internal error".to_string()
-        };
-        send_error(&method_for_err, StatusCode::INTERNAL_SERVER_ERROR, msg, &[])
-    })
+    .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e))
 }
 
 fn execute_game_route(
@@ -2452,7 +2505,17 @@ fn execute_game_route(
                 if owner != Some(g.owner.as_str()) || guard.table.mode == "online" {
                     return send_json(&ctx.method, StatusCode::OK, &guard.lobby(), &[]);
                 }
-                guard.table.humans[0]
+                match guard.table.humans.first().copied() {
+                    Some(h) => h,
+                    None => {
+                        return send_error(
+                            &ctx.method,
+                            StatusCode::BAD_REQUEST,
+                            "this game has no human players",
+                            &[],
+                        );
+                    }
+                }
             }
         };
 
@@ -2506,7 +2569,7 @@ fn execute_game_route(
                 }
             }
             "start" if post => {
-                if seat != guard.table.humans[0] {
+                if guard.table.humans.first().copied() != Some(seat) {
                     return send_error(
                         &ctx.method,
                         StatusCode::FORBIDDEN,
@@ -2590,7 +2653,7 @@ async fn handle_request(
     };
 
     let verbose = app.verbose;
-    let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers);
+    let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers).await;
     let remote_for_log = ctx.remote.clone();
     let method_for_log = ctx.method.clone();
 
@@ -2653,7 +2716,15 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
             return handle_host_login(&ctx, &parsed);
         }
         if ACCOUNT_ROUTES.contains(&route) {
-            return handle_auth(&ctx, route, &parsed);
+            if route == "me" {
+                return handle_me(&ctx);
+            }
+            let route_owned = route.to_string();
+            let method_for_err = ctx.method.clone();
+            let local_for_err = ctx.local();
+            return tokio::task::spawn_blocking(move || handle_auth(&ctx, &route_owned, &parsed))
+                .await
+                .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
         }
         return handle_api(ctx, route.to_string(), query, parsed).await;
     }
@@ -2673,12 +2744,25 @@ async fn dispatch_request(ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Res
         }
         let empty = JsonBody::empty();
         if ACCOUNT_ROUTES.contains(&route) {
-            return handle_auth(&ctx, route, &empty);
+            if route == "me" {
+                return handle_me(&ctx);
+            }
+            let route_owned = route.to_string();
+            let method_for_err = ctx.method.clone();
+            let local_for_err = ctx.local();
+            return tokio::task::spawn_blocking(move || handle_auth(&ctx, &route_owned, &empty))
+                .await
+                .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
         }
         return handle_api(ctx, route.to_string(), query, empty).await;
     }
 
-    serve_static(&ctx, path)
+    let path_owned = path.to_string();
+    let method_for_err = ctx.method.clone();
+    let local_for_err = ctx.local();
+    tokio::task::spawn_blocking(move || serve_static(&ctx, &path_owned))
+        .await
+        .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e))
 }
 
 /// Build the Axum router backed by `app`.
@@ -2755,12 +2839,38 @@ impl AsyncWrite for IdleTimeoutStream {
                 }
                 Poll::Ready(Ok(n))
             }
-            other => other,
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => {
+                if self.idle.as_mut().poll(cx).is_ready() {
+                    Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "connection idle timeout",
+                    )))
+                } else {
+                    Poll::Pending
+                }
+            }
         }
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        match Pin::new(&mut self.inner).poll_flush(cx) {
+            Poll::Ready(Ok(())) => {
+                self.reset_timer();
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => {
+                if self.idle.as_mut().poll(cx).is_ready() {
+                    Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "connection idle timeout",
+                    )))
+                } else {
+                    Poll::Pending
+                }
+            }
+        }
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -2843,10 +2953,20 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let capped = CappedListener::new(listener);
+    let app_on_shutdown = Arc::clone(&app);
+    let app_after_drain = Arc::clone(&app);
     let make_svc = router(app).into_make_service_with_connect_info::<PeerAddr>();
-    axum::serve(capped, make_svc)
-        .with_graceful_shutdown(shutdown)
-        .await
+    let res = axum::serve(capped, make_svc)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            // Wake active /api/wait long-polls immediately so graceful drain finishes well within
+            // container stop_grace_period instead of waiting for WAIT_TIMEOUT.
+            let _ = tokio::task::spawn_blocking(move || app_on_shutdown.close()).await;
+        })
+        .await;
+    // Flush any final mutations from requests that completed during drain (idempotent).
+    let _ = tokio::task::spawn_blocking(move || app_after_drain.close()).await;
+    res
 }
 
 /// Wait for SIGINT (Ctrl+C) or SIGTERM (on Unix).

@@ -1,4 +1,4 @@
-// Hexfield — browser client. Talks to hexfield/web/server.py; no dependencies.
+// Hexfield — browser client. Talks to src/web/server.rs; no dependencies.
 // This module drives the game: boot, applying server views, the bot loop, wiring.
 
 import { loadMe, openAccount, wireAccount } from "./account.js";

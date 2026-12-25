@@ -597,16 +597,22 @@ fn test_sign_count_must_advance_unless_zero() {
 
     acc.create(&"a".repeat(32), "Ada", b"counted", &key, 5)
         .unwrap();
+    assert!(!acc.used(b"counted", 0).unwrap());
     assert!(!acc.used(b"counted", 5).unwrap());
     assert!(!acc.used(b"counted", 4).unwrap());
     assert!(acc.used(b"counted", 6).unwrap());
+    assert!(!acc.used(b"counted", 0).unwrap());
     assert!(!acc.used(b"counted", 6).unwrap());
     assert!(acc.used(b"counted", 7).unwrap());
+    assert!(!acc.used(b"counted", 0).unwrap());
 
     acc.create(&"b".repeat(32), "Bo", b"uncounted", &key, 0)
         .unwrap();
     assert!(acc.used(b"uncounted", 0).unwrap());
     assert!(acc.used(b"uncounted", 0).unwrap());
+    // Once a counter becomes non-zero, rollback to 0 is rejected.
+    assert!(acc.used(b"uncounted", 1).unwrap());
+    assert!(!acc.used(b"uncounted", 0).unwrap());
 
     assert!(!acc.used(b"missing", 1).unwrap());
     acc.close().unwrap();
