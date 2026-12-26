@@ -1,16 +1,42 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:best-practices", "customManagers:githubActionsVersions"],
+  "timezone": "Asia/Kolkata",
   "schedule": ["before 6am on monday"],
   "osvVulnerabilityAlerts": true,
-  "lockFileMaintenance": { "automerge": true },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true
+  },
   "packageRules": [
-    { "matchPackageNames": ["*"], "minimumReleaseAge": "7 days" },
-    { "matchDatasources": ["docker"], "minimumReleaseAge": null },
-    { "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
-      "groupName": "everything short of a major", "automerge": true },
-    { "matchCurrentVersion": "/^0\\./", "matchUpdateTypes": ["minor"],
-      "groupName": null, "automerge": false },
-    { "matchDepNames": ["node"], "matchUpdateTypes": ["major"], "groupName": "node" }
+    {
+      "description": "A release is a week old before it is proposed.",
+      "matchPackageNames": ["*"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Pins and Docker digests carry no release timestamp in Renovate, so an age check leaves stability-days pending forever.",
+      "matchUpdateTypes": ["pin", "pinDigest", "digest"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "A Node major moves as one PR.",
+      "matchDepNames": ["node"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "node"
+    },
+    {
+      "description": "Everything short of a major is one weekly PR that merges itself.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "groupName": "everything short of a major",
+      "automerge": true
+    },
+    {
+      "description": "A 0.x minor can break: its own PR, for a person.",
+      "matchCurrentVersion": "/^0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "automerge": false
+    }
   ]
 }
