@@ -242,4 +242,4 @@ jobs:
           echo "Deployed \`$APP_IMAGE\` to https://${{ vars.HEXFIELD_DOMAIN }}" >> "$GITHUB_STEP_SUMMARY"
       # Only after a good deploy: a failed one rolls back to the last good image.
       - name: Remove older images
-        run: ssh server "docker image ls --filter dangling=false --format '{{.Repository}}:{{.Tag}}' ghcr.io/${{ github.repository }} | grep -vxF '$APP_IMAGE' | xargs -r docker image rm"
+        run: ssh server "docker image prune -af --filter 'label=org.opencontainers.image.source=https://github.com/${{ github.repository }}'"
