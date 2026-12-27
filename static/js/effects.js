@@ -10,6 +10,7 @@ import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./u
 // ------------------------------------------------------------------ effects
 export function effects(evs) {
   let playedRoll = false, playedGain = false, playedBuild = null, playedTrade = false, playedVenture = false, playedBandit = false, playedAward = false, playedWin = false;
+  let celebrateKind = null;
   for (const e of evs) {
     if (e.kind === "roll" && S.last_roll) {
       const total = S.last_roll[2];
@@ -40,21 +41,36 @@ export function effects(evs) {
       }
       if (e.kind === "discard") playedBandit = true;
     }
-    if (e.kind === "build") playedBuild = /town/.test(e.msg) ? "town" : playedBuild || "build";
+    if (e.kind === "build") {
+      playedBuild = /town/.test(e.msg) ? "town" : playedBuild || "build";
+      if (e.p === S.human && /village|town/.test(e.msg)) celebrateKind = celebrateKind || "build";
+    }
     if (e.kind === "trade") playedTrade = true;
     if (e.kind === "venture") playedVenture = true;
     if (e.kind === "bandit") playedBandit = true;
-    if (e.kind === "win") playedWin = true;
+    if (e.kind === "win") {
+      playedWin = true;
+      if (e.p === S.human) celebrateKind = "win";
+    }
     if (e.kind === "steal" || e.kind === "private_steal") {
       playedBandit = true;
       const tail = e.msg.replace(/\)$/, "").split(" from ").at(-1).toLowerCase();
       const victim = e.victim ?? (tail === "you" ? S.human : S.players.findIndex((pl) => pl.name.toLowerCase() === tail));
       if (victim >= 0) flash($("#players").children[victim], "shake", 450);
     }
-    if (e.kind === "award") { playedAward = true; toast(e.msg, "", pc(e.p ?? 0)); }
-    if (e.kind === "private" && /you drew/.test(e.msg)) toast("Venture", e.msg.replace(/[()]/g, ""), "var(--brass)");
-    if (e.kind === "private_steal") toast("Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
+    if (e.kind === "award") {
+      playedAward = true;
+      if (e.p === S.human) celebrateKind = celebrateKind === "win" ? "win" : "award";
+      toast(e.msg, "", pc(e.p ?? 0));
+    }
+    if (e.kind === "private" && /you drew/.test(e.msg)) {
+      toast(prefs.minimal ? "★ New special card!" : "Venture", e.msg.replace(/[()]/g, ""), "var(--brass)");
+    }
+    if (e.kind === "private_steal") {
+      toast(prefs.minimal ? "Card taken!" : "Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
+    }
   }
+  if (celebrateKind && prefs.minimal) celebrate(celebrateKind);
   if (playedWin) playSound("win");
   else if (playedAward) playSound("award");
   else if (playedRoll) {
@@ -65,6 +81,31 @@ export function effects(evs) {
   else if (playedVenture) playSound("venture");
   else if (playedBandit) playSound("bandit");
   else if (playedGain) playSound("produce");
+}
+
+// Joyful zero-dependency confetti & star bursts for Kid Mode milestones (respects reduced motion)
+const CONFETTI_COLORS = ["#e05336", "#f2b705", "#22a06b", "#2d7dd2", "#a855f7", "#f97316"];
+export function celebrate(kind = "build") {
+  if (calm.matches || document.hidden) return;
+  const count = kind === "win" ? 54 : kind === "award" ? 26 : 14;
+  const layer = document.createElement("div");
+  layer.className = "confetti-layer";
+  layer.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement("span");
+    const star = kind !== "build" && i % 4 === 0;
+    p.className = star ? "confetti star" : "confetti";
+    if (star) p.textContent = "★";
+    const x = kind === "win" ? Math.random() * 100 : 28 + Math.random() * 44;
+    const dx = (Math.random() - 0.5) * (kind === "win" ? 180 : 120);
+    const dy = (kind === "win" ? 68 + Math.random() * 34 : 38 + Math.random() * 28);
+    const dur = (kind === "win" ? 1650 : 1150) + Math.random() * 650;
+    const delay = Math.random() * (kind === "win" ? 420 : 160);
+    p.style.cssText = `left:${x.toFixed(1)}vw;--c:${CONFETTI_COLORS[i % CONFETTI_COLORS.length]};--dx:${dx.toFixed(0)}px;--dy:${dy.toFixed(0)}vh;--rot:${Math.round((Math.random() - 0.5) * 720)}deg;--dur:${dur.toFixed(0)}ms;--delay:${delay.toFixed(0)}ms`;
+    layer.append(p);
+  }
+  document.body.append(layer);
+  setTimeout(() => layer.remove(), kind === "win" ? 2800 : 2000);
 }
 
 // A roll pays out visibly: one card per card collected leaves the hex and lands on the

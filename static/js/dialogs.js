@@ -57,14 +57,19 @@ export function openDiscard() {
   const dlg = $("#dlg-discard");
   if (dlg.open || !S.discard_owed) return;
   const need = S.discard_owed;
-  $("#discard-n").textContent = need;
+  const kid = !!prefs.minimal;
+  $("#discard-title").innerHTML = kid
+    ? `A 7! Pick <span id="discard-n">${need}</span> cards to give back`
+    : `A 7! Discard <span id="discard-n">${need}</span> cards`;
+  const sub = dlg.querySelector("p.muted");
+  if (sub) sub.textContent = kid ? "Tap + on the cards you want to give back to the bank." : "Choose which cards go back to the bank.";
   const box = $("#discard-steppers");
   const rows = [];
   const total = () => rows.reduce((a, r) => a + r.get(), 0);
   const sync = () => {
     rows.forEach((r) => r.refresh());
     $("#discard-ok").disabled = total() !== need;
-    $("#discard-ok").textContent = `Discard ${total()}/${need}`;
+    $("#discard-ok").textContent = `${kid ? "Give back" : "Discard"} ${total()}/${need}`;
     setObvious(dlg, total() === need ? $("#discard-ok") : coachEnabled() ? $("#discard-hint") : null);
     handStrip($("#discard-hand"), rows.map((r) => -r.get()), total() ? "Keeping" : "Your hand");
   };
@@ -98,8 +103,12 @@ export function openBotOffer() {
   const fresh = dlg.dataset.offer !== JSON.stringify([po.from, po.give, po.get]) || !dlg.open;
   dlg.dataset.sig = sig;
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
+  const kid = !!prefs.minimal;
+  $("#bo-title").innerHTML = `<span class="dot" id="bo-dot"></span><span><span id="bo-name"></span> ${kid ? "wants to swap cards!" : "offers a trade"}</span>`;
   $("#bo-name").textContent = S.players[po.from].name;
   $("#bo-dot").style.background = pc(po.from);
+  $("#bo-yes").firstChild.nodeValue = kid ? "Yes, swap!" : "Accept";
+  $("#bo-no").firstChild.nodeValue = kid ? "No thanks" : "Decline";
   const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}" title="${n} ${RES[r]}">${cardArt("card", RES[r])}<span class="n">${n}</span></div>` : "").join("");
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
@@ -117,8 +126,8 @@ export function openBotOffer() {
   }
   $("#bo-note").textContent = po.note || (S.mode === "online" ? "No answer within 30 seconds counts as a decline." : "");
   if (fresh) { counter.on = false; counter.give = po.get.slice(); counter.get = po.give.slice(); }
-  $("#bo-counter-btn").hidden = po.counters_left <= 0;
-  if (po.counters_left <= 0) counter.on = false;
+  $("#bo-counter-btn").hidden = kid || po.counters_left <= 0;
+  if (kid || po.counters_left <= 0) counter.on = false;
   const answer = async (body) => {
     while (G.busy) await sleep(40);
     // a second press while the first answer was in flight: that offer is already answered
@@ -203,10 +212,15 @@ export function openTrade() {
 
 export function renderTrade() {
   const live = myDecision() && S.phase === "main";
+  const kid = !!prefs.minimal;
   // in a shared game the other players' answers arrive one by one
   if (trade.sent && S.my_offer) trade.replies = S.my_offer.replies;
   trade.give = trade.give.map((n, r) => Math.min(n, S.hand[r]));
-  $("#trade-count").textContent = `· ${S.hand.reduce((a, b) => a + b, 0)} cards in hand`;
+  const totalCards = S.hand.reduce((a, b) => a + b, 0);
+  $("#trade-title").firstChild.nodeValue = kid ? "Swap cards " : "Trade ";
+  $("#trade-count").textContent = kid ? `· ${totalCards} ${totalCards === 1 ? "card" : "cards"}` : `· ${totalCards} ${totalCards === 1 ? "card" : "cards"} in hand`;
+  $("#bank-h").innerHTML = kid ? "Swap with the Bank" : `Bank &amp; docks <span class="muted">· one click per trade</span>`;
+  $("#offer-h").textContent = kid ? "Swap with Players" : "Offer to players";
 
   // Quick Unlock banner: 1-click bank/dock trade that unlocks the best unaffordable build
   const qu = $("#quick-unlock");
@@ -216,7 +230,9 @@ export function renderTrade() {
       ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, buildOrder) : null;
     qu.hidden = !best;
     if (best) {
-      qu.innerHTML = `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`;
+      qu.innerHTML = kid
+        ? `<div class="qu-body"><span class="qu-tag">★ Easy swap!</span><span class="qu-txt">Swap ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]} for a <b>${BUILD_NAMES[best.build]}</b>!</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Swap!</button>`
+        : `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`;
     }
   }
 
@@ -241,7 +257,7 @@ export function renderTrade() {
   });
   const unavailSummary = unavail.length
     ? `<div class="bt-collapsed">${live
-      ? `<span class="bt-col-lbl">Need more:</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`
+      ? (kid ? `<span class="bt-col-lbl">Collect 4 of a kind (or use a dock) to swap with the Bank!</span>` : `<span class="bt-col-lbl">Need more:</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`)
       : `<span class="muted">Bank &amp; dock trades open after you roll on your turn.</span>`}</div>`
     : "";
   $("#bank-trade").innerHTML = (affordRows.length
@@ -268,7 +284,7 @@ export function renderTrade() {
   const fmt = (c) => c.map((n, r) => n ? `${n} ${RES[r]}` : "").filter(Boolean).join(" + ");
   const ready = trade.give.some(Boolean) && trade.want.some(Boolean);
   $("#offer-summary").innerHTML = ready ? `<b>${fmt(trade.give)}</b> <span class="muted">for</span> <b>${fmt(trade.want)}</b><div class="th-builds">${buildChanges(S.hand, handPlus(S.hand, trade.want.map((n, r) => n - trade.give[r])))}</div>`
-    : `<span class="muted">${trade.give.some(Boolean) ? "Now pick what you want" : trade.want.some(Boolean) ? "Now pick what you give" : "Click your cards to give, then what you want"}</span>`;
+    : `<span class="muted">${trade.give.some(Boolean) ? (kid ? "Now tap what you want!" : "Now pick what you want") : trade.want.some(Boolean) ? (kid ? "Now tap what you give!" : "Now pick what you give") : (kid ? "Tap cards to give, then tap what you want!" : "Click your cards to give, then what you want")}</span>`;
   $("#offer-send").disabled = !live || !ready || G.busy;
   $("#offer-clear").disabled = !trade.give.some(Boolean) && !trade.want.some(Boolean);
 
@@ -289,7 +305,7 @@ export function renderTrade() {
       ${r.why && !c ? `<span class="why muted">${esc(r.why)}</span>` : ""}${ans}${btn}</div>`;
     }).join("");
   } else {
-    box.innerHTML = `<p class="coach-note">${esc(trade.note || "Every bot answers at once; you pick who to trade with.")}</p>`;
+    box.innerHTML = `<p class="coach-note">${esc(trade.note || (kid ? "Everyone answers at once — pick who to swap with!" : "Every bot answers at once; you pick who to trade with."))}</p>`;
   }
   obviousTrade();
 }
@@ -469,7 +485,7 @@ export function showHelp() {
       ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
       ${k(["⇧C"], "Colour-blind marks: a safer palette and seat numbers on the pieces")}${k(["⇧M"], "No bot offers: bots stop asking you to trade (you can still offer to them)")}${k(["Tab", "↵"], "Every board spot is a button: Tab to it, Enter to build")}
       ${k(["⇧R"], "Turn move reviews on/off")}${k(["⇧B"], "Show/hide bot reasoning")}${k(["⇧F"], "Bot speed")}${k(["⇧O"], "Auto-roll on/off")}
-      ${k(["⇧K"], "Switch coaching on/off")}${k(["⇧X"], "Minimal no-distraction UI (coach off)")}
+      ${k(["⇧K"], "Switch coaching on/off")}${k(["⇧X"], "Kid Mode — simple, friendly tabletop (coach off)")}
       ${k(["⇧Z"], "Full screen tabletop on desktop")}${k(["+", "-", "0"], "Zoom the board in, out, or reset (mouse wheel and drag to pan when zoomed)")}
     </div>
     <h3>In a replay</h3>
@@ -491,9 +507,35 @@ export function showHelp() {
 export function showGameOver() {
   const sm = S.summary;
   if (!sm) return;
-  $("#over-watch").hidden = S.own === false; // a game you were invited to is saved by its host
+  const kid = !!prefs.minimal;
+  $("#over-watch").hidden = kid || S.own === false; // a game you were invited to is saved by its host
+  $("#over-new").firstChild.nodeValue = kid ? "Play again!" : "New game";
   const won = S.winner === S.human;
-  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? "♛ You win!" : `${esc(S.players[S.winner].name)} wins`}</div>`;
+  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? "🏆 You win! 10 ★" : "♛ You win!") : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
+  $("#toasts").replaceChildren(); // news of the last moves would sit on the result
+  if (kid) {
+    const myRow = sm.rows.find((r) => r.p === S.human);
+    const sorted = [...sm.rows].sort((a, b) => b.fame - a.fame);
+    const cheer = won
+      ? "Amazing job! You built the greatest island!"
+      : `Great game! You earned ${myRow?.fame ?? 0} ★ — want to play again?`;
+    const list = sorted.map((r) => {
+      const stars = Array.from({ length: 10 }, (_, k) => `<i class="${k < r.fame ? "on" : ""}">★</i>`).join("");
+      const awards = [r.longest ? "Great Trail" : "", r.patrol ? "Great Patrol" : ""].filter(Boolean)
+        .map((a) => `<span class="badge">${a}</span>`).join("");
+      return `<div class="kid-row ${r.p === S.winner ? "winner" : ""} ${r.p === S.human ? "me" : ""}" style="--pc:${pc(r.p)}">
+        <span class="dot"></span>
+        <div class="kr-main">
+          <div class="kr-top"><b>${esc(S.players[r.p].name)}</b>${awards}</div>
+          <div class="kr-stars" aria-label="${r.fame} of 10 stars">${stars}</div>
+        </div>
+        <span class="kr-score">${r.fame} <small>★</small></span>
+      </div>`;
+    }).join("");
+    $("#over-body").innerHTML = `<p class="kid-cheer">${cheer}</p><div class="kid-over">${list}</div>`;
+    modal($("#dlg-over"));
+    return;
+  }
   // where every point came from
   const pts = (fame, note) => (fame ? `${fame}${note ? `<small class="muted"> ${note}</small>` : ""}` : `<span class="muted">–</span>`);
   const rows = sm.rows.map((r) => `<tr><td><span style="color:${pc(r.p)};font-weight:700">${esc(S.players[r.p].name)}</span></td>
@@ -508,7 +550,6 @@ export function showGameOver() {
       <p class="fame-note muted">${ACCURACY_NOTE}</p>
       ${sm.worst.length ? `<h3>Biggest misses</h3><ul class="misses">${sm.worst.map((w) => `<li><span class="vd vd-${w.verdict}">−${w.delta.toFixed(2)}</span> ${w.turn ? `turn ${w.turn}` : "setup"}: ${esc(plain(w.label))}<br><span class="eng">better: ${esc(human(w.best))}</span></li>`).join("")}</ul>` : ""}`;
   }
-  $("#toasts").replaceChildren(); // news of the last moves would sit on the result
   $("#over-body").innerHTML = `<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${rev}`;
   modal($("#dlg-over"));
 }
@@ -592,12 +633,13 @@ export function syncNewGame(e) {
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."
     : "You get a link to send the others.";
   // Keep preset cards synced with current form choices
-  const cur = { mode, opp: f.elements.opponents.value, level: f.elements.level.value, dice: f.elements.dice.value, layout: f.elements.layout.value };
+  const cur = { mode, opp: f.elements.opponents.value, level: f.elements.level.value, dice: f.elements.dice.value, layout: f.elements.layout.value, exp: f.elements.experience?.value || "full" };
   for (const b of $$("#new-presets .preset")) {
     const p = b.dataset.preset;
-    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random")
-      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random")
-      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random");
+    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.exp !== "minimal")
+      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.exp !== "minimal")
+      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.exp !== "minimal")
+      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.exp === "minimal");
     b.classList.toggle("on", match);
     b.setAttribute("aria-pressed", String(match));
   }
@@ -609,8 +651,10 @@ export function applyPreset(name) {
     classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random" },
     practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random" },
     grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", layout: "random" },
+    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", experience: "minimal" },
   }[name];
   if (!sets) return;
+  if (name !== "kid" && f.elements.experience?.value === "minimal") sets.experience = "full";
   for (const [k, v] of Object.entries(sets)) {
     const r = f.querySelector(`[name="${k}"][value="${v}"]`);
     if (r) r.checked = true;
