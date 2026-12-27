@@ -1,9 +1,9 @@
 // The coach panel: move reviews, hints, evaluation.
 
 import { act, apply } from "./app.js";
-import { clearGlow, glowCompare, glowFor } from "./board.js";
+import { clearGlow, fitBoard, glowCompare, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
-import { openModal, toast } from "./effects.js";
+import { isWideMonitor, openModal, setCockpitCollapsed, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { G, S, api, myDecision, session } from "./state.js";
 import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
@@ -11,11 +11,17 @@ import { $, $$, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.
 
 export function setStudy(open, focus = "coach") {
   const on = !!open;
+  if (isWideMonitor() && !session.replay) {
+    setCockpitCollapsed(!on, true);
+    if (!on) closeCoach();
+    return;
+  }
   document.body.classList.toggle("study-open", on);
   document.body.classList.toggle("study-log", on && focus === "log");
-  $("#btn-study")?.setAttribute("aria-pressed", String(!document.body.classList.contains("wide-cockpit") && on && focus !== "log"));
+  $("#btn-study")?.setAttribute("aria-pressed", String(on && focus !== "log"));
   $("#btn-log")?.setAttribute("aria-pressed", String(on && focus === "log"));
   if (!on && !session.replay) closeCoach();
+  fitBoard(true);
 }
 
 // cache engine eval per decision so background renders don't overwrite it with the heuristic

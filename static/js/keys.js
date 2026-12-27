@@ -1,10 +1,11 @@
 // Keyboard: one handler presses the visible control whose badge matches the key.
 
-import { act, render, undo } from "./app.js";
-import { moveBandit, banditHits, targetsNow } from "./board.js";
+import { act, render, toggleFullscreen, undo } from "./app.js";
+import { moveBandit, banditHits, resetBoardCamera, targetsNow, zoomBoard } from "./board.js";
 import { clearPinnedReview, closeCoach, setStudy } from "./coach.js";
-import { passivateTrade, toast } from "./effects.js";
-import { replayKey } from "./games.js";
+import { openNewGame, showHelp, showStats } from "./dialogs.js";
+import { activeDialog, passivateTrade, toast } from "./effects.js";
+import { openGames, replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
 import { B, G, S, els, myDecision, session } from "./state.js";
 import { $, $$, svg } from "./util.js";
@@ -180,23 +181,100 @@ export function decorateKeys() {
 }
 new MutationObserver(decorateKeys).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-key"] });
 
+// Global toggle/utility shortcuts that work from anywhere (including over dialogs and replays)
+// whenever the active dialog does not claim that key itself.
+const GLOBAL_TUCKED = new Set(["⇧R", "⇧B", "⇧F", "⇧O", "⇧C", "⇧M"]);
+const FORCED_DLGS = new Set(["dlg-discard", "dlg-botoffer", "dlg-pass", "dlg-join", "dlg-account", "dlg-takeback"]);
+const hasForcedDialog = () => $$("dialog[open]").some((d) => FORCED_DLGS.has(d.id));
+const closeSwitchable = (dlg, val) => { if (dlg?.open && !dlg.closest("#desk-slot")) dlg.close(val); };
+
+function runTucked(label) {
+  if (label === "⇧R" && !S) return false;
+  const el = $$(".coach [data-key], .log-card [data-key]").find(
+    (x) => x.dataset.key === label && !x.disabled && !x.hidden && !x.closest("#coach-out, dialog, [hidden]"),
+  );
+  if (!el) return false;
+  const cb = el.querySelector("input[type=checkbox]");
+  press(el);
+  if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {
+    const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning", autoroll: "Auto-roll", "mute-offers": "No bot offers" }[cb.id];
+    toast(`${name}: ${cb.checked ? "on" : "off"}`, "", "var(--muted)", 1400);
+  }
+  return true;
+}
+
+function runGlobalShortcut(e, label, dlg) {
+  // Full screen works everywhere on desktop
+  if (label === "⇧Z" && innerWidth >= 900) { e.preventDefault(); toggleFullscreen(); return true; }
+  // Tabletop settings work everywhere (main screen, replays, dialogs)
+  if (GLOBAL_TUCKED.has(label) && runTucked(label)) { e.preventDefault(); return true; }
+  // Board zoom works on desktop even over board-visible trade/offer drawers (never over dlg-new which uses 0 for bots)
+  if (!keyBuf && innerWidth >= 900 && (!dlg || ["dlg-trade", "dlg-botoffer"].includes(dlg.id))) {
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBoard(0.25); return true; }
+    if (e.key === "-") { e.preventDefault(); zoomBoard(-0.25); return true; }
+    if (e.key === "0") { e.preventDefault(); resetBoardCamera(true); return true; }
+  }
+  if (!dlg) return false;
+  if (label === "H" && dlg.id === "dlg-botoffer") { e.preventDefault(); $("#btn-hint")?.click(); return true; }
+  if (label === "⇧V" && S && !session.replay && ["dlg-trade", "dlg-botoffer"].includes(dlg.id)) {
+    e.preventDefault();
+    $("#btn-eval")?.click();
+    return true;
+  }
+  // Never stack navigation modals on top of forced decisions (discard, bot offer, take-back, pass, join, account)
+  if (hasForcedDialog()) return false;
+  if (label === "?") {
+    e.preventDefault();
+    if (dlg.id === "dlg-info" && $("#info-title").textContent === "How to play") dlg.close();
+    else { if (dlg.id !== "dlg-new" || S) closeSwitchable(dlg); showHelp(); }
+    return true;
+  }
+  if (label === "⇧S" && S && dlg.id !== "dlg-new") {
+    e.preventDefault();
+    if (dlg.id === "dlg-info" && $("#info-title").textContent === "Dice") dlg.close();
+    else { closeSwitchable(dlg); showStats(); }
+    return true;
+  }
+  if (label === "⇧G" && !$("#btn-games")?.hidden) {
+    e.preventDefault();
+    if (dlg.id === "dlg-games") dlg.close();
+    else { closeSwitchable(dlg, dlg.id === "dlg-new" ? "saved" : undefined); openGames(); }
+    return true;
+  }
+  if (label === "⇧N" && !$("#btn-new")?.hidden) {
+    e.preventDefault();
+    if (dlg.id === "dlg-new") { if (!$("#new-cancel").hidden) dlg.close("cancel"); }
+    else { closeSwitchable(dlg); openNewGame(true); }
+    return true;
+  }
+  return false;
+}
+
 export function onKey(e) {
-  if (e.target.matches("input:not([type=checkbox]):not([type=radio]), select, textarea")) return;
-  const dlg = $$("dialog[open]").filter((d) => !d.classList.contains("docked-passive")).at(-1);
+  // Only pause shortcuts while typing into a real text input or textarea (never sliders, checkboxes, radios, or buttons)
+  if (e.target.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea")) return;
+  if (e.target.matches("select")) {
+    if (e.key === "Escape") { e.target.blur(); e.preventDefault(); }
+    return;
+  }
+  const dlg = activeDialog();
   const k = e.key.toLowerCase();
-  if (!dlg && !e.metaKey && !e.ctrlKey && !e.target.matches("button, a, [role=button]") && replayKey(e)) { e.preventDefault(); return; }
-  if (!dlg && session.replay && e.key === "Escape") { e.preventDefault(); replayKey(e); return; }
   if (e.metaKey || e.ctrlKey) {
     // U is the undo key on every screen; Ctrl/⌘+Z still works out of habit
     if (k === "z" && (!dlg || dlg.id !== "dlg-new") && !session.replay) { e.preventDefault(); undo(); }
     return;
   }
   const label = keyLabel(e);
+  if (!dlg && session.replay) {
+    if (e.key === "Escape") { e.preventDefault(); replayKey(e); return; }
+    // Replay navigation works globally regardless of which toolbar button or slider has focus
+    if (!(e.key === " " && e.target.matches("button:not(#rp-play), a")) && replayKey(e)) { e.preventDefault(); return; }
+  }
   if (!label) return;
-  // an open dialog or the victim menu owns the keyboard
+  // an open dialog or the victim menu owns its own keys first, then falls through to global shortcuts
   const scope = dlg || $("#victims:popover-open");
   if (scope) {
-    if (label === "↵" && e.target.closest("button, a")) return; // Enter on a focused button presses that button
+    if (label === "↵" && e.target.closest("button, a, [role=button]")) return; // Enter on a focused button presses that button
     if (label === "Esc" && dlg?.getAttribute("closedby") !== "none") {
       if (dlg?.closest("#desk-slot")) {
         e.preventDefault();
@@ -211,13 +289,16 @@ export function onKey(e) {
       return;
     }
     const el = keyTarget(scope, label);
-    if (el) { e.preventDefault(); press(el); }
+    if (el) { e.preventDefault(); press(el); return; }
     // U undoes in every dialog that is part of the move you are making, with or without an Undo button
     // of its own (not while you are reading the help or the saved games: that would be a surprise)
-    else if (label === "U" && ["dlg-trade", "dlg-pick"].includes(dlg?.id) && !session.replay) { e.preventDefault(); undo(); }
+    if (label === "U" && ["dlg-trade", "dlg-pick"].includes(dlg?.id) && !session.replay) { e.preventDefault(); undo(); return; }
+    // Allow global shortcuts (Full Screen, settings, zoom, Help, Dice, Games, etc.) when unclaimed by the dialog
+    if (runGlobalShortcut(e, label, dlg)) return;
     return;
   }
   if (k === "backspace" && keyBuf) { e.preventDefault(); keyBuf = keyBuf.slice(0, -1); renderKeys(); return; }
+  if (runGlobalShortcut(e, label, null)) return;
   if (/^[A-Z]$/.test(label) && !G.busy && pickKey(k)) { e.preventDefault(); return; }
   // Space is always the obvious move: the top-ranked spot (always a single letter), or the roll.
   // The board starts raw, so on the board the first Space only shows the letters, pips and best spot.
@@ -237,11 +318,12 @@ export function onKey(e) {
     else if (clearPinnedReview()) { /* unpinned board comparison */ }
     else if ($("#recap").classList.contains("show")) $("#recap").classList.remove("show");
     else if (document.body.classList.contains("study-open") && !session.replay) setStudy(false);
+    else if (document.body.classList.contains("fullscreen") && !document.fullscreenElement) toggleFullscreen(false);
     else return;
     e.preventDefault();
     return;
   }
-  if (label === "↵" && e.target.closest("button, a")) return;
+  if (label === "↵" && e.target.closest("button, a, [role=button]")) return;
   if (label === "T" && $("#dlg-trade").closest("#desk-slot") && !$("#btn-trade").disabled) {
     e.preventDefault();
     $("#btn-trade").click();
@@ -249,15 +331,6 @@ export function onKey(e) {
   }
   const el = keyTarget(document, label);
   if (el) { e.preventDefault(); press(el); return; }
-  // exclude #coach-out and docked dialogs so hidden/passive buttons can't fire as tucked shortcuts
-  const tucked = $$(".right [data-key]").find((x) => x.dataset.key === label && !x.disabled && !x.closest("#coach-out, dialog"));
-  if (tucked) {
-    e.preventDefault();
-    const cb = tucked.querySelector("input[type=checkbox]");
-    press(tucked);
-    if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {
-      const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning", autoroll: "Auto-roll", "mute-offers": "No bot offers" }[cb.id];
-      toast(`${name}: ${cb.checked ? "on" : "off"}`, "", "var(--muted)", 1400);
-    }
-  }
+  // Fallback for controls tucked inside a collapsed panel (e.g. Coach H/⇧V/⇧A when rail is closed)
+  if (runTucked(label)) e.preventDefault();
 }

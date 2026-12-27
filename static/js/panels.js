@@ -346,7 +346,7 @@ export function renderDice(animate) {
 }
 
 export function renderBank() {
-  const html = RES.map((r, i) => `<div class="bk ${S.bank[i] === 0 ? "out" : S.bank[i] <= 3 ? "low" : ""}" title="${S.bank[i]} ${r} left in the bank${S.bank[i] === 0 ? ": nobody collects it until some come back" : ""}">${resIcon(i)}${S.bank[i]}</div>`).join("") +
+  const html = RES.map((r, i) => `<div class="bk ${S.bank[i] === 0 ? "out" : S.bank[i] <= 3 ? "low" : ""}" data-res="${r}" title="${S.bank[i]} ${r} left in the bank${S.bank[i] === 0 ? ": nobody collects it until some come back" : " (hover to highlight on board)"}">${resIcon(i)}${S.bank[i]}</div>`).join("") +
     `<div class="bk bk-deck" title="${S.deck} ventures left">${icon("i-venture", "ri")}${S.deck}</div>`;
   setHTML($("#bank"), html);
 }

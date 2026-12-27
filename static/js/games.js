@@ -2,7 +2,7 @@
 // and pass-and-play.
 
 import { apply, enter, pump } from "./app.js";
-import { clearGlow, glowCompare } from "./board.js";
+import { clearGlow, fitBoard, glowCompare } from "./board.js";
 import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
@@ -155,6 +155,7 @@ async function importGame(file) {
 // ------------------------------------------------------------------ replay
 let playing = null;   // autoplay timer
 let live = null;      // the session to return to when the replay closes
+let sliding = false;  // true only while actively dragging #rp-slider
 
 export async function openReplay(id, k = 0) {
   if (!session.replay) live = { gid: session.gid, tokens: session.tokens, seat: session.seat };
@@ -224,6 +225,7 @@ export function leaveReplay() {
   document.body.classList.remove("replaying");
   if (live) setSession(live.gid, live.tokens, live.seat);
   live = null;
+  fitBoard(true);
   return true;
 }
 
@@ -256,13 +258,15 @@ async function branchHere() {
 export function renderReplay() {
   const bar = $("#replay-bar");
   const rp = session.replay && S?.replay;
+  const changed = bar.hidden === !!rp;
   bar.hidden = !rp;
   document.body.classList.toggle("replaying", !!rp);
+  if (changed) fitBoard(false);
   if (!rp) return;
   const { k, total, marks, decision } = rp;
   const slider = $("#rp-slider");
   slider.max = total;
-  if (document.activeElement !== slider) slider.value = k;
+  if (!sliding) slider.value = k;
   slider.setAttribute("aria-valuetext", `move ${k} of ${total}`);
   const ticks = $("#rp-ticks");
   if (ticks && total > 0) {
@@ -412,6 +416,7 @@ export async function passDevice(seat) {
   }
   dlg.close();
   document.body.classList.remove("curtained");
+  fitBoard(false);
 }
 
 // ------------------------------------------------------------------ wiring
@@ -436,7 +441,10 @@ export function wireGames() {
   $("#rp-play").onclick = togglePlay;
   $("#rp-close").onclick = closeReplay;
   $("#rp-branch").onclick = branchHere;
-  $("#rp-slider").oninput = (e) => { stopPlaying(); replayGo(Number(e.target.value), { redraw: true }); };
+  const slider = $("#rp-slider");
+  slider.oninput = (e) => { stopPlaying(); replayGo(Number(e.target.value), { redraw: true }); };
+  slider.addEventListener("pointerdown", () => { sliding = true; });
+  for (const ev of ["pointerup", "pointercancel"]) slider.addEventListener(ev, () => { sliding = false; });
   $("#rp-reveal").onchange = (e) => { session.replay.reveal = e.target.checked; replayGo(session.replay.k, { redraw: true }); };
   $("#coach-out").addEventListener("click", (e) => { if (e.target.id === "rp-hint") replayHint(); });
 }

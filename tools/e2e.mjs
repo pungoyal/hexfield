@@ -87,6 +87,29 @@ try {
   await page.waitFor(`document.querySelectorAll("#coach-out .opt").length > 0`, 15000, "hint options");
   await page.key("Escape");
 
+  step = "fullscreen and camera";
+  await page.key("Z", { shift: true });
+  await page.waitFor(`document.body.classList.contains("fullscreen")`, 4000, "Shift+Z enters full screen");
+  await page.eval(`document.querySelector("#cam-in").click()`);
+  await page.waitFor(`document.querySelector("#board").classList.contains("zoomed") && document.querySelector("#cam-reset").textContent === "125%"`, 4000, "board zoom in");
+  await page.key("0");
+  await page.waitFor(`!document.querySelector("#board").classList.contains("zoomed") && document.querySelector("#cam-reset").textContent === "100%"`, 4000, "0 resets board zoom");
+  // Global shortcuts work even when a dialog is open, and kb-active never shifts layout
+  await page.key("?");
+  await page.waitFor(`document.querySelector("#dlg-info").open`, 4000, "? opens help");
+  await page.key("Z", { shift: true });
+  await page.waitFor(`!document.body.classList.contains("fullscreen")`, 4000, "Shift+Z exits full screen even while Help is open");
+  await page.key("?");
+  await page.waitFor(`!document.querySelector("#dlg-info").open`, 4000, "? toggles help closed");
+  const snap = () => page.eval(`(() => {
+    const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; };
+    return { top: r(".topbar"), tray: r(".tray"), hex: r("#board .hex-tile"), end: r("#btn-end") };
+  })()`);
+  const beforeKb = await snap();
+  await page.eval(`document.body.classList.toggle("kb-active")`);
+  const afterKb = await snap();
+  check(JSON.stringify(beforeKb) === JSON.stringify(afterKb), `kb-active shifted layout: ${JSON.stringify(beforeKb)} vs ${JSON.stringify(afterKb)}`);
+
   // U undoes on every screen, the trade dialog included (it has its own Undo button too)
   step = "undo in the trade dialog";
   await page.key("t");
@@ -124,6 +147,11 @@ try {
   }
   await page.key("ArrowLeft");
   await until(page, `S.replay && S.replay.k === 4`, "one move back");
+  // Focusing the replay scrubber must not block keyboard stepping or freeze its thumb
+  await page.eval(`document.querySelector("#rp-slider").focus()`);
+  await page.key("ArrowRight");
+  await until(page, `S.replay && S.replay.k === 5`, "ArrowRight works while scrubber is focused");
+  check(await page.eval(`Number(document.querySelector("#rp-slider").value) === 5`), "replay scrubber value stayed synced on keyboard step");
   await page.key("]");
   await page.waitFor(`!!document.querySelector("#coach-out .rp-decision")`, 8000, "the decision at this point is shown");
   await page.waitFor(`document.querySelectorAll("#board [role=button]").length === 0`, 8000, "a replay has nothing to click");
@@ -147,6 +175,8 @@ try {
     await wait(100);
   }
   check(seats.size === 2, "both players got the screen");
+  // Desktop board stage framing stays aligned after pass-and-play curtain lifts
+  check(await page.eval(`parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--stage-left")) > 100`), "desktop stage-left collapsed after pass-and-play curtain");
   // around one screen you may take back your own last decision: it asks first
   await page.waitFor(`!document.querySelector("#btn-undo").hidden && !document.querySelector("#btn-undo").disabled`, 8000, "a take-back is offered after your own decision");
   const placed = await page.eval(`(async () => (await import("/js/state.js")).S.ev_total)()`);
@@ -246,6 +276,7 @@ try {
   check(lay.board.width >= lay.w - 1, "the board does not run from edge to edge");
   check(lay.tray.bottom <= lay.h, "the tray does not fit on the first screen");
   check(new Set(lay.chips.map(Math.round)).size === 1, "the players are not one strip");
+  check(await phone.eval(`(() => { const d = document.querySelector("#dice"); return !d.children.length || d.getBoundingClientRect().left < 40; })()`), "mobile dice pill is not in the top-left corner");
   if (SHOTS) await phone.screenshot(`${SHOTS}/phone.png`);
   await phone.eval(`document.querySelector("#players").click()`);
   check(await phone.eval(`getComputedStyle(document.querySelector("#players .p-race")).display !== "none"`), "a tap does not open the player cards");

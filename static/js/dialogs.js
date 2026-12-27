@@ -456,7 +456,7 @@ export function showHelp() {
       ${k(["Space"], "The obvious move, everywhere: the green-ringed choice. The board starts raw: when it is a spot to pick, the first Space shows each spot's letters and pips and rings the best one, and a second Space builds there. Otherwise the roll, or End turn once nothing else is left; in a dialog the recommended answer (the coach's verdict on an offer, the suggested discard, the trade that unlocks your best build, the richest player to rob). Keep pressing to follow a multi-step recommendation")}
       ${k(["A", "S", "F", "…"], "Pick a board spot (setup, build modes, bandit) once Space has shown the letters. Spots are ranked: A is always the best, then S, F, G… down the home row; weaker spots get two letters")}
       ${k(["⌫"], "Take back a typed letter")}${k(["1", "2", "3"], "Choose who to rob (when asked)")}
-      ${k(["⇧D"], "Reopen the discard dialog")}${k(["⇧Y"], "Reopen a bot's trade offer")}${k(["Esc"], "Cancel: typed letters, then build mode, then the coach panel or Deep Study rail")}
+      ${k(["⇧D"], "Reopen the discard dialog")}${k(["⇧Y"], "Reopen a bot's trade offer")}${k(["Esc"], "Cancel: typed letters, then build mode, coach panel, study rail, or full screen")}
     </div>
     <h3>Coach and game</h3>
     <p class="muted">Use <b>Coach</b> or <b>Log</b> in the top bar on desktop to open or close the Deep Study rail; hints and replays open it automatically.</p>
@@ -465,6 +465,7 @@ export function showHelp() {
       ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
       ${k(["⇧C"], "Colour-blind marks: a safer palette and seat numbers on the pieces")}${k(["⇧M"], "No bot offers: bots stop asking you to trade (you can still offer to them)")}${k(["Tab", "↵"], "Every board spot is a button: Tab to it, Enter to build")}
       ${k(["⇧R"], "Turn move reviews on/off")}${k(["⇧B"], "Show/hide bot reasoning")}${k(["⇧F"], "Bot speed")}${k(["⇧O"], "Auto-roll on/off")}
+      ${k(["⇧Z"], "Full screen tabletop on desktop")}${k(["+", "-", "0"], "Zoom the board in, out, or reset (mouse wheel and drag to pan when zoomed)")}
     </div>
     <h3>In a replay</h3>
     <div class="help-grid">

@@ -2,8 +2,9 @@
 
 import { act, render } from "./app.js";
 import { BANDIT, boardDefs, compassRose, dockBadge, hexPoints, terrain, tokenArt, townArt, trailArt, villageArt } from "./art.js";
+import { calm, placeToasts } from "./effects.js";
 import { resetKeyCaches, setObvious } from "./keys.js";
-import { boardBox } from "./logic.js";
+import { boardBox, stageViewBox } from "./logic.js";
 import { B, G, S, TOUCH, els, legal, myDecision } from "./state.js";
 import { edgeLine, resetBoardCaches as resetTextCaches, trailsToward, spotName } from "./text.js";
 import { $, RES, esc, pc, resIcon, svg } from "./util.js";
@@ -17,11 +18,15 @@ export function buildBoard() {
   const box = boardBox(B.vertices);
   els.box = box;
   els.targetSig = null;
+  cam.zoom = 1;
+  cam.panX = 0;
+  cam.panY = 0;
+  cam.cur = null;
   board.setAttribute("viewBox", `${box.x} ${box.y} ${box.w} ${box.h}`);
   resetTextCaches();
   resetKeyCaches();
   svg("defs", {}, board).innerHTML = boardDefs();
-  svg("rect", { x: -3000, y: -3000, width: 6000, height: 6000, fill: "url(#waves)", "pointer-events": "none" }, board);
+  svg("rect", { x: -6000, y: -6000, width: 12000, height: 12000, fill: "url(#waves)", "pointer-events": "none" }, board);
   const gChart = svg("g", { class: "chart-lines", "pointer-events": "none" }, board);
   const maxR = Math.max(box.w, box.h) * 0.56;
   for (let i = 0; i < 6; i++) {
@@ -101,6 +106,233 @@ export function buildBoard() {
   els.pieceEls = {};
   els.hexPts = hexPts;
   els.hexVerts = B.hexes.map((_, h) => B.vertices.flatMap((v, i) => ((v.hexes || []).includes(h) ? [i] : [])));
+  fitBoard(false);
+}
+
+// ------------------------------------------------------------------ full-bleed stage & camera
+// On desktop (>=900px) the ocean fills the entire viewport and the SVG viewBox frames the
+// island cleanly inside the unobstructed sea stage between the floating HUD panels.
+// User-initiated zoom (wheel / + / -) and drag-to-pan (when zoomed) stay strictly opt-in.
+const DESKTOP_MQ = matchMedia("(min-width: 900px)");
+const cam = { zoom: 1, panX: 0, panY: 0, cur: null, anim: 0, lastPads: { top: 0, right: 0, bottom: 0, left: 0 }, dragged: false };
+
+function measureStagePads() {
+  if (!DESKTOP_MQ.matches) return { top: 0, right: 0, bottom: 0, left: 0, trayBottom: 0 };
+  const W = innerWidth, H = innerHeight;
+  const vis = (el) => {
+    if (!el || el.hidden) return null;
+    if (getComputedStyle(el).display === "none") return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  };
+  const topEl = vis($(".topbar"));
+  const leftEl = vis($(".left"));
+  const rightEl = vis($(".right"));
+  const trayEl = vis($(".tray"));
+  const replayEl = vis($("#replay-bar"));
+  const fs = document.body.classList.contains("fullscreen");
+  const top = topEl ? Math.ceil(topEl.bottom) + (fs ? 2 : 6) : 12;
+  const left = leftEl ? Math.ceil(leftEl.right) + 8 : 12;
+  const right = rightEl ? Math.ceil(W - rightEl.left) + 8 : 12;
+  const trayBottom = trayEl ? Math.ceil(H - trayEl.top) + (fs ? 2 : 6) : 12;
+  const bottom = trayBottom + (replayEl ? Math.ceil(replayEl.height) + 14 : 0);
+  return { top, right, bottom, left, trayBottom };
+}
+
+// Keep transient desktop Trade / Bot-Offer drawers from covering the dice or zoom pill
+// without shifting or jumping the island itself.
+export function syncDrawerClearance() {
+  const root = document.documentElement.style;
+  if (!DESKTOP_MQ.matches) { root.setProperty("--drawer-right", "0px"); return; }
+  const drawerEl = [...document.querySelectorAll("dialog[open].trade, dialog[open].botoffer")]
+    .filter((d) => !d.closest("#desk-slot"))
+    .find((d) => getComputedStyle(d).display !== "none");
+  if (!drawerEl) { root.setProperty("--drawer-right", "0px"); return; }
+  const r = drawerEl.getBoundingClientRect();
+  // Use layout width + 14px margin as floor so @starting-style translate(24px) never under-measures
+  root.setProperty("--drawer-right", r.width > 0 ? `${Math.ceil(Math.max(innerWidth - r.left, r.width + 14)) + 12}px` : "0px");
+}
+
+function applyStageVars(pads) {
+  const root = document.documentElement.style;
+  root.setProperty("--stage-top", `${pads.top}px`);
+  root.setProperty("--stage-right", `${pads.right}px`);
+  root.setProperty("--stage-bottom", `${pads.bottom}px`);
+  root.setProperty("--stage-left", `${pads.left}px`);
+  root.setProperty("--tray-bottom", `${pads.trayBottom ?? pads.bottom}px`);
+}
+
+function syncCameraUI() {
+  const board = $("#board");
+  if (!board) return;
+  const zoomed = cam.zoom > 1.01;
+  board.classList.toggle("zoomed", zoomed);
+  const pct = $("#cam-reset");
+  if (pct) {
+    pct.textContent = `${Math.round(cam.zoom * 100)}%`;
+    pct.classList.toggle("active", zoomed);
+  }
+  const outBtn = $("#cam-out");
+  if (outBtn) outBtn.disabled = !zoomed;
+  const inBtn = $("#cam-in");
+  if (inBtn) inBtn.disabled = cam.zoom >= 2.38;
+}
+
+function setVB(vb) {
+  const board = $("#board");
+  if (!board) return;
+  cam.cur = { x: vb.x, y: vb.y, w: vb.w, h: vb.h };
+  board.setAttribute("viewBox", `${vb.x.toFixed(2)} ${vb.y.toFixed(2)} ${vb.w.toFixed(2)} ${vb.h.toFixed(2)}`);
+}
+
+export function fitBoard(animate = false, fromObserver = false) {
+  const board = $("#board");
+  if (!board || !els.box) return;
+  const rect = board.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const pads = measureStagePads();
+  const prev = cam.lastPads;
+  const sameStage = prev
+    && Math.abs(pads.top - prev.top) < 2 && Math.abs(pads.right - prev.right) < 2
+    && Math.abs(pads.bottom - prev.bottom) < 2 && Math.abs(pads.left - prev.left) < 2
+    && Math.abs((pads.trayBottom || 0) - (prev.trayBottom || 0)) < 2
+    && Math.abs(rect.width - (prev.vpW || 0)) < 2 && Math.abs(rect.height - (prev.vpH || 0)) < 2;
+  if (fromObserver && sameStage && cam.cur) return;
+  cam.lastPads = { ...pads, vpW: rect.width, vpH: rect.height };
+  applyStageVars(pads);
+  syncDrawerClearance();
+  placeToasts();
+  if (!DESKTOP_MQ.matches) {
+    cam.zoom = 1;
+    cam.panX = 0;
+    cam.panY = 0;
+  }
+  const next = stageViewBox(els.box, { w: rect.width, h: rect.height }, pads, cam);
+  cam.zoom = next.zoom;
+  cam.panX = next.panX;
+  cam.panY = next.panY;
+  syncCameraUI();
+  cancelAnimationFrame(cam.anim);
+  if (!animate || !cam.cur || calm.matches) {
+    setVB(next);
+    return;
+  }
+  const from = { ...cam.cur };
+  const t0 = performance.now(), dur = 210;
+  const tick = (now) => {
+    const u = Math.min(1, (now - t0) / dur);
+    const e = 1 - (1 - u) ** 3;
+    setVB({
+      x: from.x + (next.x - from.x) * e,
+      y: from.y + (next.y - from.y) * e,
+      w: from.w + (next.w - from.w) * e,
+      h: from.h + (next.h - from.h) * e,
+    });
+    if (u < 1) cam.anim = requestAnimationFrame(tick);
+  };
+  cam.anim = requestAnimationFrame(tick);
+}
+
+export function zoomBoard(delta, clientX = null, clientY = null, animate = true) {
+  if (!DESKTOP_MQ.matches || !els.box) return;
+  const board = $("#board");
+  const rect = board?.getBoundingClientRect();
+  if (!rect || !rect.width) return;
+  const pads = cam.lastPads;
+  const before = stageViewBox(els.box, { w: rect.width, h: rect.height }, pads, cam);
+  const nextZoom = Math.max(1, Math.min(2.4, Math.round((cam.zoom + delta) * 100) / 100));
+  if (Math.abs(nextZoom - cam.zoom) < 0.005) return;
+  if (clientX !== null && clientY !== null && nextZoom > 1.01) {
+    const px = clientX - rect.left, py = clientY - rect.top;
+    const svgX = before.x + px / before.scale;
+    const svgY = before.y + py / before.scale;
+    const nextScale = before.baseScale * nextZoom;
+    cam.panX = svgX - els.box.cx + (before.cxPx - px) / nextScale;
+    cam.panY = svgY - els.box.cy + (before.cyPx - py) / nextScale;
+  } else if (nextZoom <= 1.01) {
+    cam.panX = 0;
+    cam.panY = 0;
+  }
+  cam.zoom = nextZoom;
+  fitBoard(animate);
+}
+
+export function resetBoardCamera(animate = true) {
+  if (!els.box) return;
+  cam.zoom = 1;
+  cam.panX = 0;
+  cam.panY = 0;
+  fitBoard(animate);
+}
+
+export function wireBoardCamera() {
+  const board = $("#board");
+  if (!board) return;
+  let raf = 0;
+  const scheduleFit = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; fitBoard(false, true); });
+  };
+  const ro = new ResizeObserver(scheduleFit);
+  for (const sel of [".board-wrap", ".topbar", ".left", ".right", ".tray", "#replay-bar"]) {
+    const el = $(sel);
+    if (el) ro.observe(el);
+  }
+  addEventListener("resize", scheduleFit, { passive: true });
+  DESKTOP_MQ.addEventListener("change", () => fitBoard(false));
+
+  $("#cam-in")?.addEventListener("click", () => zoomBoard(0.25));
+  $("#cam-out")?.addEventListener("click", () => zoomBoard(-0.25));
+  $("#cam-reset")?.addEventListener("click", () => resetBoardCamera(true));
+
+  board.addEventListener("wheel", (e) => {
+    if (!DESKTOP_MQ.matches || !els.box || !e.deltaY) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.18 : -0.18;
+    zoomBoard(step, e.clientX, e.clientY, false);
+  }, { passive: false });
+
+  board.addEventListener("dblclick", (e) => {
+    if (!DESKTOP_MQ.matches || e.target.closest("[role=button]")) return;
+    if (cam.zoom > 1.01) resetBoardCamera(true);
+    else zoomBoard(0.45, e.clientX, e.clientY, true);
+  });
+
+  // Drag-to-pan only when zoomed in (>1.01x), with a 6px deadzone so spot clicks never misfire
+  let drag = null;
+  board.addEventListener("pointerdown", (e) => {
+    if (!DESKTOP_MQ.matches || e.button !== 0 || e.pointerType !== "mouse" || cam.zoom <= 1.01) return;
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, panX: cam.panX, panY: cam.panY, active: false };
+    cam.dragged = false;
+  });
+  board.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) < 6) return;
+      drag.active = true;
+      cam.dragged = true;
+      board.classList.add("panning");
+      board.setPointerCapture?.(e.pointerId);
+      $("#tip")?.classList.remove("show");
+    }
+    const rect = board.getBoundingClientRect();
+    const cur = stageViewBox(els.box, { w: rect.width, h: rect.height }, cam.lastPads, cam);
+    cam.panX = drag.panX - dx / cur.scale;
+    cam.panY = drag.panY - dy / cur.scale;
+    fitBoard(false);
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.active) {
+      board.classList.remove("panning");
+      board.releasePointerCapture?.(e.pointerId);
+      setTimeout(() => { cam.dragged = false; }, 0);
+    }
+    drag = null;
+  };
+  board.addEventListener("pointerup", endDrag);
+  board.addEventListener("pointercancel", endDrag);
 }
 
 // who a bandit on hex h would block: {player: pips lost}
@@ -375,7 +607,7 @@ export function previewBuild(mode) {
 
 // ------------------------------------------------------------------ board input
 export function onBoardClick(ev) {
-  if (G.busy || !myDecision()) return;
+  if (cam.dragged || G.busy || !myDecision()) return;
   const v = ev.target.closest("[data-v]");
   const e = ev.target.closest(".e-target");
   const h = ev.target.closest(".hex-target");
@@ -416,6 +648,7 @@ export function chooseVictim(hex, vics, ev) {
 
 export function onBoardHover(ev) {
   const tip = $("#tip");
+  if (cam.dragged) { tip.classList.remove("show"); return; }
   const v = ev.target.closest("[data-v]");
   const hx = ev.target.closest("[data-h]");
   let html = null;
