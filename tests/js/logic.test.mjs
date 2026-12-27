@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  RES, accuracy, assignCodes, bestUnlockTrade, keyLabel, offerTemplateForBuild, parseCards, windfallPicks, scored, totalLost, tradesNeeded, unlockTradeFor,
+  RES, accuracy, assignCodes, bestUnlockTrade, boardBox, keyLabel, offerTemplateForBuild, parseCards, windfallPicks, scored, stageViewBox, totalLost, tradesNeeded, unlockTradeFor,
 } from "../../static/js/logic.js";
 
 const COSTS = { trail: [1, 1, 0, 0, 0], settle: [1, 1, 1, 1, 0], town: [0, 0, 0, 2, 3], venture: [0, 0, 1, 1, 1] };
@@ -87,6 +87,29 @@ test("offerTemplateForBuild fills missing cards and offers most abundant surplus
   assert.deepEqual(offerTemplateForBuild([6, 0, 0, 1, 0], COSTS.settle), { give: [1, 0, 0, 0, 0], want: [0, 1, 1, 0, 0] });
   assert.deepEqual(offerTemplateForBuild([0, 0, 0, 2, 1], COSTS.town), { give: [0, 0, 0, 0, 0], want: [0, 0, 0, 0, 2] });
   assert.equal(offerTemplateForBuild([1, 1, 1, 1, 0], COSTS.settle), null);
+});
+
+test("stageViewBox centers the island in the clear desktop stage and clamps pan", () => {
+  const box = boardBox([{ x: -300, y: -260 }, { x: 300, y: 260 }]);
+  const vb = stageViewBox(box, { w: 1920, h: 1080 }, { top: 60, right: 20, bottom: 110, left: 280 }, { zoom: 1, panX: 999, panY: -999 });
+  assert.equal(vb.zoom, 1);
+  assert.equal(vb.panX, 0, "unzoomed pan stays locked at 0");
+  assert.equal(vb.panY, 0);
+  // island center should map to the exact pixel center of the unobstructed stage
+  const screenCx = (box.cx - vb.x) * vb.scale;
+  const screenCy = (box.cy - vb.y) * vb.scale;
+  assert.ok(Math.abs(screenCx - (280 + (1920 - 280 - 20) / 2)) < 0.01);
+  assert.ok(Math.abs(screenCy - (60 + (1080 - 60 - 110) / 2)) < 0.01);
+  // zoomed view clamps zoom to [1, 2.4] and allows bounded pan
+  const z = stageViewBox(box, { w: 1920, h: 1080 }, { top: 60, right: 20, bottom: 110, left: 280 }, { zoom: 4, panX: 5000, panY: -5000 });
+  assert.equal(z.zoom, 2.4);
+  assert.ok(z.panX > 0 && z.panX < box.w, "panX clamped inside island bounds");
+  assert.ok(z.panY < 0 && -z.panY < box.h, "panY clamped inside island bounds");
+  // mobile zero-pads and tight viewports stay positive and centered
+  const mob = stageViewBox(box, { w: 390, h: 390 });
+  assert.ok(mob.w > 0 && mob.h > 0 && Math.abs((box.cx - mob.x) * mob.scale - 195) < 0.01);
+  const tight = stageViewBox(box, { w: 400, h: 400 }, { top: 150, right: 150, bottom: 150, left: 150 });
+  assert.ok(Number.isFinite(tight.scale) && tight.scale > 0);
 });
 
 // ---- the artwork (DOM-free)

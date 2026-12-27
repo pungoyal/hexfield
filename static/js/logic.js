@@ -97,6 +97,39 @@ export function boardBox(vertices, marginX = 40, marginY = 54) {
   return { x: Math.round(x0), y: Math.round(y0), w: Math.round(w), h: Math.round(h), cx: x0 + w / 2, cy: y0 + h / 2 };
 }
 
+// Compute the SVG viewBox that frames `box` inside the unobstructed stage (`pads`) of viewport `vp`,
+// with optional user zoom (1..2.4) and pan clamped so the island can never leave view.
+export function stageViewBox(box, vp, pads = {}, cam = {}) {
+  const W = Math.max(1, vp.w || 1), H = Math.max(1, vp.h || 1);
+  const top = pads.top || 0, right = pads.right || 0, bottom = pads.bottom || 0, left = pads.left || 0;
+  const availW = Math.max(180, W - left - right);
+  const availH = Math.max(180, H - top - bottom);
+  const zoom = Math.max(1, Math.min(2.4, cam.zoom || 1));
+  const baseScale = Math.min(availW / box.w, availH / box.h);
+  const scale = baseScale * zoom;
+  const vbW = W / scale;
+  const vbH = H / scale;
+  const maxPanX = zoom <= 1.001 ? 0 : Math.max(box.w * 0.45 * (1 - 1 / zoom), (box.w - availW / scale) / 2 + 24);
+  const maxPanY = zoom <= 1.001 ? 0 : Math.max(box.h * 0.45 * (1 - 1 / zoom), (box.h - availH / scale) / 2 + 24);
+  const panX = maxPanX ? Math.max(-maxPanX, Math.min(maxPanX, cam.panX || 0)) : 0;
+  const panY = maxPanY ? Math.max(-maxPanY, Math.min(maxPanY, cam.panY || 0)) : 0;
+  const cxPx = left + availW / 2;
+  const cyPx = top + availH / 2;
+  return {
+    x: box.cx + panX - cxPx / scale,
+    y: box.cy + panY - cyPx / scale,
+    w: vbW,
+    h: vbH,
+    scale,
+    baseScale,
+    zoom,
+    panX,
+    panY,
+    cxPx,
+    cyPx,
+  };
+}
+
 // Windfall: the two cards that complete the best build, else the two you hold fewest of
 export function windfallPicks(hand, bank, costs, order) {
   const avail = (r, n) => bank[r] >= n;

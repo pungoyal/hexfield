@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hexfield · strategy trainer</title>
 <meta name="description" content="A hex-board settling and trading strategy game for 3–6 players with tough bots, a built-in coach, replays, and multiplayer.">
 <meta name="color-scheme" content="light">
@@ -32,6 +32,8 @@
   <symbol id="i-sound-on" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></symbol>
   <symbol id="i-sound-off" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
+  <symbol id="i-fs-enter" viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3H4zm14-3h-3V4h5v5h-2V6zM6 15v3h3v2H4v-5h2zm12 3v-3h2v5h-5v-2h3z"/></symbol>
+  <symbol id="i-fs-exit" viewBox="0 0 24 24"><path d="M9 4v5H4V7h3V4h2zm6 0h2v3h3v2h-5V4zM4 15h5v5H7v-3H4v-2zm11 5v-5h5v2h-3v3h-2z"/></symbol>
 </svg>
 
 <div class="app">
@@ -55,6 +57,7 @@
       <button class="btn ghost" id="btn-games" data-key="⇧G" title="Saved games, replays and your progress (Shift+G)"><svg><use href="#i-chart"/></svg><span>Games</span></button>
       <button class="btn ghost" id="btn-account" title="Your account" hidden><svg><use href="#i-user"/></svg><span></span></button>
       <button class="btn ghost" id="btn-help" data-key="?" title="Rules and shortcuts (?)"><svg><use href="#i-help"/></svg><span>Help</span></button>
+      <button class="btn ghost icon-only fullscreen-btn" id="btn-fullscreen" data-key="⇧Z" aria-pressed="false" aria-label="Enter full screen" title="Full screen tabletop (Shift+Z)"><svg><use href="#i-fs-enter"/></svg></button>
       <button class="btn" id="btn-new" data-key="⇧N" title="Start a new game (Shift+N)"><svg><use href="#i-plus"/></svg><span>New game</span></button>
     </nav>
   </header>
@@ -93,6 +96,11 @@
       <button class="btn ghost" id="rp-close" data-key="Esc" title="Leave the replay (Esc)">Close</button>
     </div>
     <div class="dice" id="dice" aria-label="Last roll"></div>
+    <div class="camera-hud" id="camera-hud" role="group" aria-label="Board zoom">
+      <button class="cam-btn" id="cam-out" type="button" aria-label="Zoom out (-)" title="Zoom out (-)" disabled>−</button>
+      <button class="cam-btn cam-pct" id="cam-reset" type="button" aria-label="Reset board zoom (0)" title="Reset view (0 or double-click sea)">100%</button>
+      <button class="cam-btn" id="cam-in" type="button" aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
+    </div>
     <div class="recap" id="recap" role="status" aria-live="polite"></div>
     <div class="victims" id="victims" popover></div>
     <div class="tip" id="tip" role="tooltip"></div>

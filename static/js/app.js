@@ -2,7 +2,7 @@
 // This module drives the game: boot, applying server views, the bot loop, wiring.
 
 import { loadMe, openAccount, wireAccount } from "./account.js";
-import { buildBoard, clearGlow, clearSpotlight, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, renderPieces, renderTargets } from "./board.js";
+import { buildBoard, clearGlow, clearSpotlight, fitBoard, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, renderPieces, renderTargets, wireBoardCamera } from "./board.js";
 import {
   clearPinnedReview, closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, pinReview, playHint,
   renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint,
@@ -11,7 +11,7 @@ import {
   applyPreset, clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
   renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
 } from "./dialogs.js";
-import { effects, handGains, isWideCockpit, modal, passivateTrade, recapTurn, toast, wireCockpit } from "./effects.js";
+import { effects, handGains, isWideCockpit, isWideMonitor, modal, passivateTrade, recapTurn, setCockpitCollapsed, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
 import { decorateKeys, onKey, renderKeys } from "./keys.js";
 import {
@@ -315,9 +315,13 @@ export function wireUI() {
   $("#btn-eval").onclick = showEval;
   $("#btn-review").onclick = showFullReview;
   wireCockpit(() => { if (S && B) render(); });
+  wireBoardCamera();
   $("#btn-study").onclick = () => {
     if (session.replay) return;
-    if (isWideCockpit()) { showEval(); return; }
+    if (isWideMonitor()) {
+      setCockpitCollapsed(isWideCockpit(), true);
+      return;
+    }
     const open = document.body.classList.contains("study-open") && !document.body.classList.contains("study-log");
     setStudy(!open, "coach");
   };
@@ -327,6 +331,11 @@ export function wireUI() {
     setStudy(!open, "log");
   };
   $("#btn-study-close").onclick = () => setStudy(false);
+  $("#btn-fullscreen")?.addEventListener("click", () => toggleFullscreen());
+  document.addEventListener("fullscreenchange", () => {
+    const active = !!document.fullscreenElement;
+    if (active !== document.body.classList.contains("fullscreen")) applyFullscreenUI(active);
+  });
   $("#btn-undo").onclick = undo;
   for (const b of $$(".dlg-undo")) b.onclick = undo;
   $("#btn-stats").onclick = showStats;
@@ -401,6 +410,11 @@ export function wireUI() {
     if (pl && e.pointerType === "mouse") highlightPlayer(Number(pl.dataset.p));
   });
   $("#players").addEventListener("pointerleave", clearSpotlight);
+  $("#bank").addEventListener("pointerover", (e) => {
+    const bk = e.target.closest(".bk[data-res]");
+    if (bk && e.pointerType === "mouse") highlightResource(bk.dataset.res);
+  });
+  $("#bank").addEventListener("pointerleave", clearSpotlight);
   const buildBar = $(".actions .build");
   const clearBuildPreview = () => { previewHandCost(null); clearSpotlight(); };
   buildBar.addEventListener("pointerover", (e) => {
@@ -522,7 +536,7 @@ export function wireUI() {
     if (lbl) lbl.textContent = prefs.speed[0].toUpperCase() + prefs.speed.slice(1);
   };
   syncSpeedUI();
-  $("#speed").onchange = (e) => { prefs.speed = e.target.value; save("speed", prefs.speed); syncSpeedUI(); };
+  $("#speed").onchange = (e) => { prefs.speed = e.target.value; save("speed", prefs.speed); syncSpeedUI(); e.target.blur(); };
   $("#btn-speed")?.addEventListener("click", () => {
     const order = ["fast", "normal", "slow"];
     prefs.speed = order[(order.indexOf(prefs.speed) + 1) % order.length];
@@ -578,7 +592,15 @@ export function wireUI() {
   document.body.classList.toggle("marks", prefs.marks);
   marks.onchange = () => { prefs.marks = marks.checked; save("marks", prefs.marks); document.body.classList.toggle("marks", prefs.marks); };
 
-  document.addEventListener("keydown", onKey);
+  // Mouse clicks on chrome buttons & switches should never trap focus (while preserving keyboard Tab + Space)
+  for (const sel of [".topbar", ".camera-hud", ".log-opts", ".coach-head"]) {
+    $(sel)?.addEventListener("click", (e) => {
+      const ctrl = e.target.closest("button, input[type=checkbox]");
+      if (ctrl && e.detail > 0) ctrl.blur();
+    });
+  }
+
+  window.addEventListener("keydown", onKey, true);
   wireLog();
   wireGames();
   wireAccount();
@@ -590,6 +612,49 @@ export function toggleMode(m) {
   clearSpotlight();
   previewHandCost(null);
   render();
+}
+
+// ------------------------------------------------------------------ desktop full screen theater
+let fsCollapsedCockpit = false;
+function applyFullscreenUI(on) {
+  const was = document.body.classList.contains("fullscreen");
+  document.body.classList.toggle("fullscreen", on);
+  const btn = $("#btn-fullscreen");
+  if (btn) {
+    const label = on ? "Exit full screen" : "Enter full screen";
+    btn.setAttribute("aria-pressed", String(on));
+    btn.setAttribute("aria-label", label);
+    btn.title = `${label} (Shift+Z)`;
+    btn.querySelector("use")?.setAttribute("href", on ? "#i-fs-exit" : "#i-fs-enter");
+  }
+  let framed = false;
+  if (on && !was && !session.replay) {
+    if (isWideMonitor() && !document.body.classList.contains("cockpit-collapsed")) {
+      fsCollapsedCockpit = true;
+      setCockpitCollapsed(true, true);
+      framed = true;
+    } else if (document.body.classList.contains("study-open")) {
+      setStudy(false);
+      framed = true;
+    }
+  } else if (!on && was) {
+    if (fsCollapsedCockpit && isWideMonitor() && !session.replay) {
+      setCockpitCollapsed(false, true);
+      framed = true;
+    }
+    fsCollapsedCockpit = false;
+  }
+  if (!framed) fitBoard(true);
+}
+
+export function toggleFullscreen(force) {
+  const want = force === undefined ? !document.body.classList.contains("fullscreen") : !!force;
+  applyFullscreenUI(want);
+  if (want && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else if (!want && document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
 }
 
 // ------------------------------------------------------------------ taking a move back in a shared game
@@ -636,7 +701,7 @@ export function syncTakeback() {
 
 export let undoing = false;
 export async function undo() {
-  if (!S?.can_undo || undoing || $("#dlg-pass").open) return; // (nobody's turn while the screen changes hands)
+  if (!S?.can_undo || session.replay || undoing || $("#dlg-pass").open) return; // (nobody's turn while the screen changes hands)
   undoing = true;
   if (S.mode === "hotseat") {
     askTakeback("confirm", "Take your last decision back?", "Only if everyone at the table agrees. The dice and the cards stay as they were.", "Take it back", "Keep it");

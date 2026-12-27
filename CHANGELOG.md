@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Desktop full-screen tabletop & mobile ergonomics:
+  * **Full-bleed desktop ocean canvas (`≥900px`):** the ocean and cartographic chart fill the entire viewport edge-to-edge behind frosted-parchment HUD panels and a fixed-geometry floating action dock, with smooth island reframing (`stageViewBox`) on rail/fullscreen/replay changes and zero layout shift on turns, mouse/keyboard switching, or transient trade/offer drawers.
+  * **Global keyboard shortcuts & Full Screen Theater (`Shift+Z`):** global capture-phase routing so Full Screen (`Shift+Z`), tabletop toggles (`Shift+F/O/C/M/R/B`), Help (`?`), Dice (`Shift+S`), Games (`Shift+G`), New Game (`Shift+N`), bot-offer Hints (`H`), and desktop zoom (`+`/`-`/`0`) work across non-forced dialogs, replays, sliders, and buttons; plus a collapsible **Table Desk** right rail on `≥1680px` monitors and full-height left rail on `≥1400px`.
+  * **Desktop board camera & Bank spotlights:** opt-in zoom (`+`/`-`/`0`, mouse wheel toward cursor, double-click sea, and discreet top-right zoom pill) with bounded drag-to-pan when zoomed, plus resource cross-highlighting on Bank hover.
+  * **Phone refinements (`<900px`):** dock-clear top-left dice pill across 4P and 6P boards, `viewport-fit=cover` and `env(safe-area-inset-*)` support for notched phones and bottom-sheet drawers, frosted sticky tray lift, and larger top-bar touch targets.
 * Browser UX overhaul:
   * **Tactile tabletop audio:** zero-dependency procedural Web Audio Foley cues for dice rolls, 7/bandit alerts, resource payouts, wooden builds, town upgrades, brass trades, ventures, awards, and turn starts, with a top-bar mute toggle.
   * **1-click smart trading & quick-fill offers:** the status bar and Trade desk surface the optimal 1-click bank/dock trade to unlock your highest-priority build, build buttons show a `1⇄` badge when 1 trade away, unavailable bank rows collapse into a compact summary bar, and **Offer to players** includes one-click **For Trail / Village / Town / Venture** quick-fill chips.

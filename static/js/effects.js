@@ -1,6 +1,6 @@
 // What a change looks like: dice, flying cards, the turn recap, toasts.
 
-import { clearSpotlight } from "./board.js";
+import { clearSpotlight, fitBoard, syncDrawerClearance } from "./board.js";
 import { renderDice } from "./panels.js";
 import { playSound } from "./sound.js";
 import { B, G, S, els } from "./state.js";
@@ -179,8 +179,26 @@ export function handGains(evs) {
 // ------------------------------------------------------------------ cockpit & dialogs
 const WIDE_MQ = matchMedia("(min-width: 1680px)");
 const DESK_IDS = ["dlg-trade", "dlg-botoffer", "dlg-discard", "dlg-pick"];
-export const isWideCockpit = () => WIDE_MQ.matches;
-export const openModal = () => [...document.querySelectorAll("dialog[open]")].filter((d) => !d.closest("#desk-slot")).at(-1) || null;
+const modalStack = [];
+let cockpitChange = null;
+export const isWideMonitor = () => WIDE_MQ.matches;
+export const isWideCockpit = () => WIDE_MQ.matches && !document.body.classList.contains("cockpit-collapsed");
+export const openModal = () => {
+  for (let i = modalStack.length - 1; i >= 0; i--) {
+    const d = modalStack[i];
+    if (d.open && !d.closest("#desk-slot")) return d;
+  }
+  return [...document.querySelectorAll("dialog[open]")].filter((d) => !d.closest("#desk-slot")).at(-1) || null;
+};
+// Active dialog in true open order (top-layer stack first, then non-passive docked desk dialogs)
+export const activeDialog = () => openModal()
+  || [...document.querySelectorAll("#desk-slot dialog[open]")].filter((d) => !d.classList.contains("docked-passive")).at(-1)
+  || null;
+
+export function setCockpitCollapsed(collapsed, animate = true) {
+  document.body.classList.toggle("cockpit-collapsed", !!collapsed);
+  syncCockpit(cockpitChange, animate);
+}
 
 export function passivateTrade() {
   const t = $("#dlg-trade");
@@ -189,33 +207,43 @@ export function passivateTrade() {
   if (t.contains(document.activeElement)) document.activeElement.blur();
 }
 
-// On wide monitors (>=1680px), move the 4 in-game action dialogs into the right-rail desk slot
-// (non-modal, zero popups) and move Game Log into the left rail beneath Bank.
-export function syncCockpit(onChange) {
-  const wide = isWideCockpit();
+// On wide monitors (>=1680px), Game Log moves into the left rail beneath Bank.
+// When the right cockpit is open (not collapsed), the 4 in-game action dialogs dock
+// non-modally in the right-rail desk slot; when collapsed (e.g. Full Screen theater),
+// they become board-visible drawers so the island expands across the full screen.
+export function syncCockpit(onChange, animate = false) {
+  const wide = isWideMonitor();
+  const docked = isWideCockpit();
   const slot = $("#desk-slot");
   const left = $(".left"), right = $(".right"), log = $(".log-card");
-  document.body.classList.toggle("wide-cockpit", wide);
+  document.body.classList.toggle("wide-cockpit", docked);
+  $("#btn-study")?.setAttribute("aria-pressed", String(
+    wide ? docked : document.body.classList.contains("study-open") && !document.body.classList.contains("study-log"),
+  ));
+  const stTitle = $(".study-title");
+  if (stTitle) stTitle.textContent = docked ? "Table Desk" : "Deep Study";
   if (log) (wide ? left : right)?.append(log);
   if (slot) {
     for (const id of DESK_IDS) {
       const dlg = $("#" + id);
       if (!dlg) continue;
-      const target = wide ? slot : document.body;
+      const target = docked ? slot : document.body;
       if (dlg.parentElement === target) continue;
       const wasOpen = dlg.open;
       const wasPassive = dlg.classList.contains("docked-passive");
       if (wasOpen) dlg.close();
       dlg.classList.remove("docked-passive");
       target.append(dlg);
-      if (wasOpen && !(id === "dlg-trade" && !wide && wasPassive)) modal(dlg);
+      if (wasOpen && !(id === "dlg-trade" && !docked && wasPassive)) modal(dlg);
     }
   }
   placeToasts();
   onChange?.();
+  fitBoard(animate);
 }
 
 export function wireCockpit(onChange) {
+  cockpitChange = onChange;
   syncCockpit(onChange);
   WIDE_MQ.addEventListener("change", () => syncCockpit(onChange));
   document.addEventListener("pointerdown", (e) => {
@@ -231,7 +259,9 @@ export function wireCockpit(onChange) {
 
 export function syncDrawerState() {
   const dlg = openModal();
-  document.body.classList.toggle("drawer-open", !!(dlg && dlg.matches(".trade, .botoffer")));
+  const drawer = !!(dlg && dlg.matches(".trade, .botoffer"));
+  document.body.classList.toggle("drawer-open", drawer);
+  syncDrawerClearance();
 }
 
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts
@@ -246,7 +276,10 @@ export function modal(dlg) {
     syncDrawerState();
     return;
   }
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
+  const idx = modalStack.indexOf(dlg);
+  if (idx >= 0) modalStack.splice(idx, 1);
+  modalStack.push(dlg);
   dlgSize.observe(dlg);
   // without an explicit autofocus the browser focuses the first button (often ✕),
   // and Enter would press that instead of the dialog's ↵ action
@@ -276,9 +309,13 @@ export function placeToasts() {
     return;
   }
   if (innerWidth < 900) return;
-  const r = $(".board-wrap").getBoundingClientRect();
-  b.style.inset = `auto auto ${Math.max(8, innerHeight - r.bottom + 8)}px ${r.left + 6}px`;
-  b.style.width = `${Math.min(270, r.width * 0.42)}px`; // narrow: the island now reaches into this corner
+  const rs = getComputedStyle(document.documentElement);
+  const sL = parseFloat(rs.getPropertyValue("--stage-left")) || 14;
+  const sR = parseFloat(rs.getPropertyValue("--stage-right")) || 14;
+  const sB = parseFloat(rs.getPropertyValue("--stage-bottom")) || 116;
+  const stageW = Math.max(240, innerWidth - sL - sR);
+  b.style.inset = `auto auto ${Math.max(10, sB + 8)}px ${sL + 8}px`;
+  b.style.width = `${Math.min(280, stageW * 0.4)}px`;
 }
 // A dialog that leaves no room around it (most of them on a phone) is not talked over:
 // what the game has to say waits until it closes. Problems are shown at once.
@@ -290,7 +327,9 @@ function crowded() {
   const d = dlg.getBoundingClientRect();
   return d.left < 230 && innerHeight - d.bottom < TOAST_ROOM && d.top < TOAST_ROOM;
 }
-document.addEventListener("close", () => {
+document.addEventListener("close", (e) => {
+  const idx = modalStack.indexOf(e.target);
+  if (idx >= 0) modalStack.splice(idx, 1);
   syncDrawerState();
   if (crowded()) return;
   if ($("#toasts").children.length) raiseToasts();
