@@ -5,7 +5,7 @@ import { BANDIT, boardDefs, compassRose, dockBadge, hexPoints, terrain, tokenArt
 import { calm, placeToasts } from "./effects.js";
 import { resetKeyCaches, setObvious } from "./keys.js";
 import { boardBox, stageViewBox } from "./logic.js";
-import { B, G, S, TOUCH, els, legal, myDecision } from "./state.js";
+import { B, G, S, TOUCH, els, legal, myDecision, prefs } from "./state.js";
 import { edgeLine, resetBoardCaches as resetTextCaches, trailsToward, spotName } from "./text.js";
 import { $, RES, esc, pc, resIcon, svg } from "./util.js";
 
@@ -632,7 +632,8 @@ export function chooseVictim(hex, vics, ev) {
   // the leader with the most cards first: key 1 and Space
   const worth = (q) => 2 * S.players[q].fame + S.players[q].cards;
   vics = [...vics].sort((a, b) => worth(b) - worth(a));
-  pop.innerHTML = `<h3>Steal from…</h3>` + vics.map((q, i) => `<button class="btn ghost" data-q="${q}" data-key="${i + 1}" style="--pc:${pc(q)}"><span class="dot"></span>${esc(S.players[q].name)} <span class="muted">${S.players[q].cards} cards · ${S.players[q].fame} fame</span></button>`).join("");
+  const kid = !!prefs.minimal;
+  pop.innerHTML = `<h3>${kid ? "Take a card from…" : "Steal from…"}</h3>` + vics.map((q, i) => `<button class="btn ghost" data-q="${q}" data-key="${i + 1}" style="--pc:${pc(q)}"><span class="dot"></span>${esc(S.players[q].name)} <span class="muted">${S.players[q].cards} cards · ${S.players[q].fame} ${kid ? "★" : "fame"}</span></button>`).join("");
   pop.style.left = `${Math.min(ev.clientX + 8, innerWidth - 240)}px`;
   pop.style.top = `${Math.min(ev.clientY + 8, innerHeight - 160)}px`;
   pop.onclick = (e) => {
@@ -651,28 +652,31 @@ export function onBoardHover(ev) {
   if (cam.dragged) { tip.classList.remove("show"); return; }
   const v = ev.target.closest("[data-v]");
   const hx = ev.target.closest("[data-h]");
+  const kid = !!prefs.minimal;
   let html = null;
   if (v) {
     const vx = B.vertices[Number(v.dataset.v)];
-    const what = { settle: "Build a village", town: "Upgrade to a town" }[v.dataset.kind];
+    const what = { settle: kid ? "Build a village here!" : "Build a village", town: kid ? "Upgrade to a town!" : "Upgrade to a town" }[v.dataset.kind];
     const lines = (vx.hexes || []).map((h) => B.hexes[h]).filter((h) => h.res)
       .map((h) => `<span class="tt-line">${resIcon(RES.indexOf(h.res))}<b>${h.num}</b> ${h.res} <span class="tt-pips">${"•".repeat(h.pips)}</span></span>`).join("");
     const dock = vx.dock ? `<span class="tt-line muted">⚓ ${vx.dock === "any" ? "3:1 dock" : `2:1 ${vx.dock} dock`}</span>` : "";
-    const gain = what ? `<span class="muted">+${vx.pips} pips to your income</span>` : `<span class="muted">${vx.pips} pips</span>`;
+    const gain = kid
+      ? `<span class="muted">${vx.pips >= 10 ? "★ Great spot — rolls a lot!" : vx.pips >= 7 ? "Good spot — rolls often" : "Rolls sometimes"}</span>`
+      : what ? `<span class="muted">+${vx.pips} pips to your income</span>` : `<span class="muted">${vx.pips} pips</span>`;
     html = `${what ? `<b style="color:var(--accent)">${what}</b><br>` : ""}${lines || "<span class='muted'>coast</span>"}${dock}${gain}`;
   } else if (ev.target.closest(".e-target")) {
-    html = `<b style="color:var(--accent)">Build a trail</b><br><span class="muted">timber + clay</span>`;
+    html = `<b style="color:var(--accent)">${kid ? "Build a trail here!" : "Build a trail"}</b><br><span class="muted">timber + clay</span>`;
   } else if (hx) {
     const i = Number(hx.dataset.h), h = B.hexes[i];
     const robbing = !!ev.target.closest(".hex-target");
-    html = h.res ? `${robbing ? `<b style="color:var(--accent)">Move the bandit here</b><br>` : ""}<b>${h.num} ${h.res}</b> <span class="muted">(${h.pips} pips)</span>` : "<b>Badlands</b>";
+    html = h.res ? `${robbing ? `<b style="color:var(--accent)">Move the bandit here</b><br>` : ""}<b>${h.num} ${h.res}</b>${kid ? "" : ` <span class="muted">(${h.pips} pips)</span>`}` : "<b>Badlands</b>";
     const hit = banditHits(i);
     const who = Object.keys(hit).map(Number);
-    if (who.length) html += who.map((p) => `<span class="tt-line"><span class="dot" style="background:${pc(p)}"></span>${esc(S.players[p].name)} <span class="muted">${robbing ? "loses" : "earns"} ${hit[p]} pips</span></span>`).join("");
+    if (who.length) html += who.map((p) => `<span class="tt-line"><span class="dot" style="background:${pc(p)}"></span>${esc(S.players[p].name)} <span class="muted">${kid ? (robbing ? "blocked" : "collects here") : `${robbing ? "loses" : "earns"} ${hit[p]} pips`}</span></span>`).join("");
     else if (h.res) html += `<span class="tt-line muted">no buildings</span>`;
-    if (robbing && hit[S.human]) html += `<span class="tt-line" style="color:var(--bad)">blocks your own income</span>`;
+    if (robbing && hit[S.human]) html += `<span class="tt-line" style="color:var(--bad)">${kid ? "blocks your own tiles!" : "blocks your own income"}</span>`;
     const vics = robbing ? S.legal.bandit?.[i] || [] : [];
-    if (vics.some((q) => q !== -1)) html += `<span class="tt-line muted">steal from ${vics.filter((q) => q !== -1).map((q) => `${esc(S.players[q].name)} (${S.players[q].cards})`).join(" or ")}</span>`;
+    if (vics.some((q) => q !== -1)) html += `<span class="tt-line muted">${kid ? "take a card from" : "steal from"} ${vics.filter((q) => q !== -1).map((q) => `${esc(S.players[q].name)} (${S.players[q].cards})`).join(" or ")}</span>`;
     if (i === S?.bandit) html += `<span class="tt-line muted">bandit is here</span>`;
   }
   if (!html) { tip.classList.remove("show"); return; }

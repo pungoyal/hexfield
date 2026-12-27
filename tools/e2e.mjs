@@ -101,12 +101,13 @@ try {
   await page.waitFor(`!document.body.classList.contains("fullscreen")`, 4000, "Shift+Z exits full screen even while Help is open");
   await page.key("?");
   await page.waitFor(`!document.querySelector("#dlg-info").open`, 4000, "? toggles help closed");
-  // Minimal UI (Shift+X) hides coach & peripheral panels and turns off server reviews; Shift+K toggles coach off/on
+  // Kid Mode (Shift+X) hides coach & peripheral panels, switches to kid-friendly copy, and turns off server reviews; Shift+K toggles coach off/on
   await page.key("X", { shift: true });
-  await page.waitFor(`document.body.classList.contains("minimal") && document.body.classList.contains("coach-off")`, 4000, "Shift+X enters minimal UI");
-  check(await page.eval(`getComputedStyle(document.querySelector(".econ")).display === "none" && getComputedStyle(document.querySelector("#btn-study")).display === "none"`), "minimal UI did not hide income and coach");
+  await page.waitFor(`document.body.classList.contains("minimal") && document.body.classList.contains("coach-off")`, 4000, "Shift+X enters Kid Mode");
+  check(await page.eval(`getComputedStyle(document.querySelector(".econ")).display === "none" && getComputedStyle(document.querySelector("#btn-study")).display === "none"`), "Kid Mode did not hide income and coach");
+  check(await page.eval(`document.querySelector("#btn-end").textContent.includes("Done") && !!document.querySelector("#players .p-star")`), "Kid Mode did not apply star scoreboard and Done label");
   await page.key("X", { shift: true });
-  await page.waitFor(`!document.body.classList.contains("minimal") && !document.body.classList.contains("coach-off")`, 4000, "Shift+X exits minimal UI");
+  await page.waitFor(`!document.body.classList.contains("minimal") && !document.body.classList.contains("coach-off")`, 4000, "Shift+X exits Kid Mode");
   await page.key("K", { shift: true });
   await page.waitFor(`document.body.classList.contains("coach-off") && !document.body.classList.contains("minimal")`, 4000, "Shift+K switches coach off");
   await page.key("K", { shift: true });

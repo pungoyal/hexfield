@@ -20,8 +20,8 @@ import {
 } from "./panels.js";
 import { playSound, unlockAudio } from "./sound.js";
 import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
-import { human } from "./text.js";
-import { $, $$, VENTURES, SPEEDS, save, sleep } from "./util.js";
+import { BUILD_NAMES, human } from "./text.js";
+import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, sleep } from "./util.js";
 
 const TITLE = document.title;
 
@@ -229,7 +229,7 @@ export function pollReviews() {
 }
 
 export function maybeAutoRoll() {
-  if (G.holdAutoRoll || !prefs.autoroll || !myDecision() || S.phase !== "pre_roll") return;
+  if (prefs.minimal || G.holdAutoRoll || !prefs.autoroll || !myDecision() || S.phase !== "pre_roll") return;
   const kinds = S.legal.kinds || [];
   // only a ranger is worth playing before the roll; other ventures can wait until after it
   if (kinds.includes("roll") && !kinds.includes("play_ranger")) {
@@ -308,6 +308,7 @@ export function wireUI() {
   board.addEventListener("pointerleave", () => $("#tip").classList.remove("show"));
 
   $("#btn-roll").onclick = () => act(["roll"]);
+  $("#dice").onclick = () => { if (can("roll") && !G.busy) act(["roll"]); };
   $("#btn-end").onclick = () => { G.mode = null; act(["end"]); };
   decorateKeys();
   $("#btn-venture").onclick = () => act(["buy_venture"]);
@@ -400,11 +401,23 @@ export function wireUI() {
   }, { passive: true });
 
   // Interactive board cross-highlighting: Hand cards, Income rows/numbers, Player cards, Build previews
+  let pinnedRes = null;
   $("#hand").addEventListener("pointerover", (e) => {
     const c = e.target.closest(".rcard");
     if (c && e.pointerType === "mouse") highlightResource(c.dataset.res);
   });
-  $("#hand").addEventListener("pointerleave", clearSpotlight);
+  $("#hand").addEventListener("pointerleave", () => { if (!pinnedRes) clearSpotlight(); });
+  $("#hand").addEventListener("click", (e) => {
+    const c = e.target.closest(".rcard");
+    if (!c) return;
+    if (pinnedRes === c.dataset.res) { pinnedRes = null; clearSpotlight(); return; }
+    pinnedRes = c.dataset.res;
+    highlightResource(pinnedRes);
+    if (prefs.minimal) playSound("tick");
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (pinnedRes && !e.target.closest("#hand")) { pinnedRes = null; clearSpotlight(); }
+  }, { passive: true });
   $("#econ").addEventListener("pointerover", (e) => {
     if (e.pointerType !== "mouse") return;
     const num = e.target.closest(".ec-num");
@@ -441,6 +454,31 @@ export function wireUI() {
     if (!b.disabled && b.dataset.mode) previewBuild(b.dataset.mode);
   });
   buildBar.addEventListener("focusout", clearBuildPreview);
+  // In Kid Mode, tapping a greyed-out build button shows which cards you still need and highlights them in hand
+  buildBar.addEventListener("click", (e) => {
+    if (!prefs.minimal || !myDecision() || !["main", "special_build"].includes(S?.phase)) return;
+    if (e.target.closest("button:not(:disabled)")) return;
+    const b = $$(".btn.tool:disabled[data-cost]", buildBar).find((el) => {
+      const r = el.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    });
+    if (!b) return;
+    const costKey = b.dataset.cost, name = BUILD_NAMES[costKey];
+    const miss = COSTS[costKey].map((n, r) => Math.max(0, n - S.hand[r]));
+    previewHandCost(costKey);
+    clearTimeout(buildBar._kidTimer);
+    buildBar._kidTimer = setTimeout(() => previewHandCost(null), 2200);
+    playSound("tick");
+    if (miss.some(Boolean)) {
+      const need = miss.map((n, r) => (n ? `${n} ${RES[r]}` : "")).filter(Boolean).join(" + ");
+      toast(`Need more cards for a ${name}`, `You still need ${need}!`, "var(--brass)", 2600);
+    } else {
+      const msg = costKey === "town" ? "Build a village first, then upgrade it to a town!"
+        : costKey === "venture" ? "No more special cards left!"
+        : "Build a trail first to reach an open spot!";
+      toast(`Can't build a ${name} yet`, msg, "var(--muted)", 2600);
+    }
+  });
 
   // Quick presets in Set the Table
   $("#new-presets")?.addEventListener("click", (e) => {
@@ -480,10 +518,18 @@ export function wireUI() {
   vh.addEventListener("click", (e) => {
     // a press-and-hold was a look, not a play
     if (heldShown) { heldShown = false; return; }
-    const c = e.target.closest(".dcard.playable");
-    if (!c || G.busy) return;
+    const card = e.target.closest(".dcard");
+    if (!card || G.busy) return;
+    if (!card.classList.contains("playable")) {
+      if (prefs.minimal) {
+        showVenturePeek(card);
+        clearTimeout(vh._peekTimer);
+        vh._peekTimer = setTimeout(() => showVenturePeek(null), 2200);
+      }
+      return;
+    }
     showVenturePeek(null);
-    const k = Number(c.dataset.venture);
+    const k = Number(card.dataset.venture);
     if (k === 3) openPick("hoard");
     else if (k === 4) openPick("windfall");
     else act([VENTURES[k].play]);
@@ -673,7 +719,7 @@ export function syncExperienceUI(animate = false) {
   document.body.classList.toggle("coach-off", !coached);
   const btn = $("#btn-minimal");
   if (btn) {
-    const label = minimal ? "Exit minimal UI" : "Minimal no-distraction UI";
+    const label = minimal ? "Exit Kid Mode" : "Kid Mode — simple tabletop";
     btn.setAttribute("aria-pressed", String(minimal));
     btn.setAttribute("aria-label", label);
     btn.title = `${label} (Shift+X)`;
@@ -696,10 +742,10 @@ export function toggleMinimal(force) {
   save("minimal", prefs.minimal);
   syncExperienceUI(true);
   toast(
-    prefs.minimal ? "Minimal UI" : "Full table UI",
-    prefs.minimal ? "No distractions, coaching off · Shift+X to exit" : coachEnabled() ? "Telemetry and coaching restored." : "Telemetry restored (coach is off · Shift+K to enable).",
-    "var(--muted)",
-    2000,
+    prefs.minimal ? "★ Kid Mode on!" : "Full table UI",
+    prefs.minimal ? "Simple board, big buttons, and stars to 10! (Shift+X to exit)" : coachEnabled() ? "Telemetry and coaching restored." : "Telemetry restored (coach is off · Shift+K to enable).",
+    prefs.minimal ? "var(--brass)" : "var(--muted)",
+    2200,
   );
 }
 

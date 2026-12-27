@@ -1,7 +1,7 @@
 // The side panels and the tray: players, hand, actions, status, dice, bank, income, log.
 
 import { bestUnlockTrade, unlockTradeFor } from "./logic.js";
-import { B, G, S, TOUCH, awaited, can, coachEnabled, myDecision, roundName, session } from "./state.js";
+import { B, G, S, TOUCH, awaited, can, coachEnabled, myDecision, prefs, roundName, session } from "./state.js";
 import { BUILD_NAMES, availableBuildOrder, canEverBuild, hexName, plain, production, tradesShort } from "./text.js";
 import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, resIcon, setHTML } from "./util.js";
 
@@ -15,6 +15,7 @@ export function renderPlayers() {
       return d;
     }));
   }
+  const kid = prefs.minimal && !session.replay;
   const due = awaited();
   // S.current stays on seat 1 through setup
   const turn = S.phase.startsWith("setup") ? S.actor : S.current;
@@ -25,8 +26,10 @@ export function renderPlayers() {
     el.classList.toggle("me", p === S.human);
     const wait = due.includes(p);
     el.classList.toggle("awaited", wait);
-    const tag = pl.open ? "open" : pl.bot ? esc(pl.style || pl.level)
-      : wait ? `<i class="p-due"></i>${p === S.human ? "your" : "their"} ${S.takeback || p !== S.actor ? "answer" : "move"}` : p === S.human ? "you" : "player";
+    const tag = kid
+      ? (pl.open ? "open" : p === turn && S.phase !== "game_over" ? (p === S.human ? "Your turn!" : "Playing") : p === S.human ? "You" : "")
+      : (pl.open ? "open" : pl.bot ? esc(pl.style || pl.level)
+        : wait ? `<i class="p-due"></i>${p === S.human ? "your" : "their"} ${S.takeback || p !== S.actor ? "answer" : "move"}` : p === S.human ? "you" : "player");
     const hid = p === S.human && pl.hidden_fame ? `<span class="hid" title="includes ${pl.hidden_fame} hidden landmark(s)">★${pl.hidden_fame}</span>` : "";
     const badges = [];
     // the two awards ride in the header as icon chips (2 fame each); warnings get a line of their own
@@ -35,7 +38,9 @@ export function renderPlayers() {
     // a player within two points of winning is the one to stop (bots may also hold hidden Landmarks)
     const close = S.phase !== "game_over" && pl.fame >= 8;
     el.classList.toggle("threat", close && p !== S.human);
-    if (close) badges.push(`<span class="badge near">${10 - pl.fame} fame from winning${pl.bot ? " (or fewer)" : ""}</span>`);
+    if (close) badges.push(kid
+      ? `<span class="badge near">${10 - pl.fame} ★ to win!</span>`
+      : `<span class="badge near">${10 - pl.fame} fame from winning${pl.bot ? " (or fewer)" : ""}</span>`);
     const owe = S.discards_pending[p] ? ` · discarding ${S.discards_pending[p]}` : "";
     const inc = production(p).total;
     const perRoll = (inc / 36).toFixed(1);
@@ -44,8 +49,8 @@ export function renderPlayers() {
     const html = `
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
-        <span class="p-tag" ${pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>${awards}
-        <span class="p-fame" title="${pl.fame} of 10 fame${leftTip ? ` · ${leftTip}` : ""}">${hid}<b>${pl.fame}</b><small>/ 10</small></span>
+        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards}
+        <span class="p-fame" title="${pl.fame} of 10 ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : hid}<b>${pl.fame}</b><small>/ 10</small></span>
       </div>
       <div class="p-race" title="${pl.fame} of 10 fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
@@ -81,8 +86,9 @@ export function renderHand() {
     c.classList.toggle("zero", n === 0);
     c.title = `${n} ${r} · trade ${S.ratios[i]}:1 (hover to highlight ${r} hexes)`;
   });
+  const kid = prefs.minimal && !session.replay;
   const size = S.hand.reduce((a, b) => a + b, 0);
-  setHTML($("#hand-cap"), `<span>Your hand</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">a 7 costs you ${Math.floor(size / 2)}</span>` : ""}`);
+  setHTML($("#hand-cap"), `<span>${kid ? "Your cards" : "Your hand"}</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">${kid ? "Over 7! Build or trade" : `a 7 costs you ${Math.floor(size / 2)}`}</span>` : ""}`);
   const dh = $("#venturehand");
   const cards = [], ready = new Set();
   VENTURES.forEach((d, k) => {
@@ -103,7 +109,7 @@ export function renderHand() {
   // a redraw under an open close-up: point it at the new copy of the card, or close it
   if ($("#vpeek").classList.contains("show")) showVenturePeek(dh.querySelector(".dcard:hover, .dcard:focus-visible"));
   const nVenture = S.ventures.reduce((a, b) => a + b, 0) + S.new_ventures.reduce((a, b) => a + b, 0);
-  setHTML($("#venture-cap"), `<span>Ventures</span>${nVenture ? `<b>${nVenture}</b>` : ""}${ready.size && myDecision() ? `<span class="cap-ready">${ready.size === 1 ? "1 playable" : `${ready.size} playable`}</span>` : ""}`);
+  setHTML($("#venture-cap"), `<span>${kid ? "Special cards" : "Ventures"}</span>${nVenture ? `<b>${nVenture}</b>` : ""}${ready.size && myDecision() ? `<span class="cap-ready">${kid ? "Tap to play!" : ready.size === 1 ? "1 playable" : `${ready.size} playable`}</span>` : ""}`);
 }
 
 // why a venture can't be played right now (shown on the card), or "" if it can / it's not your turn
@@ -172,10 +178,15 @@ export function renderActions() {
   const pre = mine && S.phase === "pre_roll";
   const main = mine && S.phase === "main";
   const special = mine && S.phase === "special_build";
+  const kid = prefs.minimal && !session.replay;
   const roll = $("#btn-roll");
   roll.disabled = !can("roll") || G.busy;
   roll.classList.toggle("pulse", pre);
   roll.classList.toggle("obvious", can("roll"));
+  const rollLbl = roll.querySelector("span");
+  const rollText = kid ? "Roll dice!" : "Roll";
+  if (rollLbl && rollLbl.textContent !== rollText) rollLbl.textContent = rollText;
+  $("#dice")?.classList.toggle("can-roll", can("roll") && !G.busy);
   // "go": what you can press right now grows; "go-main" is the one step that moves the game on
   const go = (el, on, lead = false) => { el.classList.toggle("go", on); el.classList.toggle("go-main", on && lead); };
   go(roll, can("roll"), true);
@@ -232,7 +243,7 @@ export function renderActions() {
   end.classList.toggle("pulse", onlyEnd);
   end.classList.toggle("obvious", can("end") && onlyEnd && !tradeFirst); // nothing left to do: Space ends the turn
   go(end, can("end"), onlyEnd);
-  const label = special ? "Pass" : "End turn";
+  const label = special ? "Pass" : kid ? "Done" : "End turn";
   if (end.firstChild.nodeValue !== label) end.firstChild.nodeValue = label;
   end.title = special ? "Done building: pass to the next player (E)" : "End your turn (E)";
 }
@@ -259,7 +270,13 @@ export function nearBuild() {
 // main phase, no build mode: what you can build now, else what's closest
 export function mainStatus() {
   const ready = BUILD_BUTTONS.filter(([, kind]) => can(kind));
-  const vs = playableVentures(), vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
+  const vs = playableVentures();
+  if (prefs.minimal && !session.replay) {
+    if (ready.length) return `You can build: ${ready.map(([, , cost]) => BUILD_NAMES[cost]).join(" or ")}!`;
+    if (vs.length) return "Tap a golden card to play it, or tap Done!";
+    return "Swap cards with Trade, or tap Done!";
+  }
+  const vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
   if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]} <kbd>${$(id).dataset.key}</kbd>`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
   if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : " — or end turn <kbd>E</kbd>"}`;
   if (coachEnabled()) {
@@ -280,6 +297,7 @@ const WAITING_TO = { setup_village: " to place", setup_trail: " to place", pre_r
 export function renderStatus(thinker) {
   let text, p = S.current, mine = false, spin = false;
   const name = (q) => esc(S.players[q].name);
+  const kid = prefs.minimal && !session.replay;
   if (session.replay) {
     text = `Replay${S.phase === "game_over" ? ` — ${name(S.winner)} won` : ""}`;
     p = S.phase === "game_over" ? S.winner : S.actor;
@@ -291,22 +309,22 @@ export function renderStatus(thinker) {
     text = t.from === S.human ? "Waiting for their answer" : t.mine ? `${name(t.from)} asks to take a move back`
       : `Waiting for the others to answer ${name(t.from)}`;
   } else if (S.phase === "game_over") {
-    text = S.winner === S.human ? "You win! ♛" : `${name(S.winner)} wins`;
+    text = S.winner === S.human ? (kid ? "★ You win! ★" : "You win! ♛") : `${name(S.winner)} wins${kid ? "!" : ""}`;
     p = S.winner;
   } else if (S.pending_offer) {
-    text = `${name(S.pending_offer.from)} offers you a trade`; p = S.pending_offer.from; mine = true;
+    text = kid ? `${name(S.pending_offer.from)} wants to swap cards!` : `${name(S.pending_offer.from)} offers you a trade`; p = S.pending_offer.from; mine = true;
   } else if (S.actor === S.human && myDecision()) {
     mine = true; p = S.human;
     switch (S.phase) {
-      case "setup_village": text = `Place your ${S.setup_idx < S.n ? "1st" : "2nd"} village · ${TOUCH ? "tap a spot" : "click a spot or press <kbd>Space</kbd> for aids"}`; break;
-      case "setup_trail": text = `Place a trail next to it · ${TOUCH ? "tap one" : "click or press <kbd>Space</kbd> for letters"}`; break;
-      case "pre_roll": { const vs = playableVentures(); text = vs.length ? `Roll the dice <kbd>R</kbd> — or play ${vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ")} first` : "Roll the dice"; break; }
-      case "main": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}` : mainStatus(); break;
-      case "discard": text = `Discard ${S.discard_owed} cards`; break;
-      case "move_bandit": text = `Move the bandit · ${TOUCH ? "tap a hex" : "click a hex or press <kbd>Space</kbd>"}`; break;
-      case "free_trails": text = `Place a free trail (${S.free_trails} left)`; break;
-      case "special_build": text = G.mode ? `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`
-        : `Special build after ${name(S.current)}'s turn — build, or pass <kbd>E</kbd>`; break;
+      case "setup_village": text = kid ? `Pick a glowing spot for your ${S.setup_idx < S.n ? "1st" : "2nd"} village!` : `Place your ${S.setup_idx < S.n ? "1st" : "2nd"} village · ${TOUCH ? "tap a spot" : "click a spot or press <kbd>Space</kbd> for aids"}`; break;
+      case "setup_trail": text = kid ? "Pick a glowing path for your trail!" : `Place a trail next to it · ${TOUCH ? "tap one" : "click or press <kbd>Space</kbd> for letters"}`; break;
+      case "pre_roll": { const vs = playableVentures(); text = kid ? (vs.length ? "Your turn! Tap Roll dice, or play a golden card!" : "Your turn! Tap Roll dice!") : (vs.length ? `Roll the dice <kbd>R</kbd> — or play ${vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ")} first` : "Roll the dice"); break; }
+      case "main": text = G.mode ? (kid ? `Tap a glowing spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`) : mainStatus(); break;
+      case "discard": text = kid ? `A 7! Pick ${S.discard_owed} cards to give back` : `Discard ${S.discard_owed} cards`; break;
+      case "move_bandit": text = kid ? "A 7! Tap a land tile to move the bandit!" : `Move the bandit · ${TOUCH ? "tap a hex" : "click a hex or press <kbd>Space</kbd>"}`; break;
+      case "free_trails": text = kid ? `Tap a glowing path for a free trail! (${S.free_trails} left)` : `Place a free trail (${S.free_trails} left)`; break;
+      case "special_build": text = G.mode ? (kid ? `Tap a glowing spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`)
+        : (kid ? `Bonus build! Build something, or tap Pass` : `Special build after ${name(S.current)}'s turn — build, or pass <kbd>E</kbd>`); break;
       default: text = S.phase;
     }
   } else {
@@ -317,13 +335,15 @@ export function renderStatus(thinker) {
       const what = !due.includes(S.actor) ? " to answer" : due.length > 1 ? "" : WAITING_TO[S.phase] ?? "";
       text = `Waiting for ${new Intl.ListFormat("en").format(due.map(name))}${what}…`;
     } else {
-      text = S.phase === "discard" ? `${name(p)} is discarding…` : S.phase.startsWith("setup") ? `${name(p)} is placing…` : `${name(p)} is thinking…`;
+      text = kid
+        ? (S.phase === "discard" ? `${name(p)} is picking cards…` : S.phase.startsWith("setup") ? `${name(p)} is placing…` : `${name(p)}'s turn…`)
+        : (S.phase === "discard" ? `${name(p)} is discarding…` : S.phase.startsWith("setup") ? `${name(p)} is placing…` : `${name(p)} is thinking…`);
     }
   }
   // once the game is over the pill reopens the result (it can be dismissed to look at the board)
   const more = S.takeback?.from === S.human && !session.replay ? `<button class="pill-link" id="tb-withdraw">Withdraw</button>`
     : S.phase === "game_over" && S.summary ? `<button class="pill-link" id="show-over">Results</button>` : "";
-  const html = `<div class="pill ${mine ? "mine" : ""}" style="--pc:${pc(p)}">${spin ? `<span class="spinner"></span>` : `<span class="dot"></span>`}<span>${text}</span>${more.includes("tb-withdraw") ? "" : `<span class="muted" style="font-weight:500">· ${roundName()}</span>`}${more}</div>`;
+  const html = `<div class="pill ${mine ? "mine" : ""}" style="--pc:${pc(p)}">${spin ? `<span class="spinner"></span>` : `<span class="dot"></span>`}<span>${text}</span>${more.includes("tb-withdraw") || kid ? "" : `<span class="muted" style="font-weight:500">· ${roundName()}</span>`}${more}</div>`;
   setHTML($("#status"), html);
 }
 
@@ -342,7 +362,8 @@ export function renderDice(animate) {
   const html = (who ? `<span class="d-who">${who}${gain}</span>` : "") + `<span class="d-row">${d1 ? die(d1, false) + die(d2, true) : ""}<span class="total ${total === 7 ? "seven" : ""}">${total}</span></span>`;
   // before a roll the dice on show are the previous player's
   box.classList.toggle("stale", S.phase === "pre_roll" || S.phase.startsWith("setup"));
-  box.title = box.classList.contains("stale") ? `Last roll: ${who.replace(" rolled", "")} — not yours this turn` : "";
+  box.classList.toggle("can-roll", can("roll") && !G.busy);
+  box.title = can("roll") ? "Tap to roll the dice!" : box.classList.contains("stale") ? `Last roll: ${who.replace(" rolled", "")} — not yours this turn` : "";
   // fresh dice elements replay the tumble animation
   if (animate) { box.dataset.html = ""; box.classList.add("rolling"); }
   setHTML(box, html);
