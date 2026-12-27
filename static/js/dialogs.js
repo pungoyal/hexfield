@@ -222,17 +222,16 @@ export function renderTrade() {
   $("#bank-h").innerHTML = kid ? "Swap with the Bank" : `Bank &amp; docks <span class="muted">· one click per trade</span>`;
   $("#offer-h").textContent = kid ? "Swap with Players" : "Offer to players";
 
-  // Quick Unlock banner: 1-click bank/dock trade that unlocks the best unaffordable build
+  // Quick Unlock banner: 1-click bank/dock trade that unlocks the best unaffordable build (coach only)
+  const coached = coachEnabled();
   const qu = $("#quick-unlock");
   const buildOrder = availableBuildOrder();
   if (qu) {
-    const best = live && (S.legal.kinds || []).includes("bank")
+    const best = coached && live && (S.legal.kinds || []).includes("bank")
       ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, buildOrder) : null;
     qu.hidden = !best;
     if (best) {
-      qu.innerHTML = kid
-        ? `<div class="qu-body"><span class="qu-tag">★ Easy swap!</span><span class="qu-txt">Swap ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]} for a <b>${BUILD_NAMES[best.build]}</b>!</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Swap!</button>`
-        : `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`;
+      qu.innerHTML = `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`;
     }
   }
 
@@ -247,6 +246,7 @@ export function renderTrade() {
       return;
     }
     const unlocks = (j) => {
+      if (!coached) return "";
       const after = S.hand.map((n, k) => n + (k === j) - (k === i ? ratio : 0));
       const gain = Object.keys(COSTS).filter((k) => !covers(S.hand, COSTS[k]) && covers(after, COSTS[k]));
       return gain.length ? `<i class="bt-unlock" title="Lets you pay for: ${gain.map((k) => BUILD_NAMES[k]).join(", ")}">★</i>` : "";
@@ -264,10 +264,10 @@ export function renderTrade() {
     ? `<div class="bt-row bt-head"><span>You give</span><span class="bt-get">You get one <span class="muted">(→ held after)</span></span></div>${affordRows.join("")}`
     : "") + unavailSummary;
 
-  // Quick-fill offer templates for builds you don't yet cover
+  // Quick-fill offer templates for builds you don't yet cover (coach only)
   const op = $("#offer-presets");
   if (op) {
-    const chips = live ? buildOrder.filter((b) => !covers(S.hand, COSTS[b])).map((b) =>
+    const chips = coached && live ? buildOrder.filter((b) => !covers(S.hand, COSTS[b])).map((b) =>
       `<button class="op-chip" type="button" data-fill-build="${b}" title="Fill missing cards for ${BUILD_NAMES[b]}">For ${BUILD_NAMES[b]}</button>`) : [];
     op.innerHTML = chips.join("");
   }
@@ -315,6 +315,7 @@ export function obviousTrade() {
   const accept = $("#offer-replies [data-q]:not(:disabled):not([data-counter])");
   if (accept) return setObvious(dlg, accept);
   if (!$("#offer-send").disabled && !trade.replies) return setObvious(dlg, $("#offer-send"));
+  if (!coachEnabled()) return setObvious(dlg, null);
   const tr = bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder());
   const best = tr ? $(`#bank-trade [data-give="${tr.give}"][data-get="${tr.get}"]:not(:disabled)`) : null;
   setObvious(dlg, best);
@@ -385,27 +386,31 @@ export async function onTradeClick(e) {
 export function openPick(kind) {
   const dlg = $("#dlg-pick");
   const windfall = kind === "windfall";
+  const coached = coachEnabled();
   $("#pick-title").textContent = windfall ? "Windfall" : "Hoard";
-  $("#pick-sub").textContent = windfall ? "Take any two resources from the bank (the same one twice is fine)." : "Every opponent hands you all their cards of one resource. ≈ is what your card tracker reckons they hold between them.";
+  $("#pick-sub").textContent = windfall ? "Take any two resources from the bank (the same one twice is fine)."
+    : coached ? "Every opponent hands you all their cards of one resource. ≈ is what your card tracker reckons they hold between them."
+    : "Pick a resource: every other player hands you all of theirs.";
   const haul = (r) => Math.round(S.tracker?.[r] ?? 0);
   const picks = [];
   const box = $("#pick-res");
-  const rec = windfall ? windfallPicks(S.hand, S.bank, COSTS, BUILD_ORDER) : [RES.map((_, i) => i).sort((a, b) => (S.tracker?.[b] ?? 0) - (S.tracker?.[a] ?? 0))[0]];
+  const rec = coached ? (windfall ? windfallPicks(S.hand, S.bank, COSTS, BUILD_ORDER) : [RES.map((_, i) => i).sort((a, b) => (S.tracker?.[b] ?? 0) - (S.tracker?.[a] ?? 0))[0]]) : [];
   const draw = () => {
     box.innerHTML = RES.map((r, i) => {
       const n = picks.filter((x) => x === i).length;
       const off = windfall && S.bank[i] < 1;
-      const est = windfall || !S.tracker ? "" : `<span class="haul" title="Your tracker: opponents hold about ${S.tracker[i]} ${r}">≈${haul(i)}</span>`;
+      const est = windfall || !coached || !S.tracker ? "" : `<span class="haul" title="Your tracker: opponents hold about ${S.tracker[i]} ${r}">≈${haul(i)}</span>`;
       return `<button data-r="${i}" data-key="${i + 1}" aria-pressed="${n > 0}" ${off ? "disabled" : ""} title="${r} (${i + 1})"><div class="rcard r-${r}">${cardArt("card", r)}<span class="lbl">${r}</span>${n ? `<span class="n">${n}</span>` : ""}</div>${est}</button>`;
     }).join("");
     $("#pick-ok").disabled = picks.length !== (windfall ? 2 : 1);
     if (windfall) handStrip($("#pick-hand"), RES.map((_, r) => picks.filter((x) => x === r).length), picks.length ? "After" : "Your hand");
-    else handStrip($("#pick-hand"), RES.map((_, r) => (picks[0] === r ? haul(r) : 0)), picks.length ? "About" : "Your hand");
-    // the next recommended card, then Play
+    else if (coached) handStrip($("#pick-hand"), RES.map((_, r) => (picks[0] === r ? haul(r) : 0)), picks.length ? "About" : "Your hand");
+    else handStrip($("#pick-hand"), [0, 0, 0, 0, 0], "Your hand");
+    // the next recommended card, then Play (when coaching is off, only highlight Play once chosen)
     const left = rec.slice();
     for (const x of picks) { const i = left.indexOf(x); if (i >= 0) left.splice(i, 1); }
     const done = picks.length === (windfall ? 2 : 1);
-    setObvious(dlg, done ? $("#pick-ok") : box.querySelector(`[data-r="${left[0] ?? rec[0]}"]`));
+    setObvious(dlg, done ? $("#pick-ok") : coached ? box.querySelector(`[data-r="${left[0] ?? rec[0]}"]`) : null);
   };
   box.onclick = (e) => {
     const b = e.target.closest("[data-r]");

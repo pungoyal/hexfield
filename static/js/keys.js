@@ -96,10 +96,11 @@ export function keyTargets() {
       return { e, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, score: trailScore(e, have) };
     }),
   ];
-  // best first; equal spots in reading order, so the codes are easy to find
-  items.sort((a, b) => b.score - a.score || Math.round(a.y / 20) - Math.round(b.y / 20) || a.x - b.x);
+  // best first when coaching is on; plain reading order when coaching is off (no spot ranking hints)
+  const coached = coachEnabled();
+  items.sort((a, b) => (coached ? b.score - a.score : 0) || Math.round(a.y / 20) - Math.round(b.y / 20) || a.x - b.x);
   assignCodes(items, KEY_ABC);
-  if (items.length > 1) items[0].best = true;
+  if (coached && items.length > 1) items[0].best = true;
   return items;
 }
 
@@ -307,7 +308,7 @@ export function onKey(e) {
   if (label === " " && e.repeat) { e.preventDefault(); return; } // a held Space rolls once; it doesn't run on into End turn
   if (label === " " && !G.busy && !keyBuf) {
     if (keyMap.length && !G.aids) { e.preventDefault(); showAids(); return; }
-    if (keyMap.length) { e.preventDefault(); pickKey(keyMap[0].code); return; }
+    if (keyMap.length && coachEnabled()) { e.preventDefault(); pickKey(keyMap[0].code); return; }
     const o = $$("body > .app .obvious").find((el) => shown(el) && !el.closest("dialog, [popover]"));
     if (o) { e.preventDefault(); press(o); return; }
   }
