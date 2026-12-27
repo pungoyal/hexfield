@@ -36,16 +36,16 @@ export function boardDefs() {
     ${base}
     <clipPath id="hexclip"><polygon points="${hexPoints(0, 0, 59)}"/></clipPath>
     <clipPath id="dockclip"><circle cx="0" cy="-4.2" r="10.2"/></clipPath>
-    <linearGradient id="rim" x1=".18" y1="0" x2=".82" y2="1"><stop offset="0" stop-color="#fffdf8" stop-opacity=".55"/><stop offset=".42" stop-color="#fffdf8" stop-opacity="0"/><stop offset=".58" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".28"/></linearGradient>
-    <radialGradient id="vignette" cx="50%" cy="48%" r="64%"><stop offset=".68" stop-color="#1b201e" stop-opacity="0"/><stop offset="1" stop-color="#1b201e" stop-opacity=".18"/></radialGradient>
-    <radialGradient id="g-token" cx="35%" cy="28%" r="76%"><stop offset="0" stop-color="#fffdf8"/><stop offset=".65" stop-color="#f7f1e3"/><stop offset="1" stop-color="#e5dac2"/></radialGradient>
-    <linearGradient id="g-bandit" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#4e5552"/><stop offset=".45" stop-color="#262c2a"/><stop offset="1" stop-color="#111514"/></linearGradient>
-    <linearGradient id="g-brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e5c678"/><stop offset=".5" stop-color="#b88930"/><stop offset="1" stop-color="#7c5718"/></linearGradient>
+    <linearGradient id="rim" x1=".18" y1="0" x2=".82" y2="1"><stop offset="0" stop-color="#f7f1e3" stop-opacity=".38"/><stop offset=".42" stop-color="#f7f1e3" stop-opacity="0"/><stop offset=".58" stop-color="#0d171a" stop-opacity="0"/><stop offset="1" stop-color="#0d171a" stop-opacity=".32"/></linearGradient>
+    <radialGradient id="vignette" cx="50%" cy="48%" r="64%"><stop offset=".64" stop-color="#0d171a" stop-opacity="0"/><stop offset="1" stop-color="#0d171a" stop-opacity=".24"/></radialGradient>
+    <radialGradient id="g-token" cx="35%" cy="28%" r="76%"><stop offset="0" stop-color="#fbf7ee"/><stop offset=".65" stop-color="#efe6d3"/><stop offset="1" stop-color="#d8cbb2"/></radialGradient>
+    <linearGradient id="g-bandit" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#485358"/><stop offset=".45" stop-color="#222a2e"/><stop offset="1" stop-color="#0f1518"/></linearGradient>
+    <linearGradient id="g-brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5d27e"/><stop offset=".5" stop-color="#c99535"/><stop offset="1" stop-color="#865d17"/></linearGradient>
     <linearGradient id="g-wood-ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9c754d"/><stop offset="1" stop-color="#5d4026"/></linearGradient>
     <pattern id="waves" width="96" height="96" patternUnits="userSpaceOnUse">
-      <path d="M96 0H0V96" fill="none" stroke="#2c444f" stroke-opacity=".06" stroke-width="1" stroke-dasharray="3 5"/>
-      <path d="M12 24q10-4 20 0t20 0" fill="none" stroke="#faf7f1" stroke-opacity=".15" stroke-width="1.2" stroke-linecap="round"/>
-      <path d="M54 72q9-3.5 18 0t18 0" fill="none" stroke="#faf7f1" stroke-opacity=".11" stroke-width="1.1" stroke-linecap="round"/>
+      <path d="M96 0H0V96" fill="none" stroke="#9bc2cf" stroke-opacity=".045" stroke-width="1" stroke-dasharray="3 5"/>
+      <path d="M12 24q10-4 20 0t20 0" fill="none" stroke="#b9dce6" stroke-opacity=".09" stroke-width="1.15" stroke-linecap="round"/>
+      <path d="M54 72q9-3.5 18 0t18 0" fill="none" stroke="#b9dce6" stroke-opacity=".065" stroke-width="1.05" stroke-linecap="round"/>
     </pattern>`;
 }
 
@@ -66,21 +66,21 @@ export function terrain(hex, index) {
       <polygon points="${hexPoints(0, 0, 60)}" fill="url(#vignette)"/>
     </g>
     <polygon class="rim" points="${hexPoints(0, 0, 57.6)}" fill="none" stroke="url(#rim)" stroke-width="2.2" stroke-linejoin="round"/>
-    <polygon class="edge" points="${hexPoints(0, 0, 59)}" fill="none" stroke="#faf7f1" stroke-opacity=".86" stroke-width="2.1" stroke-linejoin="round"/>
+    <polygon class="edge" points="${hexPoints(0, 0, 59)}" fill="none" stroke="#e8dfce" stroke-opacity=".56" stroke-width="1.5" stroke-linejoin="round"/>
     <polygon class="flash" points="${hexPoints(0, 0, 59)}"/>`;
 }
 
 // Engraved cartographic compass rose placed in the sea margin.
 export function compassRose() {
   return `
-    <circle r="34" fill="none" stroke="#2c444f" stroke-width=".9" stroke-dasharray="2 3"/>
-    <circle r="27" fill="none" stroke="#2c444f" stroke-width="1"/>
-    <circle r="7.5" fill="none" stroke="#2c444f" stroke-width=".9"/>
-    <path d="M0-32 4.5-6 0 0Z M32 0 6 4.5 0 0Z M0 32-4.5 6 0 0Z M-32 0-6-4.5 0 0Z" fill="#2c444f"/>
-    <path d="M0-32-4.5-6 0 0Z M32 0 6-4.5 0 0Z M0 32 4.5 6 0 0Z M-32 0-6 4.5 0 0Z" fill="#faf7f1" stroke="#2c444f" stroke-width=".75"/>
-    <path d="M-19-19-5.5-2.5 0 0Z M19-19 2.5-5.5 0 0Z M19 19 5.5 2.5 0 0Z M-19 19-2.5 5.5 0 0Z" fill="#2c444f" opacity=".55"/>
-    <path d="M-19-19-2.5-5.5 0 0Z M19-19 5.5-2.5 0 0Z M19 19 2.5 5.5 0 0Z M-19 19-5.5 2.5 0 0Z" fill="#faf7f1" stroke="#2c444f" stroke-width=".6" opacity=".8"/>
-    <circle r="3" fill="url(#g-brass)" stroke="#2c444f" stroke-width=".7"/>
+    <circle r="34" fill="none" stroke="#9bc2cf" stroke-width=".9" stroke-dasharray="2 3"/>
+    <circle r="27" fill="none" stroke="#9bc2cf" stroke-width="1"/>
+    <circle r="7.5" fill="none" stroke="#9bc2cf" stroke-width=".9"/>
+    <path d="M0-32 4.5-6 0 0Z M32 0 6 4.5 0 0Z M0 32-4.5 6 0 0Z M-32 0-6-4.5 0 0Z" fill="#a8cad6"/>
+    <path d="M0-32-4.5-6 0 0Z M32 0 6-4.5 0 0Z M0 32 4.5 6 0 0Z M-32 0-6 4.5 0 0Z" fill="#183038" stroke="#9bc2cf" stroke-width=".75"/>
+    <path d="M-19-19-5.5-2.5 0 0Z M19-19 2.5-5.5 0 0Z M19 19 5.5 2.5 0 0Z M-19 19-2.5 5.5 0 0Z" fill="#a8cad6" opacity=".55"/>
+    <path d="M-19-19-2.5-5.5 0 0Z M19-19 5.5-2.5 0 0Z M19 19 2.5 5.5 0 0Z M-19 19-5.5 2.5 0 0Z" fill="#183038" stroke="#9bc2cf" stroke-width=".6" opacity=".75"/>
+    <circle r="3" fill="url(#g-brass)" stroke="#9bc2cf" stroke-width=".7"/>
     <text y="-38" class="compass-dir">N</text><text y="45" class="compass-dir">S</text>
     <text x="41" y="3.5" class="compass-dir">E</text><text x="-41" y="3.5" class="compass-dir">W</text>`;
 }
@@ -125,12 +125,12 @@ export function trailArt({ x1, y1, x2, y2 }) {
 }
 
 export const BANDIT = `
-  <ellipse cx="1.8" cy="15.8" rx="13.5" ry="4" fill="#1b201e" opacity=".36"/>
-  <path d="M-11.4 14.4c1.1-6.8 3.6-12.8 5.6-16.8h11.6c2 4 4.5 10 5.6 16.8z" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.7" stroke-linejoin="round"/>
-  <ellipse cx="0" cy="14.4" rx="11.5" ry="2.7" fill="#181d1c" stroke="#faf7f1" stroke-width="1.2"/>
-  <path d="M-6.4-2.2c2.2 2 10.6 2 12.8 0" fill="none" stroke="url(#g-brass)" stroke-width="2" stroke-linecap="round"/>
-  <circle cx="0" cy="-8.2" r="7" fill="url(#g-bandit)" stroke="#faf7f1" stroke-width="1.7"/>
-  <path d="M-2.8-10.4a3.6 3.6 0 0 1 4-1.8" fill="none" stroke="#e4e8e5" stroke-width="1.4" stroke-linecap="round" opacity=".6"/>`;
+  <ellipse cx="1.8" cy="15.8" rx="13.5" ry="4" fill="#091114" opacity=".48"/>
+  <path d="M-11.4 14.4c1.1-6.8 3.6-12.8 5.6-16.8h11.6c2 4 4.5 10 5.6 16.8z" fill="url(#g-bandit)" stroke="#faf6ee" stroke-width="2" stroke-linejoin="round"/>
+  <ellipse cx="0" cy="14.4" rx="11.5" ry="2.7" fill="#181f22" stroke="#faf6ee" stroke-width="1.3"/>
+  <path d="M-6.4-2.2c2.2 2 10.6 2 12.8 0" fill="none" stroke="url(#g-brass)" stroke-width="2.3" stroke-linecap="round"/>
+  <circle cx="0" cy="-8.2" r="7" fill="url(#g-bandit)" stroke="#faf6ee" stroke-width="2"/>
+  <path d="M-2.8-10.4a3.6 3.6 0 0 1 4-1.8" fill="none" stroke="#e4ecee" stroke-width="1.4" stroke-linecap="round" opacity=".68"/>`;
 
 export function tokenArt(num, pips) {
   let s = `<circle class="t-shadow" cy="2.4" r="19.6"/><circle class="disc" r="19"/><circle class="t-ring" r="16.2"/>
