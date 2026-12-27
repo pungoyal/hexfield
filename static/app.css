@@ -1575,7 +1575,7 @@ body.marks .piece .seat-mark { display: block; }
 }
 
 /* ---- Coach Off & Kid Mode (Ultra-Simple Tabletop) ---- */
-body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge) { display: none !important; }
+body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge, #quick-unlock, .bt-unlock, #offer-presets, #board .v-target .halo) { display: none !important; }
 body.minimal:not(.replaying) :is(.brand-sub, #seed, #btn-speed, #btn-stats, #btn-log, #btn-games, #btn-help, .econ, .bank, .log-card, .camera-hud, .recap, .kb, .pill kbd, #board .key-tag, #board .v-pips, #board .rb-chip) { display: none !important; }
 
 /* Sunlit storybook ocean, glowing unmistakable targets, star scores & joyful tactile controls */
@@ -1606,19 +1606,23 @@ body.minimal:not(.replaying) .btn.big.primary.pulse:not(:disabled) { animation: 
 @keyframes kid-bounce { 50% { scale: calc(var(--zoom-main) + .04); box-shadow: 0 0 0 5px rgb(184 66 34 / .22), 0 6px 18px rgb(184 66 34 / .32); } }
 body.minimal:not(.replaying) .fly { width: 34px; height: 44px; border-radius: 8px; }
 
-/* Always-inviting sunny board targets in Kid Mode (without keyboard letter or pip-number clutter) */
+/* Always-inviting uniform board targets in Kid Mode (no spot ratings, heat shading, pip numbers, or key clutter) */
 body.minimal:not(.replaying) #board .targets > * { animation-duration: .24s; animation-delay: calc(var(--i, 0) * 4ms); }
-body.minimal:not(.replaying) #board .v-target { opacity: 1; }
-body.minimal:not(.replaying) #board .v-target circle.ring.scored {
-  fill: color-mix(in srgb, #f5be2e calc(28% + var(--heat) * 62%), #fffdf5);
+body.minimal:not(.replaying) #board .v-target,
+body.minimal:not(.replaying) #board .v-target.t-lo { opacity: 1; }
+body.minimal:not(.replaying) #board .v-target circle.ring.scored,
+body.minimal:not(.replaying) #board .v-target.t-hi circle.ring.scored,
+body.minimal:not(.replaying) #board .v-target.best circle.ring.scored {
+  fill: #fff1bf;
   stroke: #3c2a10; stroke-width: 2.2; scale: .92;
   animation: breathe 1.8s ease-in-out infinite;
 }
-body.minimal:not(.replaying) #board .v-target.t-hi circle.ring.scored { scale: 1.08; stroke: #a84214; stroke-width: 2.6; }
-body.minimal:not(.replaying) #board .v-target:is(:hover, :focus-visible) circle.ring.scored { fill: var(--accent); stroke: #fffbf7; animation: none; scale: 1.32; }
-body.minimal:not(.replaying) #board .e-target line.vis { stroke: #fff8de; stroke-width: 8.4; opacity: 1; }
+body.minimal:not(.replaying) #board .v-target:is(:hover, :focus-visible) circle.ring.scored { fill: var(--accent); stroke: #fffbf7; animation: none; scale: 1.3; }
+body.minimal:not(.replaying) #board .e-target line.vis,
+body.minimal:not(.replaying) #board .e-target.best line.vis { stroke: #fff8de; stroke-width: 8.4; opacity: 1; }
 body.minimal:not(.replaying) #board .e-target:is(:hover, :focus-visible) line.vis { stroke: var(--accent); stroke-width: 10.5; }
-body.minimal:not(.replaying) #board .hex-target { stroke: #fff8de; stroke-width: 3.2; stroke-dasharray: 8 5; fill: rgb(255 248 222 / .12); }
+body.minimal:not(.replaying) #board .hex-target,
+body.minimal:not(.replaying) #board .hex-target.best { stroke: #fff8de; stroke-width: 3.2; stroke-dasharray: 8 5; fill: rgb(255 248 222 / .12); }
 body.minimal:not(.replaying) #board .hex-target:hover { fill: rgb(212 68 50 / .24); stroke: #b82838; stroke-dasharray: none; }
 
 /* Kid-friendly dialogs & steppers */

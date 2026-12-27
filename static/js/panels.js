@@ -88,7 +88,7 @@ export function renderHand() {
   });
   const kid = prefs.minimal && !session.replay;
   const size = S.hand.reduce((a, b) => a + b, 0);
-  setHTML($("#hand-cap"), `<span>${kid ? "Your cards" : "Your hand"}</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">${kid ? "Over 7! Build or trade" : `a 7 costs you ${Math.floor(size / 2)}`}</span>` : ""}`);
+  setHTML($("#hand-cap"), `<span>${kid ? "Your cards" : "Your hand"}</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">${kid ? "Over 7 cards" : `a 7 costs you ${Math.floor(size / 2)}`}</span>` : ""}`);
   const dh = $("#venturehand");
   const cards = [], ready = new Set();
   VENTURES.forEach((d, k) => {
@@ -269,13 +269,9 @@ export function nearBuild() {
 
 // main phase, no build mode: what you can build now, else what's closest
 export function mainStatus() {
+  if (prefs.minimal && !session.replay) return "Your turn! Build, swap, or tap Done";
   const ready = BUILD_BUTTONS.filter(([, kind]) => can(kind));
   const vs = playableVentures();
-  if (prefs.minimal && !session.replay) {
-    if (ready.length) return `You can build: ${ready.map(([, , cost]) => BUILD_NAMES[cost]).join(" or ")}!`;
-    if (vs.length) return "Tap a golden card to play it, or tap Done!";
-    return "Swap cards with Trade, or tap Done!";
-  }
   const vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
   if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]} <kbd>${$(id).dataset.key}</kbd>`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
   if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : " — or end turn <kbd>E</kbd>"}`;
