@@ -1,7 +1,7 @@
 // The side panels and the tray: players, hand, actions, status, dice, bank, income, log.
 
 import { bestUnlockTrade, unlockTradeFor } from "./logic.js";
-import { B, G, S, TOUCH, awaited, can, myDecision, roundName, session } from "./state.js";
+import { B, G, S, TOUCH, awaited, can, coachEnabled, myDecision, roundName, session } from "./state.js";
 import { BUILD_NAMES, availableBuildOrder, canEverBuild, hexName, plain, production, tradesShort } from "./text.js";
 import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, resIcon, setHTML } from "./util.js";
 
@@ -190,9 +190,10 @@ export function renderActions() {
     if (!can(kind)) return `${base} — ${kind === "buy_venture" ? "deck is empty" : kind === "town" ? "no village to upgrade" : "no legal spot (extend your trails)"}`;
     return base;
   };
+  const coached = coachEnabled();
   for (const [id, kind, cost, label] of BUILD_BUTTONS) {
     const b = $(id), ok = (main || special) && can(kind);
-    const unlock = !ok && main && (S.legal.kinds || []).includes("bank") && canEverBuild(cost)
+    const unlock = coached && !ok && main && (S.legal.kinds || []).includes("bank") && canEverBuild(cost)
       ? unlockTradeFor(S.hand, S.ratios, S.bank, COSTS[cost]) : null;
     b.disabled = !ok || G.busy;
     b.classList.toggle("ready", ok);
@@ -227,7 +228,7 @@ export function renderActions() {
   end.disabled = !can("end") || G.busy;
   const onlyEnd = (main || special) && (S.legal.kinds || []).every((k) => k === "end" || k === "bank");
   // ... unless the status line is pointing at a bank trade that gets you a build: then Space stays out of it
-  const tradeFirst = (S.legal.kinds || []).includes("bank") && !!nearBuild();
+  const tradeFirst = coached && (S.legal.kinds || []).includes("bank") && !!nearBuild();
   end.classList.toggle("pulse", onlyEnd);
   end.classList.toggle("obvious", can("end") && onlyEnd && !tradeFirst); // nothing left to do: Space ends the turn
   go(end, can("end"), onlyEnd);
@@ -261,13 +262,15 @@ export function mainStatus() {
   const vs = playableVentures(), vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
   if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]} <kbd>${$(id).dataset.key}</kbd>`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
   if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : " — or end turn <kbd>E</kbd>"}`;
-  const quick = (S.legal.kinds || []).includes("bank")
-    ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder()) : null;
-  if (quick) {
-    return `${BUILD_NAMES[quick.build]} is 1 trade away <button class="pill-trade" data-quick-bank="${quick.give}:${quick.get}:${quick.build}" title="Execute this bank trade in one click">${quick.ratio} ${RES[quick.give]} → ${RES[quick.get]}</button>`;
+  if (coachEnabled()) {
+    const quick = (S.legal.kinds || []).includes("bank")
+      ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder()) : null;
+    if (quick) {
+      return `${BUILD_NAMES[quick.build]} is 1 trade away <button class="pill-trade" data-quick-bank="${quick.give}:${quick.get}:${quick.build}" title="Execute this bank trade in one click">${quick.ratio} ${RES[quick.give]} → ${RES[quick.get]}</button>`;
+    }
+    const near = nearBuild();
+    if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trades away <kbd>T</kbd>`;
   }
-  const near = nearBuild();
-  if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trades away <kbd>T</kbd>`;
   return "Nothing to build — trade <kbd>T</kbd> or end turn <kbd>E</kbd>";
 }
 const playableVentures = () => VENTURES.filter((d, k) => d.play && S.ventures[k] && can(d.play));

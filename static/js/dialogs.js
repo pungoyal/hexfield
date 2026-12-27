@@ -1,12 +1,12 @@
 // Dialogs: discard, offers, trading, ventures, help, game over, new game.
 
-import { act, apply, pump, render } from "./app.js";
+import { act, apply, pump, render, syncExperienceUI } from "./app.js";
 import { openAccount } from "./account.js";
 import { askCoachOffer } from "./coach.js";
 import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
-import { G, S, api, myDecision } from "./state.js";
+import { G, S, api, coachEnabled, myDecision, prefs } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
 import { $, $$, COSTS, RES, cardArt, delta, esc, icon, onThisComputer, pc, resIcon, save, sleep, store } from "./util.js";
 
@@ -65,7 +65,7 @@ export function openDiscard() {
     rows.forEach((r) => r.refresh());
     $("#discard-ok").disabled = total() !== need;
     $("#discard-ok").textContent = `Discard ${total()}/${need}`;
-    setObvious(dlg, total() === need ? $("#discard-ok") : $("#discard-hint"));
+    setObvious(dlg, total() === need ? $("#discard-ok") : coachEnabled() ? $("#discard-hint") : null);
     handStrip($("#discard-hand"), rows.map((r) => -r.get()), total() ? "Keeping" : "Your hand");
   };
   RES.forEach((_, r) => rows.push(stepperRow(r, () => Math.min(S.hand[r], (rows[r]?.get() ?? 0) + need - total()), sync)));
@@ -105,8 +105,9 @@ export function openBotOffer() {
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
   const alt = $("#bo-alt");
+  const coached = coachEnabled();
   if (alt) {
-    const bankHas = po.give.some((n, j) => n > 0 && S.bank[j] > 0);
+    const bankHas = coached && po.give.some((n, j) => n > 0 && S.bank[j] > 0);
     const docks = bankHas
       ? RES.map((r, i) => po.get[i] > 0 && S.ratios[i] < 4 && S.hand[i] >= S.ratios[i]
         ? (S.ratios[i] === 2 ? `2:1 ${r} dock` : "3:1 dock") : null).filter(Boolean)
@@ -147,9 +148,12 @@ export function openBotOffer() {
     renderCounter();
   };
   renderCounter();
-  if (fresh) setObvious(dlg, $("#bo-no")); // safe default until the coach's verdict arrives
+  if (fresh) setObvious(dlg, coached ? $("#bo-no") : null); // safe default until the coach's verdict arrives
   if (!dlg.open) modal(dlg);
-  if (fresh) askCoachOffer(); // the verdict is cheap: show it straight away
+  if (fresh) {
+    if (coached) askCoachOffer(); // the verdict is cheap: show it straight away
+    else { $("#bo-hint").textContent = ""; $("#bo-hint").className = "bo-coach"; }
+  }
 }
 
 function renderCounter() {
@@ -465,6 +469,7 @@ export function showHelp() {
       ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
       ${k(["⇧C"], "Colour-blind marks: a safer palette and seat numbers on the pieces")}${k(["⇧M"], "No bot offers: bots stop asking you to trade (you can still offer to them)")}${k(["Tab", "↵"], "Every board spot is a button: Tab to it, Enter to build")}
       ${k(["⇧R"], "Turn move reviews on/off")}${k(["⇧B"], "Show/hide bot reasoning")}${k(["⇧F"], "Bot speed")}${k(["⇧O"], "Auto-roll on/off")}
+      ${k(["⇧K"], "Switch coaching on/off")}${k(["⇧X"], "Minimal no-distraction UI (coach off)")}
       ${k(["⇧Z"], "Full screen tabletop on desktop")}${k(["+", "-", "0"], "Zoom the board in, out, or reset (mouse wheel and drag to pan when zoomed)")}
     </div>
     <h3>In a replay</h3>
@@ -520,6 +525,9 @@ export function openNewGame(cancellable = true) {
     else if (k === "names") f.dataset.names = JSON.stringify(v);
     else { const radio = f.querySelector(`[name="${k}"][value="${v}"]`); if (radio) radio.checked = true; }
   }
+  const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
+  const expRadio = f.querySelector(`[name="experience"][value="${expVal}"]`);
+  if (expRadio) expRadio.checked = true;
   // an account plays under its own name (the server holds it to that)
   const account = G.me?.user?.name;
   if (account) f.elements.name.value = account;
@@ -614,8 +622,19 @@ export function applyPreset(name) {
 export function newGameOptions() {
   const f = $("#form-new");
   const mode = f.elements.mode.value;
+  const exp = f.elements.experience?.value || "full";
+  if (exp === "minimal") {
+    prefs.minimal = true;
+  } else {
+    prefs.minimal = false;
+    prefs.coach = exp === "full";
+  }
+  save("minimal", prefs.minimal);
+  save("coach", prefs.coach);
+  syncExperienceUI(false);
   const opts = { mode, opponents: Number(f.elements.opponents.value), level: f.elements.level.value, name: f.elements.name.value,
-    seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value };
+    seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value,
+    review: coachEnabled() };
   // on other people's screens "You" would be somebody else: the default name becomes "Host"
   const typed = opts.name; // (what is remembered for next time is what you typed)
   if (mode === "online" && /^you$/i.test(typed.trim())) opts.name = "Host";

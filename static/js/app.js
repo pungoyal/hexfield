@@ -11,7 +11,7 @@ import {
   applyPreset, clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
   renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
 } from "./dialogs.js";
-import { effects, handGains, isWideCockpit, isWideMonitor, modal, passivateTrade, recapTurn, setCockpitCollapsed, toast, wireCockpit } from "./effects.js";
+import { effects, handGains, isWideCockpit, isWideMonitor, modal, passivateTrade, recapTurn, setCockpitCollapsed, syncCockpit, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
 import { decorateKeys, onKey, renderKeys } from "./keys.js";
 import {
@@ -19,7 +19,7 @@ import {
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
 import { playSound, unlockAudio } from "./sound.js";
-import { B, G, S, api, awaited, building, can, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
+import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
 import { human } from "./text.js";
 import { $, $$, VENTURES, SPEEDS, save, sleep } from "./util.js";
 
@@ -170,9 +170,14 @@ export async function pump() {
   if (G.pumping || !S || session.replay) return;
   G.pumping = true;
   try {
-    // this browser's "no bot offers" preference goes to the game before a bot can offer
-    if (S.mute_offers !== undefined && S.mute_offers !== prefs.mute && !S.lobby) {
-      try { apply(await api("settings", { mute_offers: prefs.mute })); } catch { /* the next round tries again */ }
+    // sync browser-level preferences (no bot offers, coaching) to the live game before stepping
+    if (!S.lobby) {
+      const patch = {};
+      if (S.mute_offers !== undefined && S.mute_offers !== prefs.mute) patch.mute_offers = prefs.mute;
+      if (!coachEnabled() && S.review_on) patch.review = false;
+      if (Object.keys(patch).length) {
+        try { apply(await api("settings", patch)); } catch { /* the next round tries again */ }
+      }
     }
     while (S && !session.replay && !G.stopPump && S.phase !== "game_over" && !$("#dlg-new").open) {
       const waiting = S.waiting_on || [];
@@ -331,7 +336,10 @@ export function wireUI() {
     setStudy(!open, "log");
   };
   $("#btn-study-close").onclick = () => setStudy(false);
+  $("#btn-minimal")?.addEventListener("click", () => toggleMinimal());
+  $("#btn-coach-off")?.addEventListener("click", () => toggleCoach(false));
   $("#btn-fullscreen")?.addEventListener("click", () => toggleFullscreen());
+  syncExperienceUI(false);
   document.addEventListener("fullscreenchange", () => {
     const active = !!document.fullscreenElement;
     if (active !== document.body.classList.contains("fullscreen")) applyFullscreenUI(active);
@@ -575,7 +583,7 @@ export function wireUI() {
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout };
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
     else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }
@@ -629,7 +637,7 @@ function applyFullscreenUI(on) {
   }
   let framed = false;
   if (on && !was && !session.replay) {
-    if (isWideMonitor() && !document.body.classList.contains("cockpit-collapsed")) {
+    if (isWideCockpit()) {
       fsCollapsedCockpit = true;
       setCockpitCollapsed(true, true);
       framed = true;
@@ -638,7 +646,7 @@ function applyFullscreenUI(on) {
       framed = true;
     }
   } else if (!on && was) {
-    if (fsCollapsedCockpit && isWideMonitor() && !session.replay) {
+    if (fsCollapsedCockpit && isWideMonitor() && !prefs.minimal && !session.replay) {
       setCockpitCollapsed(false, true);
       framed = true;
     }
@@ -655,6 +663,62 @@ export function toggleFullscreen(force) {
   } else if (!want && document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => {});
   }
+}
+
+// ------------------------------------------------------------------ coach & minimal no-distraction UI
+export function syncExperienceUI(animate = false) {
+  const minimal = !!prefs.minimal;
+  const coached = coachEnabled();
+  document.body.classList.toggle("minimal", minimal);
+  document.body.classList.toggle("coach-off", !coached);
+  const btn = $("#btn-minimal");
+  if (btn) {
+    const label = minimal ? "Exit minimal UI" : "Minimal no-distraction UI";
+    btn.setAttribute("aria-pressed", String(minimal));
+    btn.setAttribute("aria-label", label);
+    btn.title = `${label} (Shift+X)`;
+  }
+  if (minimal) $("#recap")?.classList.remove("show");
+  if (!coached && !session.replay) {
+    closeCoach();
+    if (!isWideMonitor() && document.body.classList.contains("study-open") && !document.body.classList.contains("study-log")) {
+      setStudy(false);
+    }
+  }
+  syncCockpit(() => { if (S && B) render(); }, animate);
+  if (S && !session.replay && !S.lobby && S.review_on !== coached) {
+    api("settings", { review: coached }).then((st) => apply(st), () => {});
+  }
+}
+
+export function toggleMinimal(force) {
+  prefs.minimal = force === undefined ? !prefs.minimal : !!force;
+  save("minimal", prefs.minimal);
+  syncExperienceUI(true);
+  toast(
+    prefs.minimal ? "Minimal UI" : "Full table UI",
+    prefs.minimal ? "No distractions, coaching off · Shift+X to exit" : coachEnabled() ? "Telemetry and coaching restored." : "Telemetry restored (coach is off · Shift+K to enable).",
+    "var(--muted)",
+    2000,
+  );
+}
+
+export function toggleCoach(force) {
+  if (prefs.minimal && force !== false) {
+    prefs.minimal = false;
+    save("minimal", false);
+    prefs.coach = true;
+  } else {
+    prefs.coach = force === undefined ? !prefs.coach : !!force;
+  }
+  save("coach", prefs.coach);
+  syncExperienceUI(true);
+  toast(
+    coachEnabled() ? "Coach on" : "Coach off",
+    coachEnabled() ? "Move reviews, hints, and trade advice enabled." : "No hints, reviews, or trade spoilers · Shift+K to turn back on.",
+    "var(--muted)",
+    2200,
+  );
 }
 
 // ------------------------------------------------------------------ taking a move back in a shared game

@@ -121,8 +121,11 @@ body.replaying :is(#btn-study-close, #btn-study, #btn-log) { display: none; }
 .top-actions .speed-pill:hover { background: var(--panel-2); border-color: var(--line-2); }
 .top-actions .speed-pill svg { width: 13px; height: 13px; color: var(--brass); }
 #btn-sound[aria-pressed="false"] { opacity: .55; }
-#btn-fullscreen[aria-pressed="true"] { background: var(--coach); color: #fff; border-color: var(--coach); }
-#btn-fullscreen[aria-pressed="true"]:hover { background: #145548; border-color: #145548; color: #fff; }
+#btn-fullscreen[aria-pressed="true"],
+#btn-minimal[aria-pressed="true"] { background: var(--coach); color: #fff; border-color: var(--coach); }
+#btn-fullscreen[aria-pressed="true"]:hover,
+#btn-minimal[aria-pressed="true"]:hover { background: #145548; border-color: #145548; color: #fff; }
+.coach-off-btn { padding: 2px 7px; font-size: 11px; color: var(--muted); }
 .seed { font: 11.5px var(--mono); color: var(--faint); margin-right: 4px; cursor: copy; display: inline-block; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .seed:hover { color: var(--text); }
 
@@ -166,7 +169,7 @@ body.replaying :is(#btn-study-close, #btn-study, #btn-log) { display: none; }
 .btn.tool.near-trade { border-color: rgb(28 110 94 / .45); background: color-mix(in srgb, var(--coach-soft) 45%, var(--panel)); }
 .btn.tool .near-badge { position: absolute; top: -8px; left: -4px; z-index: 3; font: 800 9.5px/1 var(--mono); padding: 2px 5px; border-radius: 999px; background: var(--coach); color: #fff; border: 1.5px solid var(--panel); box-shadow: 0 2px 5px rgb(28 110 94 / .28); pointer-events: none; }
 .btn.tool[aria-pressed="true"] { background: var(--coach-soft); border-color: var(--coach); color: var(--coach); box-shadow: 0 0 0 1px var(--coach) inset; }
-.btn[aria-pressed="true"]:not(.study-toggle):not(.log-toggle):not(.tool):not(#btn-sound):not(#btn-fullscreen) { border-color: var(--coach); color: var(--coach); background: var(--coach-soft); }
+.btn[aria-pressed="true"]:not(.study-toggle):not(.log-toggle):not(.tool):not(#btn-sound):not(#btn-fullscreen):not(#btn-minimal) { border-color: var(--coach); color: var(--coach); background: var(--coach-soft); }
 @keyframes glow { 50% { box-shadow: 0 0 0 4px rgb(184 66 34 / .18), 0 4px 16px rgb(184 66 34 / .28); } }
 
 .pill {
@@ -1283,17 +1286,18 @@ body.marks .piece .seat-mark { display: block; }
   .tray { width: min(100%, 1080px); justify-self: center; }
 
   /* Collapsible wide cockpit: tuck Trade + Coach rail away to give the island full-screen prominence */
-  body.cockpit-collapsed:not(.replaying) .app {
+  body:is(.cockpit-collapsed, .minimal):not(.replaying) .app {
     grid-template-columns: clamp(264px, 15vw, 312px) minmax(0, 1fr);
     grid-template-areas:
       "top top"
       "left board"
       "left tray";
   }
-  body.cockpit-collapsed:not(.replaying) .right { display: none !important; }
-  body.cockpit-collapsed:not(.replaying) #btn-trade { display: inline-flex !important; }
-  body.cockpit-collapsed:not(.replaying) #btn-discard:not([hidden]),
-  body.cockpit-collapsed:not(.replaying) #btn-answer:not([hidden]) { display: inline-flex !important; }
+  body:is(.cockpit-collapsed, .minimal):not(.replaying) .right { display: none !important; }
+  body:is(.cockpit-collapsed, .minimal):not(.replaying) #btn-trade { display: inline-flex !important; }
+  body:is(.cockpit-collapsed, .minimal):not(.replaying) #btn-discard:not([hidden]),
+  body:is(.cockpit-collapsed, .minimal):not(.replaying) #btn-answer:not([hidden]) { display: inline-flex !important; }
+  body.coach-off:not(.minimal):not(.replaying) .desk-slot { max-height: 100%; }
 
   .desk-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; }
   body:is(.replaying, .in-lobby) .desk-slot, .desk-slot:not(:has(dialog[open])) { display: none; }
@@ -1341,9 +1345,10 @@ body.marks .piece .seat-mark { display: block; }
   body.fullscreen .rcard { height: 74px; }
 }
 @media (max-width: 1520px) { .brand-sub { display: none; } }
-@media (min-width: 900px) and (max-width: 1380px) {
-  /* Keep center status pill & 1-click trade unlock chip completely unclipped on 1280px laptops */
-  :is(#btn-undo, #btn-stats, #btn-games, #btn-help) span { display: none; }
+@media (min-width: 900px) and (max-width: 1420px) {
+  /* Keep center status pill & 1-click trade unlock chip completely unclipped on 1280-1440px laptops */
+  :is(#btn-undo, #btn-stats, #btn-games, #btn-help, #btn-minimal) span { display: none; }
+  body.minimal #btn-minimal span { display: inline; }
   .top-actions .btn { padding: 5px 8px; }
 }
 @media (max-width: 1280px) {
@@ -1447,6 +1452,7 @@ body.marks .piece .seat-mark { display: block; }
 @media (max-width: 699px) {
   .actions { grid-template-columns: 1fr 52px; }
   .actions .btn.big { grid-column: 1; }
+  body.coach-off:not(.replaying) .actions .btn.big { grid-column: 1 / -1; }
   .actions .tray-hint { grid-column: 2; grid-row: 2; min-width: 0; }
   .actions .tray-hint svg { width: 22px; height: 22px; }
 }
@@ -1497,7 +1503,8 @@ body.marks .piece .seat-mark { display: block; }
   #players:not(.open) .p-stats > span:not(.st-cards) { display: none; }
   #players:not(.open) .p-stats .st-cards b { font-size: 11px; }
   #players:not(.open) .p-stats .st-cards small { font-size: 10px; color: var(--muted); }
-  #players:not(.open) .player.awaited .p-think { display: block; top: auto; right: 6px; bottom: 8px; }
+  #players:not(.open) .player:is(.awaited, .thinking) .p-think { display: block; top: auto; right: 6px; bottom: 8px; }
+  #players:not(.open) .player.thinking .spinner { width: 10px; height: 10px; }
   #players:not(.open) .player.awaited .p-due { width: 8px; height: 8px; }
   body.many #players:not(.open) { gap: 3px; }
   body.many #players:not(.open) .player { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 4px; padding: 4px 4px 4px 8px; }
@@ -1556,6 +1563,40 @@ body.marks .piece .seat-mark { display: block; }
   .bt-row { grid-template-columns: 92px repeat(5, minmax(0, 1fr)); }
   .trade-hand { gap: 6px 10px; padding: 7px 9px; }
   .trade-hand .th-label { display: none; }
+}
+
+/* ---- Coach Off & Minimal No-Distraction UI ---- */
+body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge) { display: none !important; }
+body.minimal:not(.replaying) :is(.brand-sub, #seed, #btn-speed, #btn-stats, #btn-log, #btn-games, #btn-help, .econ, .bank, .log-card, .camera-hud, .recap) { display: none !important; }
+@media (min-width: 900px) {
+  body.minimal:not(.replaying) .app {
+    grid-template-columns: 204px minmax(0, 1fr);
+    grid-template-areas: "top top" "left board" "left tray";
+    padding: 8px 12px 10px;
+    gap: 8px 10px;
+  }
+  @media (max-width: 1180px) {
+    body.minimal:not(.replaying) .app { grid-template-areas: "top top" "left board" "tray tray"; }
+  }
+  body.minimal:not(.replaying) .topbar { height: 44px; padding: 0 10px; }
+  body.minimal:not(.replaying) .pill { height: 30px; padding: 0 12px; }
+  body.minimal:not(.replaying) .brand-name { font-size: 17px; }
+  body.minimal:not(.replaying) .brand-mark { width: 22px; height: 22px; }
+  body.minimal:not(.replaying) .right { display: none !important; }
+  body.minimal:not(.replaying) .players { gap: 6px; }
+  body.minimal:not(.replaying) .player { padding: 7px 10px 7px 13px; }
+  body.minimal:not(.replaying) .player :is(.p-stats, .p-badges) { display: none; }
+  body.minimal:not(.replaying) .player:not(.awaited) .p-tag { display: none; }
+  body.minimal:not(.replaying) .p-fame b { font-size: 18px; }
+  body.minimal:not(.replaying) .tray { height: 102px; padding: 7px 12px; }
+  body.minimal:not(.replaying) .tray:has(.venturehand:empty) { width: min(100%, 960px); grid-template-columns: auto minmax(0, 1fr); }
+  body.minimal:not(.replaying) .venture-wrap:has(.venturehand:empty) { display: none; }
+  body.minimal:not(.replaying) .tray-cap { margin-bottom: 4px; }
+  body.minimal:not(.replaying) .rcard { height: 68px; }
+  body.minimal:not(.replaying) .dcard { height: 64px; }
+}
+@media (max-width: 899px) {
+  body.minimal:not(.replaying) .app { min-height: 100dvh; }
 }
 
 @media (hover: none) and (pointer: coarse) {

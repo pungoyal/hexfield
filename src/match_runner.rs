@@ -3,16 +3,81 @@
 //! Direct port of `hexfield/match.py` plus shared match-running utilities for `selfplay` and `tune`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use crate::ai::{AIPlayer, Decision, STYLE_NAMES};
 use crate::game::{Action, DiceMode, GameOptions, GameState, IllegalAction, Layout, Phase};
 use crate::record::{Record, Seat};
-use crate::rng::{PyRandom, Seed};
+use crate::rng::{PyRandom, Seed, fill_secure_random};
 
-pub const AI_NAMES: [&str; 6] = ["Vera", "Magnus", "Kasimir", "Ingrid", "Tobias", "Selene"];
+pub const AI_NAMES: [&str; 24] = [
+    "Aarav", "Ananya", "Arjun", "Diya", "Kabir", "Kavya", "Rohan", "Meera", "Vikram", "Priya",
+    "Dev", "Nisha", "Pranav", "Tara", "Aryan", "Riya", "Nikhil", "Sanya", "Karan", "Isha", "Varun",
+    "Aditi", "Raghav", "Naina",
+];
+
+fn bot_rotation_cursor() -> &'static AtomicUsize {
+    static CURSOR: OnceLock<AtomicUsize> = OnceLock::new();
+    CURSOR.get_or_init(|| {
+        let mut buf = [0u8; 8];
+        let start = if fill_secure_random(&mut buf).is_ok() {
+            (u64::from_le_bytes(buf) as usize) % AI_NAMES.len()
+        } else {
+            0
+        };
+        AtomicUsize::new(start)
+    })
+}
+
+/// Deal the next `count` rotating Indian bot names, skipping any name already in `exclude`.
+pub fn next_bot_names(count: usize, exclude: &[String]) -> Vec<String> {
+    let n = AI_NAMES.len();
+    let start = bot_rotation_cursor().fetch_add(count.max(1), Ordering::Relaxed) % n;
+    let mut used: Vec<String> = exclude.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut out = Vec::with_capacity(count);
+    for off in 0..n {
+        if out.len() >= count {
+            break;
+        }
+        let cand = AI_NAMES[(start + off) % n];
+        let low = cand.to_ascii_lowercase();
+        if !used.contains(&low) {
+            used.push(low);
+            out.push(cand.to_string());
+        }
+    }
+    let mut idx = 1usize;
+    while out.len() < count {
+        let cand = format!("Bot {idx}");
+        let low = cand.to_ascii_lowercase();
+        if !used.contains(&low) {
+            used.push(low);
+            out.push(cand);
+        }
+        idx += 1;
+    }
+    out
+}
+
+/// Assign rotating Indian bot names to all bot seats without colliding with human names.
+pub fn rotate_bot_names(seats: &mut [Seat]) {
+    let humans: Vec<String> = seats
+        .iter()
+        .filter(|s| s.is_human())
+        .map(|s| s.name.clone())
+        .collect();
+    let bot_count = seats.iter().filter(|s| !s.is_human()).count();
+    let mut names = next_bot_names(bot_count, &humans).into_iter();
+    for seat in seats.iter_mut() {
+        if !seat.is_human()
+            && let Some(nm) = names.next()
+        {
+            seat.name = nm;
+        }
+    }
+}
 
 /// Trim and truncate a player display name to at most 14 characters, with fallback.
 pub fn clean_name(name: Option<&str>, fallback: &str) -> String {
@@ -68,7 +133,7 @@ pub fn seat_plan(
     };
     let mut bots: Vec<&'static str> = AI_NAMES.to_vec();
     rng.shuffle(&mut bots);
-    bots.retain(|b| !names.iter().any(|nm| nm == b));
+    bots.retain(|b| !names.iter().any(|nm| nm.eq_ignore_ascii_case(b)));
 
     let mut pick = PyRandom::from_seed(&seed.mul_add(13, 5));
     let mut bot_idx = 0usize;

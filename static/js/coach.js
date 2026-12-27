@@ -5,7 +5,7 @@ import { clearGlow, fitBoard, glowCompare, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
 import { isWideMonitor, openModal, setCockpitCollapsed, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
-import { G, S, api, myDecision, session } from "./state.js";
+import { G, S, api, coachEnabled, myDecision, session } from "./state.js";
 import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
 import { $, $$, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.js";
 
@@ -77,6 +77,7 @@ export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = nu
 export function newReviews() {
   const revs = S.reviews;
   if (revs.length < G.reviewsSeen) G.reviewsSeen = revs.length;
+  if (!coachEnabled()) { G.reviewsSeen = revs.length; return; }
   // only real slips get a toast; best and good moves are listed in the coach panel
   for (const r of openModal() ? [] : scored(revs.slice(G.reviewsSeen)).filter((x) => x.delta >= 0.2)) {
     toast(
@@ -133,6 +134,7 @@ export function reviewItem(r) {
 }
 
 export function showFullReview() {
+  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
   const revs = S?.reviews || [];
   const real = scored(revs);
   const counts = {};
@@ -152,6 +154,7 @@ export function showFullReview() {
 
 export async function showHint() {
   if (!S) return;
+  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
   if (!myDecision() && !S.pending_offer) { toast("Hints are for your decisions", "Wait for your turn.", "var(--muted)", 2200); return; }
   if (S.pending_offer) return askCoachOffer();
   setStudy(true, "coach");
@@ -240,6 +243,7 @@ export function playableHint(a) {
 // the coach's verdict on a bot's offer, in one line; Space follows it
 export async function askCoachOffer() {
   const box = $("#bo-hint");
+  if (!coachEnabled()) { box.textContent = ""; box.className = "bo-coach"; return; }
   const offer = JSON.stringify(S.pending_offer);
   const from = S.players[S.pending_offer.from].name;
   box.className = "bo-coach";
@@ -266,6 +270,7 @@ export async function askCoachOffer() {
 
 export async function showEval() {
   if (!S) return;
+  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
   setStudy(true, "coach");
   await coachPanel("Evaluating…", async () => {
     const rows = (await api("eval")).eval.rows;

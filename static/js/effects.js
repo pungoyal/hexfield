@@ -3,7 +3,7 @@
 import { clearSpotlight, fitBoard, syncDrawerClearance } from "./board.js";
 import { renderDice } from "./panels.js";
 import { playSound } from "./sound.js";
-import { B, G, S, els } from "./state.js";
+import { B, G, S, els, prefs } from "./state.js";
 import { hexName } from "./text.js";
 import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./util.js";
 
@@ -128,6 +128,7 @@ export function recapTurn(fresh, initial) {
   recapHand = S.hand.slice();
   const evs = recapBuf.filter((e) => e.turn < S.turn);
   recapBuf = recapBuf.filter((e) => e.turn >= S.turn);
+  if (prefs.minimal) return;
   const diff = S.hand.map((n, r) => n - before[r]);
   const got = diff.map((d) => Math.max(0, d)), lost = diff.map((d) => Math.max(0, -d));
   const acts = new Map(); // player -> list of things they did
@@ -182,7 +183,9 @@ const DESK_IDS = ["dlg-trade", "dlg-botoffer", "dlg-discard", "dlg-pick"];
 const modalStack = [];
 let cockpitChange = null;
 export const isWideMonitor = () => WIDE_MQ.matches;
-export const isWideCockpit = () => WIDE_MQ.matches && !document.body.classList.contains("cockpit-collapsed");
+export const isWideCockpit = () => WIDE_MQ.matches
+  && !document.body.classList.contains("cockpit-collapsed")
+  && !document.body.classList.contains("minimal");
 export const openModal = () => {
   for (let i = modalStack.length - 1; i >= 0; i--) {
     const d = modalStack[i];

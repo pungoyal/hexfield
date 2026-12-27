@@ -30,7 +30,9 @@ export const G = {
   me: null,            // who this browser is on the server (account.js)
 };
 export const prefs = { speed: store("speed", "normal"), autoroll: store("autoroll", true), reasons: store("reasons", true),
-  marks: store("marks", false), mute: store("mute", false), sound: store("sound", true) };
+  marks: store("marks", false), mute: store("mute", false), sound: store("sound", true),
+  coach: store("coach", true), minimal: store("minimal", false) };
+export const coachEnabled = () => prefs.coach && !prefs.minimal;
 
 // Which game this browser is in, and the seats it may act for. A solo game has one
 // token; pass-and-play holds one per human and `seat` says whose turn the screen shows.

@@ -23,7 +23,8 @@ use crate::game::{
     Action, DiceMode, EventPlayer, GameState, IllegalAction, Layout, Phase, fmt_cards,
 };
 use crate::match_runner::{
-    AI_NAMES, bot_counters, clean_name, pick_partner, public_reason, seat_plan,
+    bot_counters, clean_name, next_bot_names, pick_partner, public_reason, rotate_bot_names,
+    seat_plan,
 };
 use crate::record::{Entry, Record, RecordOptions, Seat, now_unix_f64};
 use crate::render::second_person;
@@ -1474,28 +1475,13 @@ impl WebGameInner {
             .filter(|(p, _)| !self.table.open.contains(p))
             .map(|(_, n)| n.clone())
             .collect();
-        let mut free: Vec<String> = AI_NAMES
-            .iter()
-            .copied()
-            .filter(|&b| !used.contains(b))
-            .map(str::to_owned)
-            .collect();
+        let used_vec: Vec<String> = used.iter().cloned().collect();
         let open_seats: Vec<usize> = self.table.open.iter().copied().collect();
+        let mut fresh = next_bot_names(open_seats.len(), &used_vec).into_iter();
         let mut styles_sorted: Vec<&str> = STYLE_NAMES.to_vec();
         styles_sorted.sort_unstable();
         for seat in open_seats {
-            let bot_name = if !free.is_empty() {
-                free.remove(0)
-            } else {
-                let mut idx = 1usize;
-                loop {
-                    let cand = format!("Bot {idx}");
-                    if !used.contains(&cand) {
-                        break cand;
-                    }
-                    idx += 1;
-                }
-            };
+            let bot_name = fresh.next().unwrap_or_else(|| format!("Bot {}", seat + 1));
             used.insert(bot_name.clone());
             let mut rng = PyRandom::from_seed(&self.table.seed.mul_add(13, seat as i64));
             let style = *rng.choice(&styles_sorted);
@@ -2381,7 +2367,7 @@ impl WebGame {
             layout = Layout::Random;
         }
         let seed = opts.seed.unwrap_or_else(new_seed);
-        let seats = seat_plan(
+        let mut seats = seat_plan(
             opts.opponents,
             &opts.level,
             &seed,
@@ -2390,6 +2376,7 @@ impl WebGame {
             opts.humans.as_deref(),
             &opts.styles,
         )?;
+        rotate_bot_names(&mut seats);
         let mut meta = Map::new();
         meta.insert("mode".to_string(), Value::String(opts.mode));
         let rec = Record::new(seed, seats, RecordOptions { dice, layout }, meta, true);
