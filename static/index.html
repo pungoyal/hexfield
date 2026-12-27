@@ -34,6 +34,7 @@
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
   <symbol id="i-fs-enter" viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3H4zm14-3h-3V4h5v5h-2V6zM6 15v3h3v2H4v-5h2zm12 3v-3h2v5h-5v-2h3z"/></symbol>
   <symbol id="i-fs-exit" viewBox="0 0 24 24"><path d="M9 4v5H4V7h3V4h2zm6 0h2v3h3v2h-5V4zM4 15h5v5H7v-3H4v-2zm11 5v-5h5v2h-3v3h-2z"/></symbol>
+  <symbol id="i-minimal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3"/></symbol>
 </svg>
 
 <div class="app">
@@ -57,6 +58,7 @@
       <button class="btn ghost" id="btn-games" data-key="⇧G" title="Saved games, replays and your progress (Shift+G)"><svg><use href="#i-chart"/></svg><span>Games</span></button>
       <button class="btn ghost" id="btn-account" title="Your account" hidden><svg><use href="#i-user"/></svg><span></span></button>
       <button class="btn ghost" id="btn-help" data-key="?" title="Rules and shortcuts (?)"><svg><use href="#i-help"/></svg><span>Help</span></button>
+      <button class="btn ghost minimal-toggle" id="btn-minimal" data-key="⇧X" aria-pressed="false" aria-label="Switch to minimal UI" title="Minimal no-distraction UI, coach off (Shift+X)"><svg><use href="#i-minimal"/></svg><span>Minimal</span></button>
       <button class="btn ghost icon-only fullscreen-btn" id="btn-fullscreen" data-key="⇧Z" aria-pressed="false" aria-label="Enter full screen" title="Full screen tabletop (Shift+Z)"><svg><use href="#i-fs-enter"/></svg></button>
       <button class="btn" id="btn-new" data-key="⇧N" title="Start a new game (Shift+N)"><svg><use href="#i-plus"/></svg><span>New game</span></button>
     </nav>
@@ -117,6 +119,7 @@
         <h2>Coach</h2>
         <label class="switch" data-key="⇧R" title="Review each of your decisions (Shift+R)"><input type="checkbox" id="review-on" checked><span>Review</span></label>
         <label class="switch" data-key="⇧B" title="Show the bots' reasoning in the log (Shift+B)"><input type="checkbox" id="reason-on" checked><span>Reasoning</span></label>
+        <button class="btn ghost coach-off-btn" id="btn-coach-off" data-key="⇧K" title="Switch off coaching completely (Shift+K to toggle)">Off</button>
       </div>
       <div class="coach-actions">
         <button class="btn" id="btn-hint" data-key="H" title="Engine's top options (H)"><svg><use href="#i-bulb"/></svg>Hint</button>
@@ -232,6 +235,11 @@
       <label class="seat4" data-key="⇧4"><input type="radio" name="seat" value="4">4th</label>
       <label class="seat5" data-key="⇧5"><input type="radio" name="seat" value="5">5th</label>
       <label class="seat6" data-key="⇧6"><input type="radio" name="seat" value="6">6th</label>
+    </fieldset>
+    <fieldset class="seg" id="new-experience"><legend>Table &amp; coach</legend>
+      <label title="Full telemetry with live coach reviews, hints, and trade advice"><input type="radio" name="experience" value="full" checked>Full + Coach</label>
+      <label title="Full table telemetry with all coaching switched off"><input type="radio" name="experience" value="nocoach">No Coach</label>
+      <label title="Distraction-free minimal UI with coaching off — just the board, scores, and your hand"><input type="radio" name="experience" value="minimal">Minimal UI</label>
     </fieldset>
     <details class="more-opts">
       <summary>More options</summary>

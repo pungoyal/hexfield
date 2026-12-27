@@ -21,7 +21,9 @@ use crate::ai::{
 };
 use crate::constants::{BADLANDS, RANGER, RES_NAMES, parse_res, pips};
 use crate::game::{Action, DiceMode, GameState, IllegalAction, Layout, Phase, fmt_cards};
-use crate::match_runner::{HumanReply, public_reason, resolve_proposal_with, seat_plan};
+use crate::match_runner::{
+    HumanReply, public_reason, resolve_proposal_with, rotate_bot_names, seat_plan,
+};
 use crate::record::{Entry, Record, RecordOptions};
 use crate::render::{
     PLAYER_COLOR_NAMES, PLAYER_COLORS, RES_ABBR, Renderer, Style, clip, pad, plural, second_person,
@@ -534,7 +536,7 @@ impl Game {
                 } else {
                     Layout::Random
                 };
-                let seats = seat_plan(
+                let mut seats = seat_plan(
                     args.opponents,
                     &args.level,
                     &seed,
@@ -544,6 +546,7 @@ impl Game {
                     &args.styles,
                 )
                 .map_err(|e| e.to_string())?;
+                rotate_bot_names(&mut seats);
                 let mut meta = Map::new();
                 meta.insert("mode".to_string(), Value::from("solo"));
                 meta.insert("ui".to_string(), Value::from("terminal"));

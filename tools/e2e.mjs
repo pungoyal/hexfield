@@ -101,6 +101,17 @@ try {
   await page.waitFor(`!document.body.classList.contains("fullscreen")`, 4000, "Shift+Z exits full screen even while Help is open");
   await page.key("?");
   await page.waitFor(`!document.querySelector("#dlg-info").open`, 4000, "? toggles help closed");
+  // Minimal UI (Shift+X) hides coach & peripheral panels and turns off server reviews; Shift+K toggles coach off/on
+  await page.key("X", { shift: true });
+  await page.waitFor(`document.body.classList.contains("minimal") && document.body.classList.contains("coach-off")`, 4000, "Shift+X enters minimal UI");
+  check(await page.eval(`getComputedStyle(document.querySelector(".econ")).display === "none" && getComputedStyle(document.querySelector("#btn-study")).display === "none"`), "minimal UI did not hide income and coach");
+  await page.key("X", { shift: true });
+  await page.waitFor(`!document.body.classList.contains("minimal") && !document.body.classList.contains("coach-off")`, 4000, "Shift+X exits minimal UI");
+  await page.key("K", { shift: true });
+  await page.waitFor(`document.body.classList.contains("coach-off") && !document.body.classList.contains("minimal")`, 4000, "Shift+K switches coach off");
+  await page.key("K", { shift: true });
+  await page.waitFor(`!document.body.classList.contains("coach-off")`, 4000, "Shift+K switches coach back on");
+  await wait(260); // let the 210ms reframing animation settle before measuring kb-active layout stability
   const snap = () => page.eval(`(() => {
     const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; };
     return { top: r(".topbar"), tray: r(".tray"), hex: r("#board .hex-tile"), end: r("#btn-end") };

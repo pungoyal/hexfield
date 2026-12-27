@@ -1,13 +1,13 @@
 // Keyboard: one handler presses the visible control whose badge matches the key.
 
-import { act, render, toggleFullscreen, undo } from "./app.js";
+import { act, render, toggleCoach, toggleFullscreen, toggleMinimal, undo } from "./app.js";
 import { moveBandit, banditHits, resetBoardCamera, targetsNow, zoomBoard } from "./board.js";
 import { clearPinnedReview, closeCoach, setStudy } from "./coach.js";
 import { openNewGame, showHelp, showStats } from "./dialogs.js";
 import { activeDialog, passivateTrade, toast } from "./effects.js";
 import { openGames, replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
-import { B, G, S, els, myDecision, session } from "./state.js";
+import { B, G, S, coachEnabled, els, myDecision, session } from "./state.js";
 import { $, $$, svg } from "./util.js";
 
 // ---- keyboard: every control that has a key carries data-key="<label>" and shows it
@@ -189,7 +189,7 @@ const hasForcedDialog = () => $$("dialog[open]").some((d) => FORCED_DLGS.has(d.i
 const closeSwitchable = (dlg, val) => { if (dlg?.open && !dlg.closest("#desk-slot")) dlg.close(val); };
 
 function runTucked(label) {
-  if (label === "⇧R" && !S) return false;
+  if (label === "⇧R" && (!S || !coachEnabled())) return false;
   const el = $$(".coach [data-key], .log-card [data-key]").find(
     (x) => x.dataset.key === label && !x.disabled && !x.hidden && !x.closest("#coach-out, dialog, [hidden]"),
   );
@@ -204,8 +204,10 @@ function runTucked(label) {
 }
 
 function runGlobalShortcut(e, label, dlg) {
-  // Full screen works everywhere on desktop
+  // Full screen, minimal UI, and coach toggle work everywhere
   if (label === "⇧Z" && innerWidth >= 900) { e.preventDefault(); toggleFullscreen(); return true; }
+  if (label === "⇧X") { e.preventDefault(); toggleMinimal(); return true; }
+  if (label === "⇧K") { e.preventDefault(); toggleCoach(); return true; }
   // Tabletop settings work everywhere (main screen, replays, dialogs)
   if (GLOBAL_TUCKED.has(label) && runTucked(label)) { e.preventDefault(); return true; }
   // Board zoom works on desktop even over board-visible trade/offer drawers (never over dlg-new which uses 0 for bots)

@@ -16,7 +16,8 @@ use hexfield::constants::{
 };
 use hexfield::game::{Action, DiceMode, GameOptions, GameState, Layout, Phase, SharedLuck};
 use hexfield::match_runner::{
-    HeadlessOptions, MatchConfig, permutations, play_headless, public_reason, seat_plan, wilson,
+    AI_NAMES, HeadlessOptions, MatchConfig, next_bot_names, permutations, play_headless,
+    public_reason, rotate_bot_names, seat_plan, wilson,
 };
 use hexfield::record::{Record, Seat};
 use hexfield::rng::{PyRandom, Seed, new_seed};
@@ -241,7 +242,66 @@ fn golden_seat_plans_from_boards_fixture() {
         )
         .unwrap_or_else(|e| panic!("seat_plan[{idx}] failed: {e}"));
         let expected: Vec<Seat> = serde_json::from_value(item["seats"].clone()).unwrap();
-        assert_eq!(got, expected, "seat_plan[{idx}] mismatch");
+        assert_eq!(got.len(), expected.len(), "seat_plan[{idx}] len mismatch");
+        let mut seen = std::collections::HashSet::new();
+        for (s_idx, (g, e)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(g.kind, e.kind, "seat_plan[{idx}][{s_idx}] kind");
+            assert_eq!(g.level, e.level, "seat_plan[{idx}][{s_idx}] level");
+            assert_eq!(g.style, e.style, "seat_plan[{idx}][{s_idx}] style");
+            if e.is_human() {
+                assert_eq!(g.name, e.name, "seat_plan[{idx}][{s_idx}] human name");
+            } else {
+                assert!(
+                    AI_NAMES.contains(&g.name.as_str()),
+                    "seat_plan[{idx}][{s_idx}] bot name {} not in AI_NAMES",
+                    g.name
+                );
+            }
+            assert!(
+                seen.insert(g.name.to_ascii_lowercase()),
+                "seat_plan[{idx}] duplicate name {}",
+                g.name
+            );
+        }
+    }
+}
+
+#[test]
+fn bot_names_are_indian_and_rotate_across_games() {
+    let unique: std::collections::HashSet<&str> = AI_NAMES.iter().copied().collect();
+    assert_eq!(unique.len(), AI_NAMES.len(), "AI_NAMES must be unique");
+    assert!(AI_NAMES.len() >= 18, "expected a wide rotating roster");
+    for nm in AI_NAMES {
+        assert!(nm.chars().count() <= 14, "bot name too long: {nm}");
+    }
+
+    // Eight consecutive 3-bot games should cycle through all 24 Indian names with zero repeats.
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..(AI_NAMES.len() / 3) {
+        let mut seats = vec![
+            Seat::human("You"),
+            Seat::bot("placeholder", "hard", "balanced"),
+            Seat::bot("placeholder", "hard", "balanced"),
+            Seat::bot("placeholder", "hard", "balanced"),
+        ];
+        rotate_bot_names(&mut seats);
+        for s in seats.iter().filter(|s| !s.is_human()) {
+            assert!(AI_NAMES.contains(&s.name.as_str()));
+            assert!(
+                seen.insert(s.name.clone()),
+                "repeated bot name before full rotation: {}",
+                s.name
+            );
+        }
+    }
+    assert_eq!(seen.len(), AI_NAMES.len());
+
+    // Excluding colliding human names (case-insensitively) skips them cleanly.
+    let exclude: Vec<String> = AI_NAMES.iter().take(5).map(|s| s.to_lowercase()).collect();
+    let picked = next_bot_names(5, &exclude);
+    assert_eq!(picked.len(), 5);
+    for nm in &picked {
+        assert!(!exclude.contains(&nm.to_ascii_lowercase()));
     }
 }
 

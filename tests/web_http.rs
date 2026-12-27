@@ -3327,7 +3327,7 @@ async fn six_player_fill_with_bots_handles_colliding_ai_names() {
             "humans": 6,
             "opponents": 0,
             "seed": 88,
-            "names": ["Host", "Vera", "Magnus", "Kasimir", "Ingrid", "Tobias"]
+            "names": ["Host", "Aarav", "Ananya", "Arjun", "Diya", "Kabir"]
         })),
         None,
         &[],
