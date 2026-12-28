@@ -873,13 +873,17 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
     margin: auto 0 0 0;
     width: 100%;
     max-width: 100vw;
-    max-height: 68dvh;
+    max-height: min(72svh, calc(100dvh - 80px));
     overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     border-radius: 18px 18px 0 0;
     border-bottom: 0;
     padding: 14px 16px max(18px, env(safe-area-inset-bottom));
+    transition: none;
+    translate: none;
   }
-  dialog.trade::backdrop, dialog.botoffer::backdrop { background: rgb(4 12 16 / .42); backdrop-filter: none; }
+  dialog.trade::backdrop, dialog.botoffer::backdrop { background: rgb(4 12 16 / .42); backdrop-filter: none; transition: none; }
   dialog.trade::before, dialog.botoffer::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 99px; background: var(--line-2); margin: 0 auto 10px; }
 }
 .trade-cols { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
@@ -958,6 +962,7 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
   width: 100%; height: 76px; border-radius: 9px; cursor: pointer; display: grid; place-items: center; position: relative; padding: 0;
   border: 1px solid color-mix(in srgb, var(--rc) 45%, var(--line)); background: color-mix(in srgb, var(--rc) 16%, var(--panel));
   box-shadow: 0 1px 3px rgb(27 32 30 / .06);
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   transition: background-color .12s, border-color .12s, transform .08s, opacity .12s, filter .12s;
 }
 .pick-add .card-art {
@@ -972,9 +977,9 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
 .pick-add .n { position: absolute; top: 3px; right: 3px; z-index: 2; font: 800 11px var(--mono); padding: 1px 5px; border-radius: 999px; background: #f5f1e8; color: #141e22; border: 1.5px solid var(--panel); }
 .pick-add .have { position: absolute; bottom: 2.5px; left: 0; right: 0; text-align: center; font: 600 9.5px var(--mono); color: var(--muted); }
 .pick-add .have b { color: var(--text); }
-.pick-sub { position: absolute; left: 3px; top: 3px; z-index: 3; width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-weight: 800; line-height: 1; padding: 0; box-shadow: 0 1px 3px rgb(27 32 30 / .12); }
+.pick-sub { position: absolute; left: 3px; top: 3px; z-index: 3; width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); cursor: pointer; font-weight: 800; line-height: 1; padding: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; box-shadow: 0 1px 3px rgb(27 32 30 / .12); }
 .pick-sub:hover { border-color: var(--worst); color: var(--worst); }
-.offer-bar { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: 36px; }
+.offer-bar { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-height: 44px; }
 .offer-summary { flex: 1; min-width: 0; font-size: 12.5px; }
 #offer-summary .th-builds { margin-top: 5px; }
 .replies { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; max-height: 140px; overflow: auto; }

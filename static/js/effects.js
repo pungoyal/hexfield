@@ -309,14 +309,14 @@ export function syncDrawerState() {
 }
 
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts
-const dlgSize = new ResizeObserver((es) => { if (es.some((e) => e.target.open)) raiseToasts(); });
+const dlgSize = new ResizeObserver((es) => { if (es.some((e) => e.target.open)) raiseToasts(false, false); });
 export function modal(dlg) {
   clearSpotlight();
   if (dlg.closest("#desk-slot")) {
     dlg.classList.remove("docked-passive");
     if (!dlg.open) dlg.show();
     if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
-    raiseToasts();
+    raiseToasts(false, true);
     syncDrawerState();
     return;
   }
@@ -327,14 +327,24 @@ export function modal(dlg) {
   dlgSize.observe(dlg);
   // without an explicit autofocus the browser focuses the first button (often ✕),
   // and Enter would press that instead of the dialog's ↵ action
-  if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus(); }
-  raiseToasts();
+  if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
+  raiseToasts(false, true);
   syncDrawerState();
 }
-export function raiseToasts(force = false) {
+export function raiseToasts(force = false, promote = true) {
   const b = $("#toasts");
+  // Skip top-layer popover hide/show churn when there are no toasts (prevents mobile dialog compositing flicker)
+  if (!b.children.length) {
+    try { if (b.matches(":popover-open")) b.hidePopover(); } catch { /* unsupported */ }
+    return;
+  }
   // (a dialog with no room around it is not covered: toasts already up step aside until it closes)
-  try { if (b.matches(":popover-open")) b.hidePopover(); if (force || !crowded()) b.showPopover(); } catch { /* unsupported */ }
+  const open = b.matches(":popover-open");
+  const show = force || !crowded();
+  try {
+    if (!show) { if (open) b.hidePopover(); }
+    else if (!open || promote) { if (open) b.hidePopover(); b.showPopover(); }
+  } catch { /* unsupported */ }
   placeToasts();
 }
 // on wide screens toasts sit in the board's lower-left corner (open sea), off the panels you read
@@ -384,13 +394,19 @@ export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onCli
   if (color !== "var(--worst)" && !$("#dlg-over").open && crowded()) { held.push([title, sub, color, ms, onClick]); return; }
   // the result screen already says it all: only problems may speak over it
   if ($("#dlg-over").open && color !== "var(--worst)") return;
-  if (!box.matches(":popover-open") || openModal()) raiseToasts(color === "var(--worst)"); // problems are shown wherever you are
-  else placeToasts();
   const t = document.createElement("div");
   t.className = `toast${onClick ? " clickable" : ""}`;
   t.style.setProperty("--tc", color);
   t.innerHTML = `<div class="t-body"><div class="t-title">${esc(title)}</div>${sub ? `<div class="t-sub">${esc(sub)}</div>` : ""}</div><button class="t-x" aria-label="Dismiss">✕</button>`;
-  const kill = () => { t.classList.add("out"); setTimeout(() => t.remove(), 250); };
+  const kill = () => {
+    t.classList.add("out");
+    setTimeout(() => {
+      t.remove();
+      if (!box.children.length) {
+        try { if (box.matches(":popover-open")) box.hidePopover(); } catch { /* unsupported */ }
+      }
+    }, 250);
+  };
   t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
   if (onClick) {
     t.title = "Click to inspect on board";
@@ -398,5 +414,7 @@ export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onCli
   }
   box.prepend(t);
   while (box.children.length > 3) box.lastChild.remove();
+  if (!box.matches(":popover-open") || openModal()) raiseToasts(color === "var(--worst)", true); // problems are shown wherever you are
+  else placeToasts();
   setTimeout(kill, ms);
 }

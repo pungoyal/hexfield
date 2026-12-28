@@ -292,6 +292,33 @@ try {
   if (SHOTS) await phone.screenshot(`${SHOTS}/phone.png`);
   await phone.eval(`document.querySelector("#players").click()`);
   check(await phone.eval(`getComputedStyle(document.querySelector("#players .p-race")).display !== "none"`), "a tap does not open the player cards");
+  // Phone trade bottom sheet: tapping cards and re-rendering must keep all card <img> nodes intact
+  // and must not toggle an empty #toasts popover in the top layer.
+  step = "phone trade";
+  await playUntil(phone, (s) => s.mine && s.phase === "main");
+  await phone.eval(`document.querySelector("#btn-trade").click()`);
+  await phone.waitFor(`document.querySelector("#dlg-trade").open`, 6000, "the trade sheet on a phone");
+  const tradeStable = await phone.eval(`(async () => {
+    const imgsBefore = [...document.querySelectorAll("#offer-give img, #offer-get img")];
+    const giveBtn = document.querySelector("#offer-give .pick-add:not(:disabled)");
+    const wantBtn = document.querySelector("#offer-get .pick-add:not(:disabled)");
+    if (giveBtn) giveBtn.click();
+    if (wantBtn) wantBtn.click();
+    const { renderTrade } = await import("/js/dialogs.js");
+    renderTrade();
+    const imgsAfter = [...document.querySelectorAll("#offer-give img, #offer-get img")];
+    const toasts = document.querySelector("#toasts");
+    const emptyPopoverOpen = !toasts.children.length && toasts.matches(":popover-open");
+    return {
+      count: imgsBefore.length,
+      same: imgsBefore.length === 10 && imgsBefore.length === imgsAfter.length && imgsBefore.every((el, i) => el === imgsAfter[i]),
+      emptyPopoverOpen,
+    };
+  })()`);
+  if (SHOTS) await phone.screenshot(`${SHOTS}/phone-trade.png`);
+  check(tradeStable.same, `phone trade recreated card images on tap (${JSON.stringify(tradeStable)})`);
+  check(!tradeStable.emptyPopoverOpen, "empty #toasts popover opened over phone trade sheet");
+  await phone.eval(`document.querySelector("#dlg-trade").close()`);
   check(phone.errors.length === 0, "phone page errors: " + phone.errors.join(" | "));
 
   console.log("ok: solo, hint, reload, saved games, replay, pass and play, take-backs, online, no bot offers, six players, phone");
