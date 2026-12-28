@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* **Mobile trade sheet stability:** Eliminated trade/counter-offer bottom-sheet flicker on phones by keeping the 5-card picker DOM and WebP `<img>` elements persistent across taps and background state polls, diff-guarding bank/summary/reply updates with `setHTML`, stopping empty `#toasts` top-layer popover churn on dialog resize, disabling bottom-sheet discrete open transitions on `<900px`, and stabilizing bottom-sheet max-height with `svh`.
 * Eye-friendly Mediterranean Slate-Teal color & contrast redesign:
   * **Glare-free figure-ground hierarchy:** Replaced the bright pale-cyan ocean and white-glare HUD with a calm, desaturated Mediterranean slate-teal sea (`#244550` → `#102027`) and frosted slate-ink HUD panels (`#eef2f3` alabaster ink at 13:1+ WCAG AAA contrast, `#a6bbc4` secondary ink at 7.4:1 AAA), letting the sunlit illustrated island float effortlessly with zero eye strain.
   * **Terrain harmonization & unmistakable piece separation:** Gently harmonized WebP terrain tiles with softer warm parchment seams (`#e8dfce` at 56%), deeper token shadows, and vibrant 6-player seat colors (Coral, Azure, Amber-Gold, Orchid-Violet, Mint, Rose — replacing muddy brown and black so no player blends into terrain or collides with the obsidian Bandit) with crisp ivory halos.
