@@ -2004,38 +2004,44 @@ impl WebGameInner {
         }
 
         let forced = self.trivial(&a);
-        let label = match &a {
-            Action::Trade { partner, give, get } => format!(
-                "trade {} for {} with {}",
-                fmt_cards(give),
-                fmt_cards(get),
-                self.table.s.names[*partner]
-            ),
-            Action::Discard(c) => format!("discard {}", fmt_cards(c)),
-            _ => describe_action(&self.table.s, &a),
-        };
-        let at = self.snapshot(&label, h);
-        if self.table.review_on.get(&h).copied().unwrap_or(false) {
-            if forced {
-                let a_val = a.to_json_value();
-                self.table.rec.reviews.push(json!({
-                    "token": at,
-                    "at": at,
-                    "seat": h,
-                    "turn": self.table.s.turn,
-                    "phase": self.table.s.phase,
-                    "label": label,
-                    "best": "only sensible move",
-                    "delta": 0.0,
-                    "verdict": "forced",
-                    "forced": true,
-                    "action": a_val,
-                    "best_action": a_val,
-                }));
-            } else if let Action::Discard(c) = a {
-                self.queue_review(ReviewKind::Discard(c), h);
-            } else {
-                self.queue_review(ReviewKind::Action(a.clone()), h);
+        // Rolling when no Ranger can be played has no alternative choice (and dice stay fixed
+        // across undo), so skip pushing a checkpoint — Undo rewinds straight to the user's last
+        // real decision, matching the CLI's auto-roll behavior for both auto and manual rolls.
+        let skip_checkpoint = forced && matches!(a, Action::Roll);
+        if !skip_checkpoint {
+            let label = match &a {
+                Action::Trade { partner, give, get } => format!(
+                    "trade {} for {} with {}",
+                    fmt_cards(give),
+                    fmt_cards(get),
+                    self.table.s.names[*partner]
+                ),
+                Action::Discard(c) => format!("discard {}", fmt_cards(c)),
+                _ => describe_action(&self.table.s, &a),
+            };
+            let at = self.snapshot(&label, h);
+            if self.table.review_on.get(&h).copied().unwrap_or(false) {
+                if forced {
+                    let a_val = a.to_json_value();
+                    self.table.rec.reviews.push(json!({
+                        "token": at,
+                        "at": at,
+                        "seat": h,
+                        "turn": self.table.s.turn,
+                        "phase": self.table.s.phase,
+                        "label": label,
+                        "best": "only sensible move",
+                        "delta": 0.0,
+                        "verdict": "forced",
+                        "forced": true,
+                        "action": a_val,
+                        "best_action": a_val,
+                    }));
+                } else if let Action::Discard(c) = a {
+                    self.queue_review(ReviewKind::Discard(c), h);
+                } else {
+                    self.queue_review(ReviewKind::Action(a.clone()), h);
+                }
             }
         }
         self.table.offer = None;

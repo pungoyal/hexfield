@@ -24,7 +24,7 @@ export function renderPlayers() {
     el.dataset.p = p;
     el.classList.toggle("active", p === turn && S.phase !== "game_over");
     el.classList.toggle("me", p === S.human);
-    const wait = due.includes(p);
+    const wait = S.mode !== "solo" && due.includes(p);
     el.classList.toggle("awaited", wait);
     const tag = kid
       ? (pl.open ? "open" : p === turn && S.phase !== "game_over" ? (p === S.human ? "Your turn!" : "Playing") : p === S.human ? "You" : "")
@@ -270,11 +270,12 @@ export function nearBuild() {
 // main phase, no build mode: what you can build now, else what's closest
 export function mainStatus() {
   if (prefs.minimal && !session.replay) return "Your turn! Build, swap, or tap Done";
+  const k = (key) => (TOUCH ? "" : ` <kbd>${key}</kbd>`);
   const ready = BUILD_BUTTONS.filter(([, kind]) => can(kind));
   const vs = playableVentures();
-  const vtxt = vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ");
-  if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]} <kbd>${$(id).dataset.key}</kbd>`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
-  if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : " — or end turn <kbd>E</kbd>"}`;
+  const vtxt = vs.map((d) => `${d.name}${k(d.hot)}`).join(" · ");
+  if (ready.length) return `Build: ${ready.map(([id, , cost]) => `${BUILD_NAMES[cost]}${k($(id).dataset.key)}`).join(" · ")}${vs.length ? ` · play ${vtxt}` : ""}`;
+  if (vs.length) return `Play ${vtxt}${vs.length > 1 ? "" : ` — or end turn${k("E")}`}`;
   if (coachEnabled()) {
     const quick = (S.legal.kinds || []).includes("bank")
       ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, availableBuildOrder()) : null;
@@ -282,9 +283,9 @@ export function mainStatus() {
       return `${BUILD_NAMES[quick.build]} is 1 trade away <button class="pill-trade" data-quick-bank="${quick.give}:${quick.get}:${quick.build}" title="Execute this bank trade in one click">${quick.ratio} ${RES[quick.give]} → ${RES[quick.get]}</button>`;
     }
     const near = nearBuild();
-    if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trades away <kbd>T</kbd>`;
+    if (near) return `${BUILD_NAMES[near[0]]} is ${near[1]} bank trades away${k("T")}`;
   }
-  return "Nothing to build — trade <kbd>T</kbd> or end turn <kbd>E</kbd>";
+  return `Nothing to build — trade${k("T")} or end turn${k("E")}`;
 }
 const playableVentures = () => VENTURES.filter((d, k) => d.play && S.ventures[k] && can(d.play));
 
@@ -312,15 +313,15 @@ export function renderStatus(thinker) {
   } else if (S.actor === S.human && myDecision()) {
     mine = true; p = S.human;
     switch (S.phase) {
-      case "setup_village": text = kid ? `Pick a glowing spot for your ${S.setup_idx < S.n ? "1st" : "2nd"} village!` : `Place your ${S.setup_idx < S.n ? "1st" : "2nd"} village · ${TOUCH ? "tap a spot" : "click a spot or press <kbd>Space</kbd> for aids"}`; break;
-      case "setup_trail": text = kid ? "Pick a glowing path for your trail!" : `Place a trail next to it · ${TOUCH ? "tap one" : "click or press <kbd>Space</kbd> for letters"}`; break;
-      case "pre_roll": { const vs = playableVentures(); text = kid ? (vs.length ? "Your turn! Tap Roll dice, or play a golden card!" : "Your turn! Tap Roll dice!") : (vs.length ? `Roll the dice <kbd>R</kbd> — or play ${vs.map((d) => `${d.name} <kbd>${d.hot}</kbd>`).join(" · ")} first` : "Roll the dice"); break; }
-      case "main": text = G.mode ? (kid ? `Tap a glowing spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`) : mainStatus(); break;
+      case "setup_village": text = kid ? `Pick a spot for your ${S.setup_idx < S.n ? "1st" : "2nd"} village!` : `Place your ${S.setup_idx < S.n ? "1st" : "2nd"} village · ${TOUCH ? "tap a spot" : coachEnabled() ? "click a spot or press <kbd>Space</kbd> for aids" : "click a spot or press <kbd>Space</kbd> for letters"}`; break;
+      case "setup_trail": text = kid ? "Pick a path for your trail!" : `Place a trail next to it · ${TOUCH ? "tap one" : "click or press <kbd>Space</kbd> for letters"}`; break;
+      case "pre_roll": { const vs = playableVentures(); text = kid ? (vs.length ? "Your turn! Tap Roll dice, or play a golden card!" : "Your turn! Tap Roll dice!") : (vs.length ? `Roll the dice${TOUCH ? "" : " <kbd>R</kbd>"} — or play ${vs.map((d) => `${d.name}${TOUCH ? "" : ` <kbd>${d.hot}</kbd>`}`).join(" · ")} first` : "Roll the dice"); break; }
+      case "main": text = G.mode ? (kid ? `Tap a spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`) : mainStatus(); break;
       case "discard": text = kid ? `A 7! Pick ${S.discard_owed} cards to give back` : `Discard ${S.discard_owed} cards`; break;
-      case "move_bandit": text = kid ? "A 7! Tap a land tile to move the bandit!" : `Move the bandit · ${TOUCH ? "tap a hex" : "click a hex or press <kbd>Space</kbd>"}`; break;
-      case "free_trails": text = kid ? `Tap a glowing path for a free trail! (${S.free_trails} left)` : `Place a free trail (${S.free_trails} left)`; break;
-      case "special_build": text = G.mode ? (kid ? `Tap a glowing spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`)
-        : (kid ? `Bonus build! Build something, or tap Pass` : `Special build after ${name(S.current)}'s turn — build, or pass <kbd>E</kbd>`); break;
+      case "move_bandit": text = kid ? "A 7! Tap a land tile to move the bandit!" : `Move the bandit · ${TOUCH ? "tap a hex" : coachEnabled() ? "click a hex or press <kbd>Space</kbd>" : "click a hex or press <kbd>Space</kbd> for letters"}`; break;
+      case "free_trails": text = kid ? `Tap a path for a free trail! (${S.free_trails} left)` : `Place a free trail (${S.free_trails} left)`; break;
+      case "special_build": text = G.mode ? (kid ? `Tap a spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`)
+        : (kid ? `Bonus build! Build something, or tap Pass` : `Special build after ${name(S.current)}'s turn — build, or pass${TOUCH ? "" : " <kbd>E</kbd>"}`); break;
       default: text = S.phase;
     }
   } else {

@@ -191,7 +191,7 @@ body.replaying :is(#btn-study-close, #btn-study, #btn-log) { display: none; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--pc, var(--muted)); flex: none; }
-.pill.mine { background: var(--panel-2); border-color: rgb(224 132 66 / .65); box-shadow: 0 0 0 2px rgb(224 132 66 / .16); }
+.pill.mine { background: var(--panel-2); border-color: color-mix(in srgb, var(--pc, var(--accent)) 72%, var(--line-2)); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--pc, var(--accent)) 22%, transparent); }
 .pill > span:not(.dot):not(.spinner) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pill kbd { font: 700 11px var(--mono); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text); margin: 0 2px; }
 .pill-link { flex: none; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--accent-hi); background: var(--accent-soft); border: 1px solid rgb(224 132 66 / .42); border-radius: 999px; padding: 2px 10px; margin-left: 4px; cursor: pointer; }
@@ -396,8 +396,10 @@ body:is(.study-open, .replaying, .wide-cockpit) .eval-bar { display: flex; }
 .eval-bar i { display: block; width: 100%; border-radius: 999px; transition: flex-grow .45s ease; min-height: 4px; }
 
 .v-target, .e-target, .hex-target { cursor: pointer; }
-.v-target circle.ring { fill: rgb(250 246 238 / .72); stroke: #162024; stroke-width: 2.2; animation: breathe 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
-.v-target:hover circle.ring { fill: var(--accent); stroke: #faf6ee; animation: none; scale: 1.25; }
+.v-target circle.ring { fill: #faf6ee; stroke: #162024; stroke-width: 2; animation: breathe 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.v-target:hover circle.ring, .v-target:focus-visible circle.ring { fill: var(--accent); stroke: #faf6ee; animation: none; scale: 1.2; }
+.v-target circle.ring.plain { fill: #faf6ee; stroke: #162024; stroke-width: 2; scale: .68; animation: none; }
+.v-target:hover circle.ring.plain, .v-target:focus-visible circle.ring.plain { fill: var(--accent); stroke: #faf6ee; scale: .96; }
 .v-target circle.ring.scored { fill: color-mix(in srgb, #ebb54a calc(24% + var(--heat) * 66%), #faf6ee); stroke: #162024; stroke-width: 1.9; animation: none; }
 .v-target .v-pips { font: 800 12.5px var(--mono); text-anchor: middle; fill: #162024; pointer-events: none; }
 .v-target:hover circle.ring.scored, .v-target:focus-visible circle.ring.scored { fill: var(--accent); stroke: #faf6ee; scale: 1.25; }
@@ -452,11 +454,11 @@ body:is(.study-open, .replaying, .wide-cockpit) .eval-bar { display: flex; }
 .ripple { fill: none; stroke: var(--pc); stroke-width: 3; animation: ripple 1.2s ease-out forwards; transform-box: fill-box; transform-origin: center; pointer-events: none; }
 @keyframes ripple { from { scale: .6; opacity: 1; } to { scale: 3.2; opacity: 0; } }
 
-/* raw board until Space reveals spot letters and pips */
+/* raw board until Space reveals spot letters and pips (and always when coach is off) */
 #board:not(.aids) .key-tag, #board:not(.aids) .v-pips, #board:not(.aids) .rb-chip, #board:not(.aids) .v-target .halo { display: none; }
 #board:not(.aids) .v-target { opacity: 1; }
-#board:not(.aids) .v-target circle.ring.scored, #board:not(.aids) .v-target.best circle.ring.scored { fill: rgb(250 246 238 / .8); stroke: #162024; stroke-width: 2; scale: .64; }
-#board:not(.aids) .v-target:hover circle.ring.scored, #board:not(.aids) .v-target:focus-visible circle.ring.scored { fill: var(--accent); stroke: #faf6ee; scale: .94; }
+#board:not(.aids) .v-target circle.ring.scored, #board:not(.aids) .v-target.best circle.ring.scored { fill: #faf6ee; stroke: #162024; stroke-width: 2; scale: .68; }
+#board:not(.aids) .v-target:hover circle.ring.scored, #board:not(.aids) .v-target:focus-visible circle.ring.scored { fill: var(--accent); stroke: #faf6ee; scale: .96; }
 #board:not(.aids) .e-target.best line.vis { stroke: #faf6ee; }
 #board:not(.aids) .e-target.best:is(:hover, :focus-visible) line.vis { stroke: var(--accent); }
 #board:not(.aids) .hex-target, #board:not(.aids) .hex-target.best { stroke: rgb(250 246 238 / .72); stroke-opacity: 1; stroke-width: 2.8; stroke-dasharray: 6 5; fill: transparent; }
@@ -869,6 +871,8 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
   dialog.botoffer .bo-actions .dlg-undo svg { margin: 0; }
 }
 @media (max-width: 899px) {
+  dialog, dialog::backdrop { transition: none; }
+  dialog { translate: none; }
   dialog.trade, dialog.botoffer {
     margin: auto 0 0 0;
     width: 100%;
@@ -880,10 +884,8 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
     border-radius: 18px 18px 0 0;
     border-bottom: 0;
     padding: 14px 16px max(18px, env(safe-area-inset-bottom));
-    transition: none;
-    translate: none;
   }
-  dialog.trade::backdrop, dialog.botoffer::backdrop { background: rgb(4 12 16 / .42); backdrop-filter: none; transition: none; }
+  dialog.trade::backdrop, dialog.botoffer::backdrop { background: rgb(4 12 16 / .42); backdrop-filter: none; }
   dialog.trade::before, dialog.botoffer::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 99px; background: var(--line-2); margin: 0 auto 10px; }
 }
 .trade-cols { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
@@ -1374,7 +1376,6 @@ body.marks .piece .seat-mark { display: block; }
 @media (min-width: 900px) and (max-width: 1420px) {
   /* Keep center status pill & 1-click trade unlock chip completely unclipped on 1280-1440px laptops */
   :is(#btn-undo, #btn-stats, #btn-games, #btn-help, #btn-minimal) span { display: none; }
-  body.minimal #btn-minimal span { display: inline; }
   .top-actions .btn { padding: 5px 8px; }
 }
 @media (max-width: 1280px) {
@@ -1463,7 +1464,7 @@ body.marks .piece .seat-mark { display: block; }
   .top-actions .btn span { display: none; }
   .status { order: 3; flex-basis: 100%; }
   .pill { white-space: normal; text-align: left; line-height: 1.35; border-radius: 12px; }
-  .toasts { inset: 6px auto auto 50%; translate: -50% 0; }
+  .toasts { inset: auto auto calc(var(--tray-h, 152px) + 12px) 50%; translate: -50% 0; }
   .toast:nth-child(n+2) { display: none; }
 }
 @media (min-width: 700px) and (max-width: 899px) {
@@ -1507,12 +1508,12 @@ body.marks .piece .seat-mark { display: block; }
   .brand-mark { width: 24px; height: 24px; }
   .seed { display: none; }
   .top-actions { margin-left: auto; gap: 1px; }
-  .top-actions .btn { padding: 5px 8px; min-height: 34px; min-width: 34px; border-color: transparent; background: none; }
+  .top-actions .btn { padding: 5px 8px; min-height: 34px; min-width: 34px; }
+  .top-actions .btn:not(#btn-minimal[aria-pressed="true"]) { border-color: transparent; background: none; }
   .pill { width: 100%; padding: 6px 10px; font-size: 13px; border-radius: 10px; gap: 7px; }
-  .pill.mine { box-shadow: none; }
   .pill > span.muted { display: none; }
   .pill > span:not(.dot):not(.spinner) { overflow: visible; }
-  .toasts { inset: 4px auto auto 50%; width: calc(100vw - 16px); }
+  .toasts { width: calc(100vw - 16px); }
   .toast { padding: 6px 9px; border-radius: 9px; }
   .toast .t-body { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; }
   .toast .t-title { font-size: 12.5px; flex: none; }
@@ -1565,8 +1566,9 @@ body.marks .piece .seat-mark { display: block; }
   .pick-res .rcard { width: 52px; height: 64px; }
   .actions { gap: 5px; }
   .actions .build { gap: 5px; }
-  .btn.tool { padding: 5px 3px 5px; border-radius: 8px; min-width: 0; overflow: visible; }
-  .btn.tool span:not(.cost):not(.near-badge) { display: none; }
+  .btn.tool { padding: 5px 2px 4px; gap: 2px; border-radius: 8px; min-width: 0; justify-content: flex-start; overflow: visible; }
+  .btn.tool svg { width: 17px; height: 17px; }
+  .btn.tool span:not(.cost):not(.near-badge) { display: block; font-size: 9.5px; font-weight: 700; line-height: 1; }
   /* Compact colored resource pips so 5-card Town cost never clips on 390px screens */
   .btn.tool .cost { gap: 3px; min-height: 9px; justify-content: center; max-width: 100%; }
   .btn.tool .cost .ri { width: 7px; height: 7px; border-radius: 50%; object-fit: cover; object-position: -9999px; background: var(--rc); border: 1px solid rgb(255 255 255 / .35); }
@@ -1592,64 +1594,44 @@ body.marks .piece .seat-mark { display: block; }
   .trade-hand .th-label { display: none; }
 }
 
-/* ---- Coach Off & Kid Mode (Ultra-Simple Tabletop) ---- */
-body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge, #quick-unlock, .bt-unlock, #offer-presets, #board .v-target .halo) { display: none !important; }
-body.minimal:not(.replaying) :is(.brand-sub, #seed, #btn-speed, #btn-stats, #btn-log, #btn-games, #btn-help, .econ, .bank, .log-card, .camera-hud, .recap, .kb, .pill kbd, #board .key-tag, #board .v-pips, #board .rb-chip) { display: none !important; }
+/* ---- Coach Off & Kid Mode (Zero Hints & Unified Tabletop) ---- */
+body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge, #quick-unlock, .bt-unlock, #offer-presets, #board .v-target .halo, #board .v-pips, #board .rb-chip) { display: none !important; }
+body.minimal:not(.replaying) :is(.brand-sub, #seed, #btn-speed, #btn-stats, #btn-log, #btn-games, #btn-help, .econ, .bank, .log-card, .camera-hud, .recap, .kb, .pill kbd, #board .key-tag) { display: none !important; }
 
-/* Calm sea-glass teal ocean, warm star scores & joyful high-contrast controls */
-body.minimal:not(.replaying) .board-wrap {
-  background: radial-gradient(88% 82% at 50% 45%, #2a515e 0%, #20404b 48%, #17303a 86%, #12262e 100%);
-}
+/* Zero spot ratings, heat shading, or bandit hints whenever coaching is off (No Coach & Kid Mode) */
+body.coach-off:not(.replaying) #board .v-target,
+body.coach-off:not(.replaying) #board .v-target.t-lo { opacity: 1; }
+body.coach-off:not(.replaying) #board .v-target circle.ring.scored,
+body.coach-off:not(.replaying) #board .v-target.t-hi circle.ring.scored,
+body.coach-off:not(.replaying) #board .v-target.best circle.ring.scored { fill: #faf6ee; stroke: #162024; stroke-width: 2; scale: .68; animation: none; }
+body.coach-off:not(.replaying) #board .v-target:is(:hover, :focus-visible) circle.ring.scored { fill: var(--accent); stroke: #faf6ee; scale: .96; }
+body.coach-off:not(.replaying) #board .e-target.best line.vis { stroke: #faf6ee; }
+body.coach-off:not(.replaying) #board .e-target.best:is(:hover, :focus-visible) line.vis { stroke: var(--accent); }
+body.coach-off:not(.replaying) #board .hex-target,
+body.coach-off:not(.replaying) #board .hex-target.empty,
+body.coach-off:not(.replaying) #board .hex-target.hurts,
+body.coach-off:not(.replaying) #board .hex-target.best { stroke: rgb(250 246 238 / .72); stroke-opacity: 1; stroke-width: 2.8; stroke-dasharray: 6 5; fill: transparent; }
+body.coach-off:not(.replaying) #board .hex-target:hover { fill: rgb(245 120 128 / .24); stroke: var(--worst); stroke-width: 3.8; stroke-dasharray: none; }
+
+/* Kid Mode simplifies panels & adds star progress bars within the same unified design system */
 body.minimal:not(.replaying) .p-star { color: var(--brass); font-size: 16px; line-height: 1; margin-right: 1px; }
 body.minimal:not(.replaying) .p-race { gap: 3px; margin-top: 7px; }
-body.minimal:not(.replaying) .p-race i { height: 7px; border-radius: 99px; background: color-mix(in srgb, var(--line) 75%, var(--bg)); }
+body.minimal:not(.replaying) .p-race i { height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--line) 75%, var(--bg)); }
 body.minimal:not(.replaying) .p-race i.on { background: linear-gradient(180deg, #f8d274, #e09d2c); box-shadow: 0 1px 4px rgb(240 190 89 / .32); }
 body.minimal:not(.replaying) .player .p-stats { display: flex; margin-top: 6px; gap: 0; }
 body.minimal:not(.replaying) .player .p-stats > span:not(.st-cards) { display: none; }
 body.minimal:not(.replaying) .player .p-stats .st-cards { flex-direction: row; gap: 4px; padding: 2px 8px; border-radius: 99px; }
 body.minimal:not(.replaying) .player .p-stats .st-cards small { font-size: 10.5px; }
 body.minimal:not(.replaying) .venture-wrap:has(.venturehand:empty) { display: none !important; }
-body.minimal:not(.replaying) .player.active { border-width: 1.5px; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--pc) 34%, transparent), 0 6px 18px color-mix(in srgb, var(--pc) 18%, transparent); }
-body.minimal:not(.replaying) .pill.mine { border-color: var(--brass); background: var(--panel-2); box-shadow: 0 0 0 2.5px rgb(240 190 89 / .2); font-size: 14px; font-weight: 700; }
-body.minimal:not(.replaying) .rcard { cursor: pointer; border-radius: 12px; border-width: 1.5px; }
-body.minimal:not(.replaying) .rcard .n { font-size: 13px; min-width: 25px; height: 25px; }
-body.minimal:not(.replaying) .btn.tool { border-radius: 12px; }
-body.minimal:not(.replaying) .btn.tool.ready:not(:disabled) {
-  background: var(--ready); border-color: var(--ready-hi); border-width: 1.5px; color: var(--ready-ink);
-  box-shadow: 0 0 16px rgb(239 179 110 / .35), inset 0 1px 0 rgb(255 255 255 / .35);
-}
-body.minimal:not(.replaying) .btn.tool.ready:not(:disabled):hover { background: var(--ready-hi); translate: 0 -2px; }
-body.minimal:not(.replaying) .btn.big { border-radius: 12px; font-size: 15.5px; font-weight: 800; }
+body.minimal:not(.replaying) .rcard { cursor: pointer; }
 body.minimal:not(.replaying) .btn.big.primary.pulse:not(:disabled) { animation: kid-bounce 1.6s ease-in-out infinite; }
 @keyframes kid-bounce { 50% { scale: calc(var(--zoom-main) + .04); box-shadow: 0 0 0 5px rgb(224 132 66 / .28), 0 6px 20px rgb(224 132 66 / .4); } }
 body.minimal:not(.replaying) .fly { width: 34px; height: 44px; border-radius: 8px; }
 
-/* Always-inviting uniform board targets in Kid Mode (no spot ratings, heat shading, pip numbers, or key clutter) */
-body.minimal:not(.replaying) #board .targets > * { animation-duration: .24s; animation-delay: calc(var(--i, 0) * 4ms); }
-body.minimal:not(.replaying) #board .v-target,
-body.minimal:not(.replaying) #board .v-target.t-lo { opacity: 1; }
-body.minimal:not(.replaying) #board .v-target circle.ring.scored,
-body.minimal:not(.replaying) #board .v-target.t-hi circle.ring.scored,
-body.minimal:not(.replaying) #board .v-target.best circle.ring.scored {
-  fill: #fff1bf;
-  stroke: #162024; stroke-width: 2.2; scale: .92;
-  animation: breathe 1.8s ease-in-out infinite;
-}
-body.minimal:not(.replaying) #board .v-target:is(:hover, :focus-visible) circle.ring.scored { fill: var(--accent); stroke: #fffbf7; animation: none; scale: 1.3; }
-body.minimal:not(.replaying) #board .e-target line.vis,
-body.minimal:not(.replaying) #board .e-target.best line.vis { stroke: #fff6d6; stroke-width: 8.4; opacity: 1; }
-body.minimal:not(.replaying) #board .e-target:is(:hover, :focus-visible) line.vis { stroke: var(--accent); stroke-width: 10.5; }
-body.minimal:not(.replaying) #board .hex-target,
-body.minimal:not(.replaying) #board .hex-target.best { stroke: #fff6d6; stroke-width: 3.2; stroke-dasharray: 8 5; fill: rgb(255 246 214 / .12); }
-body.minimal:not(.replaying) #board .hex-target:hover { fill: rgb(245 120 128 / .24); stroke: var(--worst); stroke-dasharray: none; }
-
 /* Kid-friendly dialogs & steppers */
-body.minimal:not(.replaying) .stepper { padding: 7px 10px; border-radius: 12px; }
-body.minimal:not(.replaying) .stepper .btn { min-height: 38px; border-radius: 10px; font-size: 18px; }
-body.minimal:not(.replaying) .mini-cards .rcard { width: 54px; height: 66px; }
-body.minimal:not(.replaying) .bo-actions .btn { min-height: 42px; padding-inline: 16px; border-radius: 11px; font-size: 14.5px; }
-body.minimal:not(.replaying) #bo-yes { background: var(--good); border-color: var(--good); color: var(--accent-ink); box-shadow: 0 2px 10px rgb(77 208 144 / .3); }
-body.minimal:not(.replaying) #bo-yes:hover { background: #64db9f; border-color: #64db9f; }
+body.minimal:not(.replaying) .stepper .btn { min-height: 36px; font-size: 17px; }
+body.minimal:not(.replaying) .mini-cards .rcard { width: 52px; height: 64px; }
+body.minimal:not(.replaying) .bo-actions .btn { min-height: 40px; padding-inline: 15px; }
 
 /* Kid Game-Over Star Scoreboard */
 .kid-cheer { font-size: 15.5px; font-weight: 600; color: var(--muted); margin: 0 0 14px; }
@@ -1694,21 +1676,12 @@ body.minimal:not(.replaying) #bo-yes:hover { background: #64db9f; border-color: 
   @media (max-width: 1180px) {
     body.minimal:not(.replaying) .app { grid-template-areas: "top top" "left board" "tray tray"; }
   }
-  body.minimal:not(.replaying) .topbar { height: 46px; padding: 0 12px; border-radius: 14px; }
-  body.minimal:not(.replaying) .pill { height: 32px; padding: 0 14px; }
-  body.minimal:not(.replaying) .brand-name { font-size: 17px; }
-  body.minimal:not(.replaying) .brand-mark { width: 22px; height: 22px; }
+  body.minimal:not(.replaying) .topbar { height: 50px; padding: 0 12px; }
+  body.minimal:not(.replaying) .pill { height: 34px; padding: 0 14px; }
   body.minimal:not(.replaying) .right { display: none !important; }
   body.minimal:not(.replaying) .players { gap: 8px; }
-  body.minimal:not(.replaying) .player { padding: 8px 11px 8px 14px; border-radius: 14px; }
-  body.minimal:not(.replaying) .player .p-name { font-size: 14.5px; }
-  body.minimal:not(.replaying) .player .p-fame b { font-size: 19px; }
-  body.minimal:not(.replaying) .tray { height: 108px; padding: 8px 14px; border-radius: 16px; }
+  body.minimal:not(.replaying) .tray { height: 112px; padding: 8px 14px; }
   body.minimal:not(.replaying) .tray:has(.venturehand:empty) { width: min(100%, 980px); grid-template-columns: auto minmax(0, 1fr); }
-  body.minimal:not(.replaying) .tray-cap { margin-bottom: 4px; }
-  body.minimal:not(.replaying) .rcard { height: 70px; }
-  body.minimal:not(.replaying) .dcard { height: 64px; }
-  body.minimal:not(.replaying) #btn-roll, body.minimal:not(.replaying) #btn-end { min-width: 124px; }
 }
 @media (max-width: 899px) {
   body.minimal:not(.replaying) .app { min-height: 100dvh; }
@@ -1717,19 +1690,12 @@ body.minimal:not(.replaying) #bo-yes:hover { background: #64db9f; border-color: 
   body.minimal:not(.replaying) { --zoom-main: 1; }
   body.minimal:not(.replaying) #players:not(.open) .player .p-stats { margin-top: 2px; }
   body.minimal:not(.replaying) #players:not(.open) .player .p-stats .st-cards { padding: 0; border-radius: 0; }
-  body.minimal:not(.replaying) #hand .rcard { height: 40px; border-radius: 10px; }
-  body.minimal:not(.replaying) #hand .rcard .n { font-size: 16px; }
-  body.minimal:not(.replaying) .btn.tool { padding: 5px 2px 4px; gap: 2px; border-radius: 10px; }
-  body.minimal:not(.replaying) .btn.tool span:not(.cost):not(.near-badge) { display: block; font-size: 9.5px; font-weight: 700; line-height: 1; }
-  body.minimal:not(.replaying) .btn.big { min-height: 44px; font-size: 15.5px; border-radius: 12px; }
   body.minimal:not(.replaying) #players:not(.open) .p-star { font-size: 13px; }
 }
 
 @media (hover: none) and (pointer: coarse) {
   .kb, .key-tag, .pill kbd { display: none !important; }
   .v-target circle.hit { r: 27px; }
-  .v-target circle.ring.scored { r: 15px; }
-  .v-target .v-pips { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

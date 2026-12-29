@@ -110,6 +110,7 @@ try {
   await page.waitFor(`!document.body.classList.contains("minimal") && !document.body.classList.contains("coach-off")`, 4000, "Shift+X exits Kid Mode");
   await page.key("K", { shift: true });
   await page.waitFor(`document.body.classList.contains("coach-off") && !document.body.classList.contains("minimal")`, 4000, "Shift+K switches coach off");
+  check(await page.eval(`document.querySelectorAll("#board .v-pips, #board .rb-chip, #board .v-target .halo, #board .v-target circle.ring.scored").length === 0`), "No Coach mode still rendered pip/heat hints on the board");
   await page.key("K", { shift: true });
   await page.waitFor(`!document.body.classList.contains("coach-off")`, 4000, "Shift+K switches coach back on");
   await wait(260); // let the 210ms reframing animation settle before measuring kb-active layout stability
@@ -129,7 +130,7 @@ try {
   check(await page.eval(`!!document.querySelector("#dlg-trade .dlg-undo:not([hidden])")`), "the trade dialog has no Undo button");
   const evs0 = await page.eval(`(async () => (await import("/js/state.js")).S.ev_total)()`);
   await page.key("u");
-  await until(page, `S.ev_total < ${evs0}`, "U in the trade dialog takes the last decision back");
+  await until(page, `S.ev_total < ${evs0} && S.phase !== "pre_roll"`, "U in the trade dialog skips auto-roll and undoes the user's last actual action");
   await page.waitFor(`!document.querySelector("#dlg-trade").open`, 6000, "back before the roll, the trade dialog closes");
   await playUntil(page, (s) => s.turn >= 6);
   await until(page, `S.reviews.length > 0`, "decisions are reviewed", 30000);   // the coach works in the background
@@ -319,6 +320,23 @@ try {
   check(tradeStable.same, `phone trade recreated card images on tap (${JSON.stringify(tradeStable)})`);
   check(!tradeStable.emptyPopoverOpen, "empty #toasts popover opened over phone trade sheet");
   await phone.eval(`document.querySelector("#dlg-trade").close()`);
+  // On a phone, triggering Undo shows a toast that must NEVER cover the Undo button in the top bar.
+  step = "phone undo toast";
+  await phone.eval(`document.querySelector("#btn-undo").click()`);
+  await phone.waitFor(`document.querySelectorAll("#toasts .toast").length > 0`, 6000, "undo toast on phone");
+  const undoClear = await phone.eval(`(() => {
+    const b = document.querySelector("#btn-undo").getBoundingClientRect();
+    const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    const t = document.querySelector("#toasts").getBoundingClientRect();
+    return { hitUndo: !!hit?.closest("#btn-undo"), undoBottom: b.bottom, toastTop: t.top };
+  })()`);
+  check(undoClear.hitUndo, `phone toast covered #btn-undo (${JSON.stringify(undoClear)})`);
+  // No Coach setup on a phone must show zero pip-total numbers or heat shading on board spots.
+  step = "phone no-coach setup";
+  await newGame(phone, { mode: "solo", opponents: "3", level: "easy", experience: "nocoach", seed: "19" });
+  await phone.waitFor(`document.querySelectorAll("#board .v-target").length > 0`, 8000, "setup spots on phone");
+  check(await phone.eval(`document.querySelectorAll("#board .v-pips, #board .rb-chip, #board .v-target circle.ring.scored").length === 0`), "phone No Coach setup showed pip hints");
+  if (SHOTS) await phone.screenshot(`${SHOTS}/phone-nocoach-setup.png`);
   check(phone.errors.length === 0, "phone page errors: " + phone.errors.join(" | "));
 
   console.log("ok: solo, hint, reload, saved games, replay, pass and play, take-backs, online, no bot offers, six players, phone");

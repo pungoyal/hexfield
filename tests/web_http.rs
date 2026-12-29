@@ -1872,6 +1872,35 @@ fn session_rules_reviews_offers_counters_mute_takeback_replay_and_six_players() 
 
             guard.act(Some(&json!(["end"])), None).unwrap();
             assert_eq!(guard.undo(None).unwrap().as_deref(), Some("end turn"));
+
+            // Forced roll without a playable Ranger does not push an undo checkpoint: Undo
+            // rewinds past bot turns and the roll straight back to the human's last real action.
+            let hist_before = guard.table.history.len();
+            guard.act(Some(&json!(["end"])), None).unwrap();
+            assert_eq!(guard.table.history.len(), hist_before + 1);
+        }
+        play_until_sync(
+            &g,
+            |inner| {
+                inner.table.s.actor() == inner.table.human && inner.table.s.phase == Phase::PreRoll
+            },
+            500,
+        );
+        {
+            let mut guard = g.lock();
+            assert_eq!(guard.table.s.phase, Phase::PreRoll);
+            let hist_pre_roll = guard.table.history.len();
+            let last_label = guard.table.history.last().unwrap().label.clone();
+            guard.act(Some(&json!(["roll"])), None).unwrap();
+            assert_eq!(
+                guard.table.history.len(),
+                hist_pre_roll,
+                "a forced roll without a playable ranger must not create a fake undo checkpoint"
+            );
+            assert_eq!(
+                guard.undo(None).unwrap().as_deref(),
+                Some(last_label.as_str())
+            );
         }
         g.close();
     }
