@@ -135,6 +135,11 @@ export function apply(st, initial = false) {
   // a response from a game that has since been replaced (e.g. a slow /step racing /new)
   if (!initial && S && st.gid && S.gid && st.gid !== S.gid) return;
   if (!initial && S && st.human !== S.human) return; // an answer for the seat that just handed the screen over
+  // Drop stale out-of-order responses (e.g. an in-flight /state poll or /settings racing /undo or /act)
+  if (!initial && S && !session.replay) {
+    if (st.epoch !== undefined && S.epoch !== undefined && st.epoch < S.epoch) return;
+    if (st.epoch === S.epoch && st.version !== undefined && S.version !== undefined && st.version < S.version) return;
+  }
   if (st.reset_log || st.ev_total < G.evCount) {
     $("#log").replaceChildren();
     G.evCount = 0;
@@ -228,10 +233,10 @@ export function pollReviews() {
   if (pollTimer || !S || session.replay || !(S.reviewing || (S.mode !== "solo" && S.phase !== "game_over"))) return;
   pollTimer = setTimeout(async () => {
     pollTimer = null;
-    if (G.busy || G.pumping || $("#dlg-pass").open) return pollReviews();
+    if (G.busy || G.pumping || undoing || $("#dlg-pass").open) return pollReviews();
     try {
       const st = await api("state");
-      if (st.gid === S?.gid) { apply(st); pump(); }
+      if (!G.busy && !undoing && st.gid === S?.gid) { apply(st); pump(); }
     } catch { /* next action will refresh */ }
   }, S.reviewing ? 900 : 1500);
 }

@@ -328,9 +328,13 @@ try {
     const b = document.querySelector("#btn-undo").getBoundingClientRect();
     const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
     const t = document.querySelector("#toasts").getBoundingClientRect();
-    return { hitUndo: !!hit?.closest("#btn-undo"), undoBottom: b.bottom, toastTop: t.top };
+    return {
+      toastCoversUndo: !!hit?.closest("#toasts") || t.top < b.bottom,
+      undoBottom: Math.round(b.bottom),
+      toastTop: Math.round(t.top),
+    };
   })()`);
-  check(undoClear.hitUndo, `phone toast covered #btn-undo (${JSON.stringify(undoClear)})`);
+  check(!undoClear.toastCoversUndo, `phone toast covered #btn-undo (${JSON.stringify(undoClear)})`);
   // No Coach setup on a phone must show zero pip-total numbers or heat shading on board spots.
   step = "phone no-coach setup";
   await newGame(phone, { mode: "solo", opponents: "3", level: "easy", experience: "nocoach", seed: "19" });
