@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Zero hints when Coach is off, Undo to last user action, mobile toast clearance & UI consistency:**
+  * **Zero board/tooltip/dialog hints:** Removed vertex pip-sum numbers (`#board .v-pips`), heat-shaded rings (`t-hi`/`t-lo`/`--heat`), bandit pip-loss chips (`#board .rb-chip`), bandit hex color hints, hover pip math, `"Space for aids"` copy, and game-over decision misses whenever Coach is off (`No Coach` and `Kid Mode`), and kept boards raw on touch devices so unsolicited pip circles never clutter the board or overlap dock badges.
+  * **Undo rewinds to the last real user action:** Auto-roll no longer pushes a fake human undo checkpoint (matching the CLI), pending auto-roll timers are cancelled on Undo, and bot delays interrupt immediately so one Undo click rewinds past bot turns and auto-roll straight to your actual last move.
+  * **Mobile toast placement:** Moved phone toasts above the bottom tray / active sheet so toasts (including `"Undid: …"`) never cover the top bar or Undo button.
+  * **100% UI/UX consistency:** Matched `.pill.mine` border/glow to the active seat color (`--pc`), removed the stray solo-mode `.p-due` corner dot on phone player cards, aligned and labeled all 5 phone tray buttons across every mode, preserved active toggle pill styling on mobile, unified Kid Mode onto the same Slate-Teal design tokens/radii/target dots, and disabled discrete `<dialog>` transitions across all mobile dialogs.
 * **Mobile trade sheet stability:** Eliminated trade/counter-offer bottom-sheet flicker on phones by keeping the 5-card picker DOM and WebP `<img>` elements persistent across taps and background state polls, diff-guarding bank/summary/reply updates with `setHTML`, stopping empty `#toasts` top-layer popover churn on dialog resize, disabling bottom-sheet discrete open transitions on `<900px`, and stabilizing bottom-sheet max-height with `svh`.
 * Eye-friendly Mediterranean Slate-Teal color & contrast redesign:
   * **Glare-free figure-ground hierarchy:** Replaced the bright pale-cyan ocean and white-glare HUD with a calm, desaturated Mediterranean slate-teal sea (`#244550` → `#102027`) and frosted slate-ink HUD panels (`#eef2f3` alabaster ink at 13:1+ WCAG AAA contrast, `#a6bbc4` secondary ink at 7.4:1 AAA), letting the sunlit illustrated island float effortlessly with zero eye strain.

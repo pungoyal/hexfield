@@ -347,22 +347,37 @@ export function raiseToasts(force = false, promote = true) {
   } catch { /* unsupported */ }
   placeToasts();
 }
-// on wide screens toasts sit in the board's lower-left corner (open sea), off the panels you read
+// on wide screens toasts sit in the board's lower-left corner (open sea), off the panels you read;
+// on phones they sit cleanly above the bottom tray or active dialog so they never cover the top bar / Undo.
 export function placeToasts() {
   const b = $("#toasts");
   b.style.inset = b.style.width = b.style.translate = "";
+  const topClear = () => {
+    const bar = $(".topbar")?.getBoundingClientRect();
+    return bar && bar.bottom > 0 && bar.bottom < innerHeight * 0.4 ? Math.ceil(bar.bottom) + 6 : 56;
+  };
   // desktop trade/offer drawers and wide-cockpit docked desks leave the board visible
   const dlg = openModal();
   if (dlg && !(dlg.matches(".trade, .botoffer") && innerWidth >= 900)) {
     const d = dlg.getBoundingClientRect();
     if (d.left >= 230) { b.style.inset = `auto auto 14px 10px`; b.style.width = `${Math.min(300, d.left - 20)}px`; b.style.translate = "none"; return; }
-    // no room beside it: under it, or over it, wherever a toast fits (toast() holds them back otherwise)
-    if (innerHeight - d.bottom >= TOAST_ROOM) b.style.inset = `${d.bottom + 6}px auto auto 50%`;
-    else b.style.inset = `6px auto auto 50%`;
+    // no room beside it: under it, or above it (keeping the top bar clear whenever space allows)
+    if (innerHeight - d.bottom >= TOAST_ROOM) b.style.inset = `${Math.round(d.bottom + 6)}px auto auto 50%`;
+    else if (d.top >= topClear() + 44) b.style.inset = `auto auto ${Math.round(innerHeight - d.top + 8)}px 50%`;
+    else b.style.inset = `${topClear()}px auto auto 50%`;
     b.style.translate = "-50% 0";
     return;
   }
-  if (innerWidth < 900) return;
+  if (innerWidth < 900) {
+    const tray = $(".tray")?.getBoundingClientRect();
+    if (tray && tray.top > topClear() + 60 && tray.top < innerHeight) {
+      b.style.inset = `auto auto ${Math.round(innerHeight - tray.top + 8)}px 50%`;
+    } else {
+      b.style.inset = `${topClear()}px auto auto 50%`;
+    }
+    b.style.translate = "-50% 0";
+    return;
+  }
   const rs = getComputedStyle(document.documentElement);
   const sL = parseFloat(rs.getPropertyValue("--stage-left")) || 14;
   const sR = parseFloat(rs.getPropertyValue("--stage-right")) || 14;

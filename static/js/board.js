@@ -444,14 +444,14 @@ export function onBoardKey(ev) {
 export function renderTargets() {
   const g = els.targets;
   const t = targetsNow();
+  const coached = coachEnabled();
   // the same choices as last time: leave them alone, so hover, focus and their entrance survive a re-render
-  const sig = JSON.stringify([t, S.human, S.turn, S.phase, S.bandit]);
+  const sig = JSON.stringify([t, S.human, S.turn, S.phase, S.bandit, coached]);
   if (sig === els.targetSig) return;
   els.targetSig = sig;
-  // every spot-picking decision starts on the raw board: no letters, pip totals or best spot until Space
-  // asks for them. A phone has no Space, and one-click building in the main phase has no letters to
-  // reveal (Space rolls or ends the turn there), so both keep their pips.
-  G.aids = TOUCH || t.quick;
+  // Every spot-picking decision starts on a clean, raw board on both desktop and phone:
+  // uniform targets with zero unsolicited pip sums or heat shading (Space reveals letters on desktop).
+  G.aids = false;
   $("#board").classList.toggle("aids", G.aids);
   if ($("#board").classList.contains("hl-build")) clearSpotlight();
   g.replaceChildren();
@@ -462,15 +462,19 @@ export function renderTargets() {
   for (const h of t.h) {
     const hx = B.hexes[h], hit = banditHits(h);
     const who = Object.keys(hit).map(Number).sort((a, b) => (a === S.human) - (b === S.human) || hit[b] - hit[a]);
-    const cls = hit[S.human] ? "hurts" : who.length ? "" : "empty";
-    const label = `Move the bandit to ${hx.res ? `${hx.num} ${hx.res}` : "the badlands"}: blocks ${who.length ? who.map((p) => `${p === S.human ? "you" : S.players[p].name} (${hit[p]} pips)`).join(", ") : "nobody"}`;
-    enter(svg("polygon", { class: `hex-target ${cls}`, "data-h": h, points: els.hexPts(hx.x, hx.y, 0.9), ...button(label) }, g));
-    // one chip per player it would block, with the pips they'd lose
-    who.forEach((p, i) => {
-      const cg = svg("g", { class: `rb-chip ${p === S.human ? "me" : ""}`, transform: `translate(${(hx.x + (i - (who.length - 1) / 2) * 22).toFixed(1)} ${hx.y + 40})` }, g);
-      svg("circle", { r: 9, style: `fill:${pc(p)}` }, cg);
-      const tx = svg("text", { y: 3.5 }, cg); tx.textContent = hit[p];
-    });
+    const cls = coached ? (hit[S.human] ? "hurts" : who.length ? "" : "empty") : "";
+    const label = coached
+      ? `Move the bandit to ${hx.res ? `${hx.num} ${hx.res}` : "the badlands"}: blocks ${who.length ? who.map((p) => `${p === S.human ? "you" : S.players[p].name} (${hit[p]} pips)`).join(", ") : "nobody"}`
+      : `Move the bandit to ${hx.res ? `${hx.num} ${hx.res}` : "the badlands"}`;
+    enter(svg("polygon", { class: `hex-target ${cls}`.trim(), "data-h": h, points: els.hexPts(hx.x, hx.y, 0.9), ...button(label) }, g));
+    // one chip per player it would block, with the pips they'd lose (coach mode only)
+    if (coached) {
+      who.forEach((p, i) => {
+        const cg = svg("g", { class: `rb-chip ${p === S.human ? "me" : ""}`, transform: `translate(${(hx.x + (i - (who.length - 1) / 2) * 22).toFixed(1)} ${hx.y + 40})` }, g);
+        svg("circle", { r: 9, style: `fill:${pc(p)}` }, cg);
+        const tx = svg("text", { y: 3.5 }, cg); tx.textContent = hit[p];
+      });
+    }
   }
   for (const e of t.e) {
     const at = edgeLine(e, 0.2);
@@ -482,20 +486,26 @@ export function renderTargets() {
   }
   for (const [v, kind] of t.v) {
     const p = B.vertices[v];
-    const tg = svg("g", { class: `v-target k-${kind}`, "data-v": v, "data-kind": kind,
-      ...button(`${kind === "town" ? "Upgrade to a town" : "Build a village"}: ${spotName(v)}, ${p.pips} pips`) }, g);
+    const aria = coached
+      ? `${kind === "town" ? "Upgrade to a town" : "Build a village"}: ${spotName(v)}, ${p.pips} pips`
+      : `${kind === "town" ? "Upgrade to a town" : "Build a village"}: ${spotName(v)}`;
+    const tg = svg("g", { class: `v-target k-${kind}`, "data-v": v, "data-kind": kind, ...button(aria) }, g);
     enter(tg);
     svg("circle", { class: "hit", cx: p.x, cy: p.y, r: 18 }, tg);
     if (kind === "settle") {
-      // label each spot with its pip total; hotter spots read brighter
-      tg.style.setProperty("--heat", Math.min(1, p.pips / 13).toFixed(2));
-      tg.classList.add(p.pips >= 10 ? "t-hi" : p.pips <= 5 ? "t-lo" : "t-mid");
-      svg("circle", { class: "halo", cx: p.x, cy: p.y, r: 13 }, tg);
-      svg("circle", { class: "ring scored", cx: p.x, cy: p.y, r: 13 }, tg);
-      const tx = svg("text", { class: "v-pips", x: p.x, y: p.y + 4.2 }, tg);
-      tx.textContent = p.pips;
+      if (coached) {
+        // label each spot with its pip total; hotter spots read brighter (only when coach is on & aids shown)
+        tg.style.setProperty("--heat", Math.min(1, p.pips / 13).toFixed(2));
+        tg.classList.add(p.pips >= 10 ? "t-hi" : p.pips <= 5 ? "t-lo" : "t-mid");
+        svg("circle", { class: "halo", cx: p.x, cy: p.y, r: 13 }, tg);
+        svg("circle", { class: "ring scored", cx: p.x, cy: p.y, r: 13 }, tg);
+        const tx = svg("text", { class: "v-pips", x: p.x, y: p.y + 4.2 }, tg);
+        tx.textContent = p.pips;
+      } else {
+        svg("circle", { class: "ring plain", cx: p.x, cy: p.y, r: 13 }, tg);
+      }
     } else {
-      svg("circle", { class: "halo", cx: p.x, cy: p.y, r: 19 }, tg);
+      if (coached) svg("circle", { class: "halo", cx: p.x, cy: p.y, r: 19 }, tg);
       svg("circle", { class: "ring", cx: p.x, cy: p.y, r: 19 }, tg);
       svg("path", { class: "up", d: `M${f1(p.x)} ${f1(p.y - 31)}l5.5 6.5h-3.4v5h-4.2v-5h-3.4z` }, tg);
     }
@@ -654,26 +664,27 @@ export function onBoardHover(ev) {
   const v = ev.target.closest("[data-v]");
   const hx = ev.target.closest("[data-h]");
   const kid = !!prefs.minimal;
+  const coached = coachEnabled();
   let html = null;
   if (v) {
     const vx = B.vertices[Number(v.dataset.v)];
     const what = { settle: kid ? "Build a village here!" : "Build a village", town: kid ? "Upgrade to a town!" : "Upgrade to a town" }[v.dataset.kind];
     const lines = (vx.hexes || []).map((h) => B.hexes[h]).filter((h) => h.res)
-      .map((h) => `<span class="tt-line">${resIcon(RES.indexOf(h.res))}<b>${h.num}</b> ${h.res} <span class="tt-pips">${"•".repeat(h.pips)}</span></span>`).join("");
+      .map((h) => `<span class="tt-line">${resIcon(RES.indexOf(h.res))}<b>${h.num}</b> ${h.res}${coached ? ` <span class="tt-pips">${"•".repeat(h.pips)}</span>` : ""}</span>`).join("");
     const dock = vx.dock ? `<span class="tt-line muted">⚓ ${vx.dock === "any" ? "3:1 dock" : `2:1 ${vx.dock} dock`}</span>` : "";
-    const gain = kid ? "" : what ? `<span class="muted">+${vx.pips} pips to your income</span>` : `<span class="muted">${vx.pips} pips</span>`;
+    const gain = !coached ? "" : what ? `<span class="muted">+${vx.pips} pips to your income</span>` : `<span class="muted">${vx.pips} pips</span>`;
     html = `${what ? `<b style="color:var(--accent)">${what}</b><br>` : ""}${lines || "<span class='muted'>coast</span>"}${dock}${gain}`;
   } else if (ev.target.closest(".e-target")) {
     html = `<b style="color:var(--accent)">${kid ? "Build a trail here!" : "Build a trail"}</b><br><span class="muted">timber + clay</span>`;
   } else if (hx) {
     const i = Number(hx.dataset.h), h = B.hexes[i];
     const robbing = !!ev.target.closest(".hex-target");
-    html = h.res ? `${robbing ? `<b style="color:var(--accent)">Move the bandit here</b><br>` : ""}<b>${h.num} ${h.res}</b>${kid ? "" : ` <span class="muted">(${h.pips} pips)</span>`}` : "<b>Badlands</b>";
+    html = h.res ? `${robbing ? `<b style="color:var(--accent)">Move the bandit here</b><br>` : ""}<b>${h.num} ${h.res}</b>${coached ? ` <span class="muted">(${h.pips} pips)</span>` : ""}` : "<b>Badlands</b>";
     const hit = banditHits(i);
     const who = Object.keys(hit).map(Number);
-    if (who.length) html += who.map((p) => `<span class="tt-line"><span class="dot" style="background:${pc(p)}"></span>${esc(S.players[p].name)} <span class="muted">${kid ? (robbing ? "blocked" : "collects here") : `${robbing ? "loses" : "earns"} ${hit[p]} pips`}</span></span>`).join("");
+    if (who.length) html += who.map((p) => `<span class="tt-line"><span class="dot" style="background:${pc(p)}"></span>${esc(S.players[p].name)} <span class="muted">${coached ? `${robbing ? "loses" : "earns"} ${hit[p]} pips` : (robbing ? "blocked" : "collects here")}</span></span>`).join("");
     else if (h.res) html += `<span class="tt-line muted">no buildings</span>`;
-    if (robbing && hit[S.human]) html += `<span class="tt-line" style="color:var(--bad)">${kid ? "blocks your own tiles!" : "blocks your own income"}</span>`;
+    if (coached && robbing && hit[S.human]) html += `<span class="tt-line" style="color:var(--bad)">blocks your own income</span>`;
     const vics = robbing ? S.legal.bandit?.[i] || [] : [];
     if (vics.some((q) => q !== -1)) html += `<span class="tt-line muted">${kid ? "take a card from" : "steal from"} ${vics.filter((q) => q !== -1).map((q) => `${esc(S.players[q].name)} (${S.players[q].cards})`).join(" or ")}</span>`;
     if (i === S?.bandit) html += `<span class="tt-line muted">bandit is here</span>`;

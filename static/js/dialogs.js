@@ -39,13 +39,13 @@ export function stepperRow(r, max, onChange) {
 // "Your hand" strip shown in every decision dialog. With a delta it previews
 // the hand afterwards: changed counts show old → new.
 export function handStrip(el, delta = [0, 0, 0, 0, 0], label = "Your hand") {
-  el.innerHTML = `<span class="th-label">${label}</span>` + RES.map((r, i) => {
+  setHTML(el, `<span class="th-label">${label}</span>` + RES.map((r, i) => {
     const n = S.hand[i], d = delta[i] || 0, after = n + d;
     const cls = d > 0 ? "up" : d < 0 ? "down" : "";
     return `<span class="th-res ${after ? "" : "zero"} ${cls}" title="${n} ${r}${d ? ` → ${after}` : ""}">${resIcon(i)}<b>${after}</b>${d ? `<small class="th-d">${d > 0 ? "+" : "−"}${Math.abs(d)}</small>` : ""}</span>`;
   }).join("") + handTotal(S.hand.reduce((a, b) => a + b, 0) + delta.reduce((a, b) => a + b, 0)) +
     (delta.some(Boolean) ? `<span class="th-builds">${buildChanges(S.hand, handPlus(S.hand, delta))}</span>`
-      : `<span class="th-builds"><span class="th-label">Can pay for</span>${buildChips(S.hand)}</span>`);
+      : `<span class="th-builds"><span class="th-label">Can pay for</span>${buildChips(S.hand)}</span>`));
 }
 
 // card count, with the cost of a 7 once it's over seven
@@ -577,7 +577,7 @@ export function showGameOver() {
     <td class="num">${pts(r.longest ? 2 : 0)}</td><td class="num">${pts(r.patrol ? 2 : 0)}</td><td class="num">${pts(r.landmarks)}</td>
     <td class="num"><b>${r.fame}</b></td></tr>`).join("");
   let rev = "";
-  if (sm.accuracy !== null) {
+  if (coachEnabled() && sm.accuracy !== null) {
     rev = `<h3 style="margin-top:18px">Your decisions</h3>
       <div class="vcounts">${Object.entries(sm.counts).map(([k, n]) => `<span class="vd vd-${k}">${symbol(k)} ${k} ${n}</span>`).join("")}</div>
       <p>Accuracy <b>${Math.round(sm.accuracy)}%</b> · <span class="term" title="${FAME_LOST}">fame given up</span> <b>${sm.lost.toFixed(2)}</b> · ${sm.rounds} round${sm.rounds === 1 ? "" : "s"} · <button class="btn ghost" id="over-all" data-key="A" style="padding:2px 8px">every move…</button></p>

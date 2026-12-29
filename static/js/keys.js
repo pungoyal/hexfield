@@ -218,8 +218,8 @@ function runGlobalShortcut(e, label, dlg) {
     if (e.key === "0") { e.preventDefault(); resetBoardCamera(true); return true; }
   }
   if (!dlg) return false;
-  if (label === "H" && dlg.id === "dlg-botoffer") { e.preventDefault(); $("#btn-hint")?.click(); return true; }
-  if (label === "⇧V" && S && !session.replay && ["dlg-trade", "dlg-botoffer"].includes(dlg.id)) {
+  if (coachEnabled() && label === "H" && dlg.id === "dlg-botoffer") { e.preventDefault(); $("#btn-hint")?.click(); return true; }
+  if (coachEnabled() && label === "⇧V" && S && !session.replay && ["dlg-trade", "dlg-botoffer"].includes(dlg.id)) {
     e.preventDefault();
     $("#btn-eval")?.click();
     return true;

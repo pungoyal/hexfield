@@ -26,8 +26,13 @@ import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, sleep } from "./util.js";
 const TITLE = document.title;
 
 export let pollTimer = null;
+let autoRollTimer = null;
+function clearAutoRoll() {
+  if (autoRollTimer) { clearTimeout(autoRollTimer); autoRollTimer = null; }
+}
 export async function act(action) {
   if (G.busy) return false;
+  clearAutoRoll();
   G.busy = true;
   G.holdAutoRoll = false;
   previewHandCost(null);
@@ -90,6 +95,7 @@ export function enter(st) {
   if (st.tokens) setSession(st.gid, { ...(st.gid === session.gid ? session.tokens : {}), ...st.tokens }, null);
   else if (!session.replay && st.gid !== session.gid) setSession(st.gid, {}, null);
   if (!session.replay) history.replaceState(null, "", `?g=${st.gid}`);
+  clearAutoRoll();
   setS(null);
   setB(st.board);
   G.evCount = 0;
@@ -108,6 +114,8 @@ export function enter(st) {
   G.logStick = true;
   $("#coach-out").replaceChildren();
   $("#toasts").replaceChildren(); // verdicts and news of the game you just left
+  for (const f of $$(".fly")) f.remove();
+  $("#players").classList.remove("open");
   $("#recap").classList.remove("show");
   for (const id of ["#dlg-discard", "#dlg-botoffer", "#dlg-pick"]) { const d = $(id); if (d?.open) d.close(); }
   buildBoard();
@@ -202,7 +210,7 @@ export async function pump() {
       let wait = SPEEDS[prefs.speed] ?? 380;
       if (st.events.some((e) => e.kind === "roll")) wait += prefs.speed === "fast" ? 150 : 450;
       if (st.current !== before.current) wait += prefs.speed === "fast" ? 50 : 250;
-      await sleep(wait);
+      for (let left = wait; left > 0 && !G.stopPump; left -= 50) await sleep(Math.min(50, left));
     }
   } finally {
     G.pumping = false;
@@ -229,12 +237,16 @@ export function pollReviews() {
 }
 
 export function maybeAutoRoll() {
+  clearAutoRoll();
   if (prefs.minimal || G.holdAutoRoll || !prefs.autoroll || !myDecision() || S.phase !== "pre_roll") return;
   const kinds = S.legal.kinds || [];
   // only a ranger is worth playing before the roll; other ventures can wait until after it
   if (kinds.includes("roll") && !kinds.includes("play_ranger")) {
     const turn = S.turn;
-    setTimeout(() => { if (S.turn === turn && S.phase === "pre_roll" && myDecision()) act(["roll"]); }, 350);
+    autoRollTimer = setTimeout(() => {
+      autoRollTimer = null;
+      if (!G.holdAutoRoll && S?.turn === turn && S.phase === "pre_roll" && myDecision()) act(["roll"]);
+    }, 350);
   }
 }
 
@@ -812,6 +824,7 @@ export function syncTakeback() {
 export let undoing = false;
 export async function undo() {
   if (!S?.can_undo || session.replay || undoing || $("#dlg-pass").open) return; // (nobody's turn while the screen changes hands)
+  clearAutoRoll();
   undoing = true;
   if (S.mode === "hotseat") {
     askTakeback("confirm", "Take your last decision back?", "Only if everyone at the table agrees. The dice and the cards stay as they were.", "Take it back", "Keep it");
@@ -834,6 +847,7 @@ export async function undo() {
     G.holdAutoRoll = true;
     const st = await api("undo", {});
     apply(st);
+    G.holdAutoRoll = S.phase === "pre_roll";
     G.reviewsSeen = S.reviews.length;
     G.overShown = null; // undoing out of a finished game: show the result again if it ends again
     // stepped back to before you could trade (say, before the roll): unfocus docked desk or close modal
