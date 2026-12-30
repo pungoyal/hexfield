@@ -453,6 +453,11 @@ export function wireUI() {
     if (bk && e.pointerType === "mouse") highlightResource(bk.dataset.res);
   });
   $("#bank").addEventListener("pointerleave", clearSpotlight);
+  $("#kid-costs")?.addEventListener("pointerover", (e) => {
+    const row = e.target.closest(".kc-row[data-cost]");
+    if (row && e.pointerType === "mouse") previewHandCost(row.dataset.cost);
+  });
+  $("#kid-costs")?.addEventListener("pointerleave", () => previewHandCost(null));
   const buildBar = $(".actions .build");
   const clearBuildPreview = () => { previewHandCost(null); clearSpotlight(); };
   buildBar.addEventListener("pointerover", (e) => {
