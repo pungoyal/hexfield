@@ -77,22 +77,13 @@ pub fn new_tar_gz<W: Write>(writer: W) -> tar::Builder<GzEncoder<W>> {
     tar::Builder::new(GzEncoder::new(writer, Compression::new(GZIP_LEVEL)))
 }
 
-/// Guard that removes a temporary file when dropped.
-struct TempFileGuard(PathBuf);
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-/// Guard that removes the `.partial` output archive unless explicitly disarmed after rename.
-struct PartialGuard {
+/// Guard that removes a temporary file on drop unless disarmed.
+struct TempFileGuard {
     path: PathBuf,
     armed: bool,
 }
 
-impl PartialGuard {
+impl TempFileGuard {
     fn new(path: PathBuf) -> Self {
         Self { path, armed: true }
     }
@@ -102,7 +93,7 @@ impl PartialGuard {
     }
 }
 
-impl Drop for PartialGuard {
+impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if self.armed {
             let _ = fs::remove_file(&self.path);
@@ -110,15 +101,24 @@ impl Drop for PartialGuard {
     }
 }
 
-fn open_private_file(path: &Path) -> io::Result<File> {
+fn open_private(path: &Path, create_new: bool) -> io::Result<File> {
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true);
+    if create_new {
+        opts.create_new(true);
+    } else {
+        opts.create(true).truncate(true);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
     opts.open(path)
+}
+
+fn open_private_file(path: &Path) -> io::Result<File> {
+    open_private(path, false)
 }
 
 fn temp_db_path() -> Result<PathBuf, BackupError> {
@@ -133,14 +133,7 @@ fn temp_db_path() -> Result<PathBuf, BackupError> {
 
 fn create_private_temp_db() -> Result<PathBuf, BackupError> {
     let path = temp_db_path()?;
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    drop(opts.open(&path)?);
+    drop(open_private(&path, true)?);
     Ok(path)
 }
 
@@ -243,7 +236,7 @@ pub fn backup_at(
     let partial_path = PathBuf::from(format!("{}.partial", final_path.display()));
 
     let out = open_private_file(&partial_path)?;
-    let mut partial_guard = PartialGuard::new(partial_path.clone());
+    let mut partial_guard = TempFileGuard::new(partial_path.clone());
 
     {
         let mut tar = new_tar_gz(out);
@@ -252,7 +245,7 @@ pub fn backup_at(
         let db_path = source.join(ACCOUNTS_DB);
         if db_path.try_exists()? {
             let tmp_db = create_private_temp_db()?;
-            let _tmp_guard = TempFileGuard(tmp_db.clone());
+            let _tmp_guard = TempFileGuard::new(tmp_db.clone());
             snapshot_accounts_db(&db_path, &tmp_db)?;
             let mut db_file = File::open(&tmp_db)?;
             tar.append_file(ACCOUNTS_DB, &mut db_file)?;
@@ -310,13 +303,13 @@ mod tests {
     #[test]
     fn temp_db_snapshot_is_created_0600() {
         let src_path = create_private_temp_db().unwrap();
-        let _src_guard = TempFileGuard(src_path.clone());
+        let _src_guard = TempFileGuard::new(src_path.clone());
         let conn = Connection::open(&src_path).unwrap();
         conn.execute("create table t (x integer)", []).unwrap();
         drop(conn);
 
         let dst_path = create_private_temp_db().unwrap();
-        let _dst_guard = TempFileGuard(dst_path.clone());
+        let _dst_guard = TempFileGuard::new(dst_path.clone());
         assert_eq!(
             fs::metadata(&dst_path).unwrap().permissions().mode() & 0o777,
             0o600

@@ -3,7 +3,7 @@
 import { clearSpotlight, fitBoard, syncDrawerClearance } from "./board.js";
 import { renderDice } from "./panels.js";
 import { playSound } from "./sound.js";
-import { B, G, S, els, prefs } from "./state.js";
+import { B, DESKTOP_MQ, G, S, els, prefs } from "./state.js";
 import { hexName } from "./text.js";
 import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./util.js";
 
@@ -219,7 +219,6 @@ export function handGains(evs) {
 }
 
 // ------------------------------------------------------------------ cockpit & dialogs
-const DESKTOP_MQ = matchMedia("(min-width: 900px)");
 const WIDE_MQ = matchMedia("(min-width: 1680px)");
 const DESK_IDS = ["dlg-trade", "dlg-botoffer", "dlg-discard", "dlg-pick"];
 const modalStack = [];
@@ -327,34 +326,34 @@ export function syncDrawerState() {
 
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts
 const dlgSize = new ResizeObserver((es) => { if (es.some((e) => e.target.open)) raiseToasts(false, false); });
+function hideEmptyPopover(box) {
+  if (!box.children.length) {
+    try { if (box.matches(":popover-open")) box.hidePopover(); } catch { /* unsupported */ }
+  }
+}
+
 export function modal(dlg) {
   clearSpotlight();
   if (dlg.closest("#desk-slot")) {
     dlg.classList.remove("docked-passive");
     if (!dlg.open) dlg.show();
-    if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
-    raiseToasts(false, true);
-    syncDrawerState();
-    return;
+  } else {
+    if (!dlg.open) dlg.showModal();
+    const idx = modalStack.indexOf(dlg);
+    if (idx >= 0) modalStack.splice(idx, 1);
+    modalStack.push(dlg);
+    dlgSize.observe(dlg);
   }
-  if (!dlg.open) dlg.showModal();
-  const idx = modalStack.indexOf(dlg);
-  if (idx >= 0) modalStack.splice(idx, 1);
-  modalStack.push(dlg);
-  dlgSize.observe(dlg);
   // without an explicit autofocus the browser focuses the first button (often ✕),
   // and Enter would press that instead of the dialog's ↵ action
   if (!dlg.querySelector("[autofocus]")) { dlg.tabIndex = -1; dlg.focus({ preventScroll: true }); }
   raiseToasts(false, true);
   syncDrawerState();
 }
-export function raiseToasts(force = false, promote = true) {
+function raiseToasts(force = false, promote = true) {
   const b = $("#toasts");
   // Skip top-layer popover hide/show churn when there are no toasts (prevents mobile dialog compositing flicker)
-  if (!b.children.length) {
-    try { if (b.matches(":popover-open")) b.hidePopover(); } catch { /* unsupported */ }
-    return;
-  }
+  if (!b.children.length) { hideEmptyPopover(b); return; }
   // (a dialog with no room around it is not covered: toasts already up step aside until it closes)
   const open = b.matches(":popover-open");
   const show = force || !crowded();
@@ -421,30 +420,35 @@ document.addEventListener("close", (e) => {
   if ($("#toasts").children.length) raiseToasts();
   for (const args of held.splice(0).slice(-3)) toast(...args);
 }, true);
+function makeToastEl(box, cls, color, html) {
+  const t = document.createElement("div");
+  t.className = `toast${cls ? " " + cls : ""}`;
+  t.style.setProperty("--tc", color);
+  t.innerHTML = `${html}<button class="t-x" aria-label="Dismiss">✕</button>`;
+  const kill = () => {
+    t.classList.add("out");
+    setTimeout(() => { t.remove(); hideEmptyPopover(box); }, 250);
+  };
+  t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
+  box.prepend(t);
+  return { t, kill };
+}
+
 export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onClick = null) {
   const box = $("#toasts");
   if (color !== "var(--worst)" && !$("#dlg-over").open && crowded()) { held.push([title, sub, color, ms, onClick]); return; }
   // the result screen already says it all: only problems may speak over it
   if ($("#dlg-over").open && color !== "var(--worst)") return;
-  const t = document.createElement("div");
-  t.className = `toast${onClick ? " clickable" : ""}`;
-  t.style.setProperty("--tc", color);
-  t.innerHTML = `<div class="t-body"><div class="t-title">${esc(title)}</div>${sub ? `<div class="t-sub">${esc(sub)}</div>` : ""}</div><button class="t-x" aria-label="Dismiss">✕</button>`;
-  const kill = () => {
-    t.classList.add("out");
-    setTimeout(() => {
-      t.remove();
-      if (!box.children.length) {
-        try { if (box.matches(":popover-open")) box.hidePopover(); } catch { /* unsupported */ }
-      }
-    }, 250);
-  };
-  t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
+  const { t, kill } = makeToastEl(
+    box,
+    onClick ? "clickable" : "",
+    color,
+    `<div class="t-body"><div class="t-title">${esc(title)}</div>${sub ? `<div class="t-sub">${esc(sub)}</div>` : ""}</div>`,
+  );
   if (onClick) {
     t.title = "Click to inspect on board";
     t.onclick = () => { onClick(); kill(); };
   }
-  box.prepend(t);
   while (box.children.length > 3) {
     const victim = [...box.children].reverse().find((el) => !el.classList.contains("toast-update"));
     if (victim) victim.remove(); else break;
@@ -458,21 +462,12 @@ export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onCli
 export function notifyUpdate() {
   const box = $("#toasts");
   if (!box || box.querySelector(".toast-update")) return;
-  const t = document.createElement("div");
-  t.className = "toast toast-update";
-  t.style.setProperty("--tc", "var(--coach)");
-  t.innerHTML = `<div class="t-body"><div class="t-title">Update available</div><div class="t-sub">A newer version of Hexfield is live. Your game is saved.</div></div><button class="btn primary t-act" type="button">Refresh</button><button class="t-x" aria-label="Dismiss">✕</button>`;
-  const kill = () => {
-    t.classList.add("out");
-    setTimeout(() => {
-      t.remove();
-      if (!box.children.length) {
-        try { if (box.matches(":popover-open")) box.hidePopover(); } catch { /* unsupported */ }
-      }
-    }, 250);
-  };
+  const { t } = makeToastEl(
+    box,
+    "toast-update",
+    "var(--coach)",
+    `<div class="t-body"><div class="t-title">Update available</div><div class="t-sub">A newer version of Hexfield is live. Your game is saved.</div></div><button class="btn primary t-act" type="button">Refresh</button>`,
+  );
   t.querySelector(".t-act").onclick = () => location.reload();
-  t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
-  box.prepend(t);
   raiseToasts(true, true);
 }

@@ -10,7 +10,6 @@ pub const STONE: usize = 4;
 pub const BADLANDS: usize = 5;
 
 pub const NUM_RESOURCES: usize = 5;
-pub const RESOURCES: [usize; 5] = [TIMBER, CLAY, WOOL, GRAIN, STONE];
 pub const RES_NAMES: [&str; 5] = ["timber", "clay", "wool", "grain", "stone"];
 
 pub const COST_TRAIL: [i32; 5] = [1, 1, 0, 0, 0];

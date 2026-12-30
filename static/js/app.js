@@ -1,7 +1,7 @@
 // Hexfield — browser client. Talks to src/web/server.rs; no dependencies.
 // This module drives the game: boot, applying server views, the bot loop, wiring.
 
-import { loadMe, openAccount, wireAccount } from "./account.js";
+import { activateOffline, loadMe, openAccount, setOfflineHandler, wireAccount } from "./account.js";
 import { buildBoard, clearGlow, clearSpotlight, fitBoard, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, renderPieces, renderTargets, wireBoardCamera } from "./board.js";
 import {
   clearPinnedReview, closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, pinReview, playHint,
@@ -19,6 +19,7 @@ import {
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
 import { playSound, unlockAudio } from "./sound.js";
+import { offline, setOfflineMode } from "./offline.js";
 import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, noteServerBuild, prefs, session, setB, setS, setSession, setUpdateHandler } from "./state.js";
 import { BUILD_NAMES, human } from "./text.js";
 import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, sleep } from "./util.js";
@@ -73,7 +74,7 @@ async function hostLogin() {
 let updateTimer = null;
 let lastHealthCheck = 0;
 async function checkForUpdate() {
-  if (document.hidden) return;
+  if (document.hidden || offline.active || navigator.onLine === false) return;
   const now = Date.now();
   if (now - lastHealthCheck < 15000) return;
   lastHealthCheck = now;
@@ -96,21 +97,64 @@ function startUpdateWatch() {
   updateTimer = setInterval(checkForUpdate, 60000);
 }
 
+export function enterLive(st) {
+  enter(st);
+  if (S.phase === "game_over") G.overShown = S.gid;
+  pump();
+}
+
+async function enterOfflineMode() {
+  activateOffline("manual");
+  const acct = $("#dlg-account");
+  if (acct?.open) acct.close();
+  if (location.search) history.replaceState(null, "", location.pathname);
+  try {
+    const st = await api("board");
+    if (st.nogame) return openNewGame(false);
+    enterLive(st);
+  } catch (e) {
+    toast("Couldn't start offline mode", e.message, "var(--worst)");
+    openNewGame(false);
+  }
+}
+
+async function tryGoOnline() {
+  try {
+    const res = await fetch("/healthz", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setOfflineMode(false);
+    location.href = location.pathname;
+  } catch {
+    toast("Still offline", "No server connection yet — your offline games stay saved on this device.", "var(--muted)", 2800);
+  }
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
 export async function boot() {
   wireUI();
+  registerServiceWorker();
+  setOfflineHandler(enterOfflineMode);
+  $("#btn-offline")?.addEventListener("click", tryGoOnline);
+  window.addEventListener("online", () => {
+    if (offline.active && offline.reason === "network") {
+      toast("Back online", "Click Offline in the top bar whenever you want to reconnect to the server.", "var(--good)", 4000);
+    }
+  });
   startUpdateWatch();
-  await hostLogin();
-  addEventListener("hashchange", async () => { if (await hostLogin()) location.reload(); });
+  if (navigator.onLine !== false) await hostLogin();
+  addEventListener("hashchange", async () => { if (!offline.active && await hostLogin()) location.reload(); });
   const me = await loadMe();
-  const want = new URLSearchParams(location.search).get("g");
+  const want = offline.active ? null : new URLSearchParams(location.search).get("g");
   if (want && want !== session.gid) setSession(want, {}, null); // an invite link to another game
   try {
     const st = await api("board");
     if (st.nogame) return openNewGame(false);
     if (st.join) return me.accounts && !me.user && !me.admin ? openAccount() : openJoin(st);
-    enter(st);
-    if (S.phase === "game_over") G.overShown = S.gid;
-    pump();
+    enterLive(st);
   } catch {
     setSession(null, {}, null);
     openNewGame(false);
@@ -121,7 +165,13 @@ export async function boot() {
 export function enter(st) {
   if (st.tokens) setSession(st.gid, { ...(st.gid === session.gid ? session.tokens : {}), ...st.tokens }, null);
   else if (!session.replay && st.gid !== session.gid) setSession(st.gid, {}, null);
-  if (!session.replay) history.replaceState(null, "", `?g=${st.gid}`);
+  if (!session.replay) {
+    if (offline.active) {
+      if (location.search) history.replaceState(null, "", location.pathname);
+    } else {
+      history.replaceState(null, "", `?g=${st.gid}`);
+    }
+  }
   clearAutoRoll();
   setS(null);
   setB(st.board);

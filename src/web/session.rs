@@ -4,18 +4,26 @@
 //! Direct port of `hexfield/web/session.py`: everything a browser sees goes through `view(seat)`,
 //! which exposes only what that player could know at a real table.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Condvar, mpsc};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::watch;
 
 use crate::ai::{
-    AIPlayer, Decision, LEVEL_NAMES, PlanStep, STYLE_NAMES, VERDICTS, describe, describe_action,
-    verdict_name,
+    AIPlayer, AgentSnapshot, Decision, LEVEL_NAMES, PlanStep, STYLE_NAMES, VERDICTS, describe,
+    describe_action, verdict_name,
 };
 use crate::board::Board;
 use crate::constants::{BADLANDS, DockKind, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, RES_NAMES};
@@ -30,7 +38,6 @@ use crate::record::{Entry, Record, RecordOptions, Seat, now_unix_f64};
 use crate::render::second_person;
 use crate::rng::{PyRandom, Seed, fill_secure_random, new_seed};
 use crate::store;
-use crate::web::passkey::b64u;
 
 pub const MODES: [&str; 3] = ["solo", "hotseat", "online"];
 pub const COUNTER_TRIES: usize = 2;
@@ -51,10 +58,46 @@ fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type MonotonicMark = Instant;
+#[cfg(target_arch = "wasm32")]
+type MonotonicMark = f64;
+
+fn monotonic_now() -> MonotonicMark {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Instant::now()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        now_unix_f64()
+    }
+}
+
+fn monotonic_elapsed(t0: MonotonicMark) -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        t0.elapsed().as_secs_f64()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        (now_unix_f64() - t0).max(0.0)
+    }
+}
+
 fn random_token_12() -> String {
+    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut bytes = [0u8; 12];
     let _ = fill_secure_random(&mut bytes);
-    b64u(&bytes)
+    let mut out = String::with_capacity(16);
+    for chunk in bytes.as_chunks::<3>().0 {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
+        out.push(ALPHA[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHA[((n >> 12) & 63) as usize] as char);
+        out.push(ALPHA[((n >> 6) & 63) as usize] as char);
+        out.push(ALPHA[(n & 63) as usize] as char);
+    }
+    out
 }
 
 pub fn dock_name(kind: Option<DockKind>) -> Option<&'static str> {
@@ -478,8 +521,6 @@ pub struct TakebackResult {
     pub label: String,
 }
 
-pub type AgentSnapshot = (PyRandom, Option<(usize, usize)>);
-
 #[derive(Debug, Clone)]
 pub struct UndoPoint {
     pub state: GameState,
@@ -576,11 +617,7 @@ impl TableCore {
     }
 
     pub fn round(&self) -> usize {
-        if self.s.turn > 0 {
-            (self.s.turn - 1) / self.s.n + 1
-        } else {
-            0
-        }
+        self.s.round()
     }
 
     pub fn tracker(&self, h: usize) -> Option<[f64; 5]> {
@@ -1029,7 +1066,7 @@ impl TableCore {
         if self.s.phase == Phase::Over || (self.s.actor() != h && po.is_none()) {
             return Err(IllegalAction::new("wait for your turn"));
         }
-        let t0 = Instant::now();
+        let t0 = monotonic_now();
         if let Some(po_val) = po {
             let from = po_val["from"].as_u64().unwrap_or(0) as usize;
             let give = cards(po_val.get("give"))?;
@@ -1038,14 +1075,14 @@ impl TableCore {
             return Ok(json!({
                 "accept": ok,
                 "gain": gain,
-                "secs": t0.elapsed().as_secs_f64(),
+                "secs": monotonic_elapsed(t0),
             }));
         }
         let ranked = self.coach.analyze(&self.s, 6);
         if ranked.is_empty() {
             return Ok(json!({
                 "options": [],
-                "secs": t0.elapsed().as_secs_f64(),
+                "secs": monotonic_elapsed(t0),
             }));
         }
         let best = ranked[0].score;
@@ -1078,7 +1115,7 @@ impl TableCore {
         }
         Ok(json!({
             "options": opts,
-            "secs": t0.elapsed().as_secs_f64(),
+            "secs": monotonic_elapsed(t0),
         }))
     }
 
@@ -1167,7 +1204,180 @@ impl TableCore {
 
 // ------------------------------------------------------------------ WebGame
 
-/// Options for creating a new live [`WebGame`].
+/// Parsed JSON object body that keeps every value as a raw JSON slice (`RawValue`),
+/// preserving arbitrary-precision >64-bit integer seeds without `f64` rounding.
+#[derive(Debug, Default)]
+pub struct JsonBody {
+    fields: BTreeMap<String, Box<RawValue>>,
+}
+
+impl JsonBody {
+    pub fn empty() -> Self {
+        Self {
+            fields: BTreeMap::new(),
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.is_empty() {
+            return Ok(Self::empty());
+        }
+        let fields: BTreeMap<String, Box<RawValue>> =
+            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        Ok(Self { fields })
+    }
+
+    pub fn from_raw(raw: Option<&RawValue>) -> Result<Self, String> {
+        let Some(raw) = raw else {
+            return Ok(Self::empty());
+        };
+        let text = raw.get().trim();
+        if text.is_empty() || text == "null" {
+            return Ok(Self::empty());
+        }
+        Self::from_bytes(text.as_bytes())
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.fields.contains_key(key)
+    }
+
+    pub fn get_raw(&self, key: &str) -> Option<&RawValue> {
+        self.fields.get(key).map(Box::as_ref)
+    }
+
+    pub fn get_value(&self, key: &str) -> Option<Value> {
+        self.get_raw(key)
+            .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
+    }
+
+    pub fn get_str(&self, key: &str) -> Option<String> {
+        self.get_value(key)
+            .and_then(|v| v.as_str().map(str::to_owned))
+    }
+
+    /// Match Python's `str(body.get(key) or "")` for name fields.
+    pub fn get_name_string(&self, key: &str) -> String {
+        match self.get_value(key) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
+            Some(Value::String(s)) => s,
+            Some(Value::Bool(true)) => "True".to_string(),
+            Some(other) => other.to_string(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn get_b64_bytes(&self, key: &str) -> Result<Vec<u8>, crate::web::passkey::PasskeyError> {
+        let s = match self.get_value(key) {
+            None => String::new(),
+            Some(Value::String(s)) => s,
+            Some(_) => return Err(crate::web::passkey::PasskeyError::BadBase64),
+        };
+        crate::web::passkey::unb64u(&s)
+    }
+
+    pub fn get_i32(&self, key: &str) -> Option<i32> {
+        self.get_i64_strict(key).and_then(|n| i32::try_from(n).ok())
+    }
+
+    pub fn get_i64_strict(&self, key: &str) -> Option<i64> {
+        self.get_value(key)
+            .and_then(|v| (!v.is_boolean()).then(|| v.as_i64()).flatten())
+    }
+
+    pub fn get_u64_strict(&self, key: &str) -> Option<u64> {
+        self.get_value(key)
+            .and_then(|v| (!v.is_boolean()).then(|| v.as_u64()).flatten())
+    }
+
+    /// Parse an optional integer field (matching Python's `num(key, default)` in `App.new`).
+    pub fn get_num(&self, key: &str, default: Option<i64>) -> Result<Option<i64>, IllegalAction> {
+        let Some(v) = self.get_value(key) else {
+            return Ok(default);
+        };
+        match v {
+            Value::Null => Ok(default),
+            Value::String(ref s) if s.trim().is_empty() => Ok(default),
+            Value::String(ref s) => s
+                .trim()
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| IllegalAction::new(format!("{key} must be a number"))),
+            Value::Number(ref n) => n
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| IllegalAction::new(format!("{key} must be a number"))),
+            _ => Err(IllegalAction::new(format!("{key} must be a number"))),
+        }
+    }
+
+    /// Parse an optional arbitrary-precision integer seed without `f64` rounding.
+    pub fn get_seed(&self, key: &str) -> Result<Option<Seed>, IllegalAction> {
+        let Some(raw) = self.get_raw(key) else {
+            return Ok(None);
+        };
+        let text = raw.get().trim();
+        if text == "null" || text == "\"\"" {
+            return Ok(None);
+        }
+        if let Ok(s) = serde_json::from_str::<String>(text) {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            return Seed::from_decimal_str(trimmed)
+                .map(Some)
+                .map_err(|_| IllegalAction::new(format!("{key} must be a number")));
+        }
+        Seed::from_raw_json(raw)
+            .map(Some)
+            .map_err(|_| IllegalAction::new(format!("{key} must be a number")))
+    }
+
+    pub fn get_truthy(&self, key: &str) -> bool {
+        self.get_value(key)
+            .as_ref()
+            .is_some_and(store::is_json_truthy)
+    }
+}
+
+/// HTTP-status-bearing error shared by both HTTP (`server.rs`) and local (`local.rs`) routes.
+#[derive(Debug, Clone)]
+pub struct RouteError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl RouteError {
+    pub fn bad(msg: impl Into<String>) -> Self {
+        Self {
+            status: 400,
+            message: msg.into(),
+        }
+    }
+
+    pub fn forbidden(msg: impl Into<String>) -> Self {
+        Self {
+            status: 403,
+            message: msg.into(),
+        }
+    }
+
+    pub fn not_found(msg: impl Into<String>) -> Self {
+        Self {
+            status: 404,
+            message: msg.into(),
+        }
+    }
+}
+
+impl From<IllegalAction> for RouteError {
+    fn from(e: IllegalAction) -> Self {
+        Self::bad(e.to_string())
+    }
+}
+
+/// Options for creating a new live game.
 #[derive(Debug, Clone)]
 pub struct NewGameOptions {
     pub opponents: usize,
@@ -1183,6 +1393,7 @@ pub struct NewGameOptions {
     pub mode: String,
     pub persist: bool,
     pub owner: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub home_dir: PathBuf,
 }
 
@@ -1202,9 +1413,168 @@ impl Default for NewGameOptions {
             mode: "solo".to_string(),
             persist: true,
             owner: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             home_dir: store::home(),
         }
     }
+}
+
+impl NewGameOptions {
+    /// Parse and validate `POST /api/new` options identically for server and offline play.
+    pub fn from_json(
+        body: &JsonBody,
+        allow_online: bool,
+        forced_name: Option<&str>,
+    ) -> Result<Self, IllegalAction> {
+        let opp = body.get_num("opponents", Some(3))?.unwrap_or(3);
+        let seed = body.get_seed("seed")?;
+        let mut seat = body.get_num("seat", None)?;
+
+        let mode = body.get_str("mode").unwrap_or_else(|| "solo".to_string());
+        if !allow_online && mode == "online" {
+            return Err(IllegalAction::new(
+                "online multiplayer requires a server connection",
+            ));
+        }
+        if !MODES.contains(&mode.as_str()) {
+            return Err(IllegalAction::new("unknown mode"));
+        }
+
+        let name = forced_name
+            .map(str::to_owned)
+            .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| "You".to_string());
+
+        let mut humans: Option<Vec<String>> = None;
+        if mode != "solo" {
+            let mut raw_names: Vec<Option<String>> = body
+                .get_value("names")
+                .and_then(|v| v.as_array().cloned())
+                .map(|arr| {
+                    arr.into_iter()
+                        .map(|item| match item {
+                            Value::Null => None,
+                            Value::String(s) if !s.is_empty() => Some(s),
+                            Value::String(_) => None,
+                            other => Some(other.to_string()),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(fnm) = forced_name
+                && !raw_names.is_empty()
+            {
+                raw_names[0] = Some(fnm.to_string());
+            }
+            let default_count = if body.get_value("names").is_some_and(|v| v.is_array()) {
+                raw_names.len() as i64
+            } else {
+                2
+            };
+            let count = body
+                .get_num("humans", Some(default_count))?
+                .unwrap_or(default_count);
+            if !(2..=6).contains(&count) {
+                return Err(IllegalAction::new("2 to 6 human players"));
+            }
+            let host_fallback = forced_name
+                .map(str::to_owned)
+                .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
+                .unwrap_or_else(|| "Host".to_string());
+            let mut list = Vec::with_capacity(count as usize);
+            for i in 0..(count as usize) {
+                let nm = raw_names.get(i).and_then(|x| x.clone()).unwrap_or_else(|| {
+                    if i == 0 {
+                        host_fallback.clone()
+                    } else {
+                        format!("Player {}", i + 1)
+                    }
+                });
+                list.push(nm);
+            }
+            humans = Some(list);
+            seat = None;
+        }
+
+        let human_count = humans.as_ref().map_or(1, Vec::len) as i64;
+        if !(0..=5).contains(&opp) || !(3..=6).contains(&(opp + human_count)) {
+            return Err(IllegalAction::new("a game has 3 to 6 players"));
+        }
+        let seat_opt = match seat {
+            Some(0) | None => None,
+            Some(s) if (1..=(opp + 1)).contains(&s) => Some(s as usize),
+            Some(_) => return Err(IllegalAction::new("seat out of range")),
+        };
+
+        let review = !body.contains_key("review") || body.get_truthy("review");
+        let level = body.get_str("level").unwrap_or_else(|| "hard".to_string());
+        let styles = body
+            .get_str("styles")
+            .unwrap_or_else(|| "mixed".to_string());
+        let dice = body.get_str("dice").unwrap_or_else(|| "random".to_string());
+        let layout = body
+            .get_str("layout")
+            .unwrap_or_else(|| "random".to_string());
+
+        Ok(Self {
+            opponents: opp as usize,
+            level,
+            seed,
+            seat: seat_opt,
+            name,
+            review,
+            styles,
+            dice,
+            layout,
+            humans,
+            mode,
+            ..Self::default()
+        })
+    }
+}
+
+pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalAction> {
+    if !LEVEL_NAMES.contains(&opts.level.as_str())
+        || (opts.styles != "mixed" && !STYLE_NAMES.contains(&opts.styles.as_str()))
+    {
+        return Err(IllegalAction::new("unknown level or style"));
+    }
+    if !MODES.contains(&opts.mode.as_str()) {
+        return Err(IllegalAction::new("unknown game option"));
+    }
+    let dice = opts
+        .dice
+        .parse::<DiceMode>()
+        .map_err(|_| IllegalAction::new("unknown game option"))?;
+    let mut layout = opts
+        .layout
+        .parse::<Layout>()
+        .map_err(|_| IllegalAction::new("unknown game option"))?;
+
+    let human_count = opts.humans.as_ref().map_or(1, Vec::len);
+    if opts.opponents + human_count >= 5 {
+        layout = Layout::Random;
+    }
+    let seed = opts.seed.clone().unwrap_or_else(new_seed);
+    let mut seats = seat_plan(
+        opts.opponents,
+        &opts.level,
+        &seed,
+        opts.seat,
+        Some(&opts.name),
+        opts.humans.as_deref(),
+        &opts.styles,
+    )?;
+    rotate_bot_names(&mut seats);
+    let mut meta = Map::new();
+    meta.insert("mode".to_string(), Value::String(opts.mode.clone()));
+    Ok(Record::new(
+        seed,
+        seats,
+        RecordOptions { dice, layout },
+        meta,
+        true,
+    ))
 }
 
 enum ReviewKind {
@@ -1226,11 +1596,13 @@ struct ReviewJob {
     seat: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PendingTracker {
     count: Mutex<usize>,
     zero: Condvar,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PendingTracker {
     fn new() -> Self {
         Self {
@@ -1279,27 +1651,226 @@ impl PendingTracker {
     }
 }
 
-/// Mutable state of a live game protected by [`WebGame::inner`].
+/// Mutable state of a live game protected by [`WebGame::inner`] (or owned by `LocalSession`).
 pub struct WebGameInner {
     pub table: TableCore,
     pub persist: bool,
     pub owner: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub home_dir: PathBuf,
     pub agents: Vec<Option<AIPlayer>>,
     pub tokens: HashMap<String, usize>,
     touched: Arc<AtomicU64>,
     saved_at: f64,
     dirty: bool,
+    local_save_pending: bool,
     serial: u64,
-    monotonic_epoch: Instant,
-    version_tx: watch::Sender<u64>,
-    review_tx: mpsc::Sender<Option<ReviewJob>>,
+    monotonic_epoch: MonotonicMark,
+    #[cfg(not(target_arch = "wasm32"))]
+    version_tx: Option<watch::Sender<u64>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    review_tx: Option<mpsc::Sender<Option<ReviewJob>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pending: Arc<PendingTracker>,
+    queued_reviews: VecDeque<ReviewJob>,
 }
 
 impl WebGameInner {
     fn monotonic_secs(&self) -> f64 {
-        self.monotonic_epoch.elapsed().as_secs_f64()
+        monotonic_elapsed(self.monotonic_epoch)
+    }
+
+    /// Create an in-memory local game session (no background threads or disk I/O).
+    pub fn new_local(opts: NewGameOptions) -> Result<Self, IllegalAction> {
+        let rec = build_new_record(&opts)?;
+        Self::from_local_record(rec, None, None, opts.review)
+    }
+
+    /// Restore or branch an in-memory local game session from a parsed record.
+    pub fn from_local_record(
+        rec: Record,
+        saved: Option<Map<String, Value>>,
+        gid: Option<String>,
+        review: bool,
+    ) -> Result<Self, IllegalAction> {
+        Self::from_record(
+            rec,
+            saved,
+            gid,
+            review,
+            true,
+            String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            PathBuf::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Arc::new(PendingTracker::new()),
+            Arc::new(AtomicU64::new(now_unix_f64().to_bits())),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_record(
+        rec: Record,
+        saved: Option<Map<String, Value>>,
+        gid: Option<String>,
+        review: bool,
+        persist: bool,
+        owner: String,
+        #[cfg(not(target_arch = "wasm32"))] home_dir: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))] version_tx: Option<watch::Sender<u64>>,
+        #[cfg(not(target_arch = "wasm32"))] review_tx: Option<mpsc::Sender<Option<ReviewJob>>>,
+        #[cfg(not(target_arch = "wasm32"))] pending: Arc<PendingTracker>,
+        touched: Arc<AtomicU64>,
+    ) -> Result<Self, IllegalAction> {
+        let gid = gid.unwrap_or_else(store::new_id);
+        let mut table = TableCore::new(rec, gid, true).map_err(IllegalAction::new)?;
+        if table.humans.is_empty() {
+            return Err(IllegalAction::new("a game needs at least one human player"));
+        }
+        for h in &table.humans {
+            table.review_on.insert(*h, review);
+        }
+        let agents: Vec<Option<AIPlayer>> = (0..table.s.n)
+            .map(|p| Self::make_agent(&table.s.board, &table.seed, &table.rec.seats[p], p))
+            .collect();
+        let mut inner = Self {
+            table,
+            persist,
+            owner,
+            #[cfg(not(target_arch = "wasm32"))]
+            home_dir,
+            agents,
+            tokens: HashMap::new(),
+            touched,
+            saved_at: 0.0,
+            dirty: false,
+            local_save_pending: false,
+            serial: 0,
+            monotonic_epoch: monotonic_now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            version_tx,
+            #[cfg(not(target_arch = "wasm32"))]
+            review_tx,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending,
+            queued_reviews: VecDeque::new(),
+        };
+        if saved.is_some() || !inner.table.rec.entries.is_empty() {
+            restore_inner(&mut inner, saved.as_ref().unwrap_or(&Map::new()))?;
+        } else {
+            for &h in &inner.table.humans {
+                inner.tokens.insert(random_token_12(), h);
+            }
+            if inner.table.mode == "online" {
+                for &h in inner.table.humans.iter().skip(1) {
+                    inner.table.open.insert(h);
+                }
+            }
+        }
+        Ok(inner)
+    }
+
+    /// Initial view with `"board"` and seat `"tokens"` attached (for `new`, `resume`, `branch`).
+    pub fn open_view(&self, only_host_token: bool, since: usize) -> Result<Value, IllegalAction> {
+        let Some(&seat) = self.table.humans.first() else {
+            return Err(IllegalAction::new("this game has no human players"));
+        };
+        let mine: &[usize] = if only_host_token {
+            &self.table.humans[..1]
+        } else {
+            &self.table.humans
+        };
+        let mut out = self.view(Some(seat), since, false);
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("board".to_string(), self.table.geometry.clone());
+            obj.insert("tokens".to_string(), Value::Object(self.tokens_of(mine)));
+        }
+        Ok(out)
+    }
+
+    /// Execute a live game route shared by both HTTP (`server.rs`) and offline (`local.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_route(
+        &mut self,
+        route: &str,
+        post: bool,
+        body: &JsonBody,
+        seat: usize,
+        since: &mut usize,
+        ep: Option<&str>,
+        extra: &mut Map<String, Value>,
+    ) -> Result<(), RouteError> {
+        match route {
+            "board" => {
+                extra.insert("board".to_string(), self.table.geometry.clone());
+            }
+            "state" | "wait" => {}
+            "step" if post => {
+                self.step(body.get_u64_strict("v"));
+            }
+            "act" if post => {
+                let raw_action = body.get_value("action");
+                self.act(raw_action.as_ref(), Some(seat))?;
+            }
+            "respond" if post => {
+                let accept = body.get_truthy("accept");
+                let counter = body.get_value("counter");
+                self.respond(accept, Some(seat), counter.as_ref())?;
+            }
+            "offer" if post => {
+                let give = body.get_value("give");
+                let get = body.get_value("get");
+                self.make_offer(give.as_ref(), get.as_ref(), Some(seat))?;
+            }
+            "undo" if post => {
+                let undone = self.undo(Some(seat))?;
+                let did_undo = undone.is_some();
+                extra.insert(
+                    "undone".to_string(),
+                    undone.map_or(Value::Null, Value::String),
+                );
+                if did_undo {
+                    *since = 0;
+                    extra.insert("reset_log".to_string(), Value::Bool(true));
+                }
+            }
+            "takeback" if post => {
+                self.answer_takeback(body.get_truthy("ok"), Some(seat))?;
+            }
+            "start" if post => {
+                if self.table.humans.first().copied() != Some(seat) {
+                    return Err(RouteError::forbidden("only the host can start the game"));
+                }
+                self.fill_with_bots(None);
+            }
+            "hint" => {
+                let h = self.table.hint(Some(seat))?;
+                extra.insert("hint".to_string(), h);
+            }
+            "eval" => {
+                extra.insert("eval".to_string(), self.table.evaluate(Some(seat)));
+            }
+            "settings" if post => {
+                if body.contains_key("review") {
+                    self.table.review_on.insert(seat, body.get_truthy("review"));
+                }
+                if body.contains_key("mute_offers") {
+                    self.mute_offers(seat, body.get_truthy("mute_offers"));
+                }
+            }
+            _ => return Err(RouteError::not_found("unknown route")),
+        }
+        if let Some(ep) = ep
+            && ep != self.table.epoch.to_string()
+        {
+            *since = 0;
+            extra.insert("reset_log".to_string(), Value::Bool(true));
+        }
+        Ok(())
     }
 
     fn make_agent(board: &Arc<Board>, seed: &Seed, seat: &Seat, p: usize) -> Option<AIPlayer> {
@@ -1317,11 +1888,61 @@ impl WebGameInner {
         self.dirty = true;
         self.touched
             .store(now_unix_f64().to_bits(), Ordering::Relaxed);
-        self.version_tx.send_replace(self.table.version);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ref tx) = self.version_tx {
+            tx.send_replace(self.table.version);
+        }
     }
 
     pub fn reviewing(&self) -> usize {
-        self.pending.get()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending.get() + self.queued_reviews.len()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.queued_reviews.len()
+        }
+    }
+
+    /// Process one queued local coach review (used by `LocalSession` / WASM worker).
+    pub fn drain_one_review(&mut self, reviewer: &mut AIPlayer) -> bool {
+        while let Some(job) = self.queued_reviews.pop_front() {
+            if !self.is_live(job.uid) {
+                continue;
+            }
+            if let Some(rev) = compute_review(reviewer, job.at, job.kind, job.state, job.seat) {
+                self.table.rec.reviews.push(rev);
+                self.bump();
+                self.save(true);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Build the exact lossless JSON save payload (`record + live`) and clear the pending flag.
+    pub fn prepare_save_payload(&mut self) -> String {
+        let live = self.update_save_meta_and_live();
+        self.table
+            .rec
+            .meta
+            .insert("updated".to_string(), Value::from(now_unix_f64()));
+        let mut extra = Map::new();
+        extra.insert("live".to_string(), Value::Object(live));
+        let payload = self.table.rec.dumps_with_extra(Some(&extra));
+        self.saved_at = now_unix_f64();
+        self.dirty = false;
+        self.local_save_pending = false;
+        payload
+    }
+
+    /// If a local save was requested since the last call, build and return its JSON payload.
+    pub fn take_local_save(&mut self) -> Option<String> {
+        if !self.local_save_pending {
+            return None;
+        }
+        Some(self.prepare_save_payload())
     }
 
     pub fn view(&self, seat: Option<usize>, since: usize, reveal: bool) -> Value {
@@ -1347,41 +1968,8 @@ impl WebGameInner {
         out
     }
 
-    pub fn save(&mut self, force: bool) {
-        let now = now_unix_f64();
-        if !self.persist || (!force && now - self.saved_at < 3.0) {
-            return;
-        }
-        let round = self.table.round();
-        let meta = &mut self.table.rec.meta;
-        meta.insert("round".to_string(), json!(round));
-        if self.table.s.phase == Phase::Over {
-            let fame: Vec<i32> = (0..self.table.s.n).map(|p| self.table.s.fame(p)).collect();
-            meta.insert(
-                "result".to_string(),
-                json!({
-                    "winner": self.table.s.winner,
-                    "fame": fame,
-                    "rounds": round,
-                    "human": self.table.human,
-                }),
-            );
-            let coach = store::review_summary(&self.table.rec.reviews, self.table.human);
-            match coach {
-                Some(summary) => {
-                    meta.insert(
-                        "coach".to_string(),
-                        serde_json::to_value(summary).unwrap_or(Value::Null),
-                    );
-                }
-                None => {
-                    meta.insert("coach".to_string(), Value::Null);
-                }
-            }
-        } else {
-            meta.remove("result");
-            meta.remove("coach");
-        }
+    fn update_save_meta_and_live(&mut self) -> Map<String, Value> {
+        store::update_record_meta(&mut self.table.rec, &self.table.s, self.table.human);
 
         let mut live = Map::new();
         live.insert(
@@ -1422,19 +2010,32 @@ impl WebGameInner {
             None => Value::Null,
         };
         live.insert("takeback".to_string(), tb_val);
+        live
+    }
 
-        if store::save_in(
-            &self.home_dir,
-            &self.table.gid,
-            &mut self.table.rec,
-            &self.owner,
-            &live,
-        )
-        .is_ok()
-        {
-            self.saved_at = now;
-            self.dirty = false;
+    pub fn save(&mut self, force: bool) {
+        let now = now_unix_f64();
+        if !self.persist || (!force && now - self.saved_at < 3.0) {
+            return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.home_dir.as_os_str().is_empty() {
+            let live = self.update_save_meta_and_live();
+            if store::save_in(
+                &self.home_dir,
+                &self.table.gid,
+                &mut self.table.rec,
+                &self.owner,
+                &live,
+            )
+            .is_ok()
+            {
+                self.saved_at = now;
+                self.dirty = false;
+            }
+            return;
+        }
+        self.local_save_pending = true;
     }
 
     pub fn join(&mut self, name: Option<&str>) -> Result<(usize, String), IllegalAction> {
@@ -2320,11 +2921,10 @@ impl WebGameInner {
         self.table.history.iter().any(|h| h.id == uid)
     }
 
-    fn queue_review(&self, kind: ReviewKind, seat: usize) {
+    fn queue_review(&mut self, kind: ReviewKind, seat: usize) {
         let Some(last) = self.table.history.last() else {
             return;
         };
-        self.pending.inc();
         let job = ReviewJob {
             uid: last.id,
             at: last.at,
@@ -2332,13 +2932,20 @@ impl WebGameInner {
             state: self.table.s.clone_full(),
             seat,
         };
-        if self.review_tx.send(Some(job)).is_err() {
-            self.pending.dec();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ref tx) = self.review_tx {
+            self.pending.inc();
+            if tx.send(Some(job)).is_err() {
+                self.pending.dec();
+            }
+            return;
         }
+        self.queued_reviews.push_back(job);
     }
 }
 
 /// Thread-safe handle to a live game with async long-poll wakeup and background coach reviews.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct WebGame {
     pub gid: String,
     pub owner: String,
@@ -2349,43 +2956,10 @@ pub struct WebGame {
     pending: Arc<PendingTracker>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl WebGame {
     pub fn new(opts: NewGameOptions) -> Result<Arc<Self>, IllegalAction> {
-        if !LEVEL_NAMES.contains(&opts.level.as_str())
-            || (opts.styles != "mixed" && !STYLE_NAMES.contains(&opts.styles.as_str()))
-        {
-            return Err(IllegalAction::new("unknown level or style"));
-        }
-        if !MODES.contains(&opts.mode.as_str()) {
-            return Err(IllegalAction::new("unknown game option"));
-        }
-        let dice = opts
-            .dice
-            .parse::<DiceMode>()
-            .map_err(|_| IllegalAction::new("unknown game option"))?;
-        let mut layout = opts
-            .layout
-            .parse::<Layout>()
-            .map_err(|_| IllegalAction::new("unknown game option"))?;
-
-        let human_count = opts.humans.as_ref().map_or(1, Vec::len);
-        if opts.opponents + human_count >= 5 {
-            layout = Layout::Random;
-        }
-        let seed = opts.seed.unwrap_or_else(new_seed);
-        let mut seats = seat_plan(
-            opts.opponents,
-            &opts.level,
-            &seed,
-            opts.seat,
-            Some(&opts.name),
-            opts.humans.as_deref(),
-            &opts.styles,
-        )?;
-        rotate_bot_names(&mut seats);
-        let mut meta = Map::new();
-        meta.insert("mode".to_string(), Value::String(opts.mode));
-        let rec = Record::new(seed, seats, RecordOptions { dice, layout }, meta, true);
+        let rec = build_new_record(&opts)?;
         Self::from_parts(
             rec,
             None,
@@ -2404,17 +2978,10 @@ impl WebGame {
         persist: bool,
         owner: &str,
     ) -> Result<Arc<Self>, String> {
-        let (mut rec, saved) = store::load_in(home_dir, gid, owner).map_err(|e| e.to_string())?;
+        let (rec, saved) = store::load_in(home_dir, gid, owner).map_err(|e| e.to_string())?;
         if let Some(cut) = upto {
-            rec = rec.copy(Some(cut));
-            rec.meta.remove("result");
-            rec.meta.remove("coach");
-            rec.meta
-                .insert("branched_from".to_string(), Value::String(gid.to_string()));
-            rec.meta
-                .insert("created".to_string(), json!(now_unix_f64()));
             return Self::from_parts(
-                rec,
+                rec.branch(gid, cut),
                 Some(Map::new()),
                 None,
                 true,
@@ -2445,56 +3012,28 @@ impl WebGame {
         owner: String,
         home_dir: PathBuf,
     ) -> Result<Arc<Self>, IllegalAction> {
-        let gid = gid.unwrap_or_else(store::new_id);
-        let mut table = TableCore::new(rec, gid.clone(), true).map_err(IllegalAction::new)?;
-        if table.humans.is_empty() {
-            return Err(IllegalAction::new("a game needs at least one human player"));
-        }
-        for h in &table.humans {
-            table.review_on.insert(*h, review);
-        }
-
-        let agents: Vec<Option<AIPlayer>> = (0..table.s.n)
-            .map(|p| WebGameInner::make_agent(&table.s.board, &table.seed, &table.rec.seats[p], p))
-            .collect();
-
         let (version_tx, version_rx) = watch::channel(0u64);
         let (review_tx, review_rx) = mpsc::channel::<Option<ReviewJob>>();
         let alive = Arc::new(AtomicBool::new(true));
         let pending = Arc::new(PendingTracker::new());
         let touched = Arc::new(AtomicU64::new(now_unix_f64().to_bits()));
-        let board_for_worker = Arc::clone(&table.s.board);
-        let seed_for_worker = table.seed.clone();
 
-        let mut inner = WebGameInner {
-            table,
+        let inner = WebGameInner::from_record(
+            rec,
+            saved,
+            gid,
+            review,
             persist,
-            owner: owner.clone(),
+            owner.clone(),
             home_dir,
-            agents,
-            tokens: HashMap::new(),
-            touched: Arc::clone(&touched),
-            saved_at: 0.0,
-            dirty: false,
-            serial: 0,
-            monotonic_epoch: Instant::now(),
-            version_tx,
-            review_tx,
-            pending: Arc::clone(&pending),
-        };
-
-        if saved.is_some() || !inner.table.rec.entries.is_empty() {
-            restore_inner(&mut inner, saved.as_ref().unwrap_or(&Map::new()))?;
-        } else {
-            for &h in &inner.table.humans {
-                inner.tokens.insert(random_token_12(), h);
-            }
-            if inner.table.mode == "online" {
-                for &h in inner.table.humans.iter().skip(1) {
-                    inner.table.open.insert(h);
-                }
-            }
-        }
+            Some(version_tx),
+            Some(review_tx),
+            Arc::clone(&pending),
+            Arc::clone(&touched),
+        )?;
+        let gid = inner.table.gid.clone();
+        let board_for_worker = Arc::clone(&inner.table.s.board);
+        let seed_for_worker = inner.table.seed.clone();
 
         let game = Arc::new(Self {
             gid,
@@ -2563,8 +3102,12 @@ impl WebGame {
         if was_alive {
             // Wake any open long-polls cleanly.
             let v = guard.table.version;
-            guard.version_tx.send_replace(v);
-            let _ = guard.review_tx.send(None);
+            if let Some(ref tx) = guard.version_tx {
+                tx.send_replace(v);
+            }
+            if let Some(ref tx) = guard.review_tx {
+                let _ = tx.send(None);
+            }
         }
     }
 
@@ -2697,32 +3240,25 @@ fn compute_review(
     coach: &mut AIPlayer,
     at: usize,
     kind: ReviewKind,
-    mut s: GameState,
+    s: GameState,
     h: usize,
 ) -> Option<Value> {
-    let (mine, best, best_desc, label, mine_a, best_a, kind_str) = match kind {
+    let (delta, best_desc, label, mine_a, best_a, kind_str) = match kind {
         ReviewKind::Offer {
             from,
             give,
             get,
             accept,
         } => {
-            let (ok, gain) = coach.evaluate_offer(&s, h, from, give, get);
-            let mine = if accept { gain } else { 0.0 };
-            let best = if ok { gain } else { 0.0 };
-            let best_desc = format!(
-                "{} (trade worth {gain:+.2} to you)",
-                if ok { "accept" } else { "decline" }
-            );
+            let (_, _, rev) = coach.review_offer(&s, h, from, give, get, accept);
             let label = format!(
                 "{} {}'s offer",
                 if accept { "accept" } else { "decline" },
                 s.names[from]
             );
             (
-                mine,
-                best,
-                best_desc,
+                rev.delta,
+                rev.best_why,
                 label,
                 Value::Null,
                 Value::Null,
@@ -2730,15 +3266,11 @@ fn compute_review(
             )
         }
         ReviewKind::Discard(counts) => {
-            let ranked = coach.rank_discards(&s, h, Some(counts));
-            let (best_v, best_c) = ranked[0];
-            let (mine, _) = ranked[1];
-            let best_desc = format!("discard {}", fmt_cards(&best_c));
+            let rev = coach.review_discard(&s, h, counts);
             let label = format!("discard {}", fmt_cards(&counts));
             (
-                mine,
-                best_v,
-                best_desc,
+                rev.delta,
+                rev.best_why,
                 label,
                 Value::Null,
                 Value::Null,
@@ -2746,28 +3278,20 @@ fn compute_review(
             )
         }
         ReviewKind::Action(a) => {
-            s.floor_trade_belief(h, &a);
-            let best_opt = coach.best_value(&s)?;
-            let same = best_opt.step.as_action() == Some(&a)
-                || matches!(best_opt.step, PlanStep::Macro { .. })
-                    && best_opt.step.first_action() == a;
-            let mine = if same {
-                best_opt.score
-            } else {
-                coach.try_value_of_action(&s, &a)?
-            };
-            let mut best_desc = describe(&s, &best_opt.step);
+            let rev = coach.review_move(&s, &a, 1)?;
+            let best_step = rev.best_step?;
+            let mut best_desc = describe(&s, &best_step);
             if matches!(s.phase, Phase::Main | Phase::Special)
-                && let Some(rest) = best_opt.why.strip_prefix("plan:")
+                && let Some(rest) = rev.best_why.strip_prefix("plan:")
             {
                 best_desc = rest.trim_start().to_string();
-            } else if !best_opt.why.is_empty()
+            } else if !rev.best_why.is_empty()
                 && matches!(
                     s.phase,
                     Phase::SetupSettle | Phase::SetupTrail | Phase::Bandit
                 )
             {
-                best_desc = format!("{best_desc} — {}", best_opt.why);
+                best_desc = format!("{best_desc} — {}", rev.best_why);
             }
             let label = match &a {
                 Action::Trade { partner, give, get } => format!(
@@ -2779,18 +3303,16 @@ fn compute_review(
                 _ => describe_action(&s, &a),
             };
             (
-                mine,
-                best_opt.score,
+                rev.delta,
                 best_desc,
                 label,
                 a.to_json_value(),
-                best_opt.step.to_json_value(),
+                best_step.to_json_value(),
                 s.phase.as_str(),
             )
         }
     };
 
-    let delta = (best - mine).max(0.0);
     Some(json!({
         "token": at,
         "at": at,
@@ -2845,7 +3367,7 @@ pub struct ReplayInner {
 impl ReplayInner {
     const EVERY: usize = 40;
 
-    fn new(gid: String, rec: Record, touched: Arc<AtomicU64>) -> Result<Self, String> {
+    pub(crate) fn new(gid: String, rec: Record, touched: Arc<AtomicU64>) -> Result<Self, String> {
         let entries = rec.entries.clone();
         let mut cuts = Vec::new();
         let mut i = 0usize;
@@ -2970,12 +3492,7 @@ impl ReplayInner {
                 })
             })
             .collect();
-        let finished = self
-            .table
-            .rec
-            .meta
-            .get("result")
-            .is_some_and(|v| !v.is_null());
+        let finished = self.finished();
         if let Some(obj) = out.as_object_mut() {
             obj.insert(
                 "replay".to_string(),
@@ -3003,11 +3520,47 @@ impl ReplayInner {
     }
 
     pub fn finished(&self) -> bool {
-        self.table
-            .rec
-            .meta
-            .get("result")
-            .is_some_and(|v| !v.is_null())
+        self.table.rec.is_finished()
+    }
+
+    /// Execute `replay` or `replay_hint` query handling identically for HTTP and offline play.
+    pub fn handle_query(
+        &mut self,
+        is_hint: bool,
+        k_str: Option<&str>,
+        seat_str: Option<&str>,
+        reveal: bool,
+        since: usize,
+    ) -> Result<Value, RouteError> {
+        let k: i64 = k_str
+            .unwrap_or("0")
+            .parse()
+            .map_err(|_| RouteError::bad("k and seat must be numbers"))?;
+        let seat_i64: i64 = match seat_str {
+            Some(s) => s
+                .parse()
+                .map_err(|_| RouteError::bad("k and seat must be numbers"))?,
+            None => self.table.human as i64,
+        };
+        if seat_i64 < 0 || (seat_i64 as usize) >= self.table.s.n {
+            return Err(RouteError::bad("no such seat"));
+        }
+        let seat = seat_i64 as usize;
+        if !self.finished() && (seat != self.table.human || reveal) {
+            return Err(RouteError::forbidden(
+                "the other hands show once the game is over",
+            ));
+        }
+        self.seek(k);
+        if is_hint {
+            let hint = self.hint_here(Some(seat))?;
+            return Ok(json!({ "hint": hint }));
+        }
+        let mut out = self.view(Some(seat), since, reveal);
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("board".to_string(), self.table.geometry.clone());
+        }
+        Ok(out)
     }
 }
 
@@ -3019,6 +3572,7 @@ pub struct Replay {
 }
 
 impl Replay {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_in(home_dir: &Path, gid: &str, owner: &str) -> Result<Arc<Self>, String> {
         let (rec, _) = store::load_in(home_dir, gid, owner).map_err(|e| e.to_string())?;
         Self::from_record(gid.to_string(), rec)

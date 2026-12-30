@@ -3,7 +3,7 @@
 import { bestUnlockTrade, unlockTradeFor } from "./logic.js";
 import { B, G, S, TOUCH, awaited, can, coachEnabled, myDecision, prefs, roundName, session } from "./state.js";
 import { BUILD_NAMES, availableBuildOrder, canEverBuild, hexName, plain, production, tradesShort } from "./text.js";
-import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, resIcon, setHTML } from "./util.js";
+import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, playerInitial, resIcon, setHTML } from "./util.js";
 
 export function renderPlayers() {
   const box = $("#players");
@@ -47,7 +47,7 @@ export function renderPlayers() {
     const perRoll = (inc / 36).toFixed(1);
     const leftTip = pl.left ? `Pieces left: ${pl.left.trail} trails · ${pl.left.village} villages · ${pl.left.town} towns` : "";
     const race = Array.from({ length: 10 }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
-    const initial = (pl.name.trim()[0] || String(p + 1)).toUpperCase();
+    const initial = playerInitial(pl.name, p);
     const html = `
       <span class="p-avatar" aria-hidden="true">${esc(initial)}</span>
       <div class="p-head">

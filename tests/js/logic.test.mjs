@@ -168,3 +168,23 @@ test("every browser module import resolves to an exported name", () => {
     }
   }
 });
+
+test("service worker SHELL_ASSETS stays in sync with static/ files", () => {
+  const sw = fs.readFileSync(path.join(STATIC_DIR, "sw.js"), "utf8");
+  const m = sw.match(/SHELL_ASSETS = \[([\s\S]*?)\];/);
+  assert.ok(m, "SHELL_ASSETS list present in static/sw.js");
+  const listed = new Set([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+  const walk = (dir, prefix = "") => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const rel = `${prefix}/${e.name}`;
+    return e.isDirectory() ? walk(path.join(dir, e.name), rel) : [rel];
+  });
+  const onDisk = new Set(
+    walk(STATIC_DIR)
+      .filter((p) => p !== "/index.html" && p !== "/sw.js" && p !== "/hexfield.wasm")
+      .concat(["/"]),
+  );
+  const missing = [...onDisk].filter((p) => !listed.has(p));
+  const stale = [...listed].filter((p) => !onDisk.has(p));
+  assert.deepEqual(missing, [], `files missing from static/sw.js SHELL_ASSETS: ${missing.join(", ")}`);
+  assert.deepEqual(stale, [], `stale entries in static/sw.js SHELL_ASSETS: ${stale.join(", ")}`);
+});

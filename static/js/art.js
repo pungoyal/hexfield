@@ -2,7 +2,7 @@
 // Everything is lit from the upper left; shadows are plain offset shapes (no SVG filters) so the
 // board stays cheap to repaint while targets pulse on top of it.
 
-const f1 = (n) => Math.round(n * 10) / 10;
+export const f1 = (n) => Math.round(n * 10) / 10;
 
 // Deterministic PRNG so the same board always deals the same tile variants and crop offsets.
 export function seeded(a) {

@@ -1,5 +1,6 @@
 // What the client knows: the server's view, the board, and the talk with the server.
 
+import { offline, offlineApi } from "./offline.js";
 import { save, store } from "./util.js";
 
 // ------------------------------------------------------------------ state
@@ -37,14 +38,26 @@ export const coachEnabled = () => prefs.coach && !prefs.minimal;
 // Which game this browser is in, and the seats it may act for. A solo game has one
 // token; pass-and-play holds one per human and `seat` says whose turn the screen shows.
 // `replay` is set while a saved game is being stepped through instead of played.
-export const session = { gid: null, tokens: {}, seat: null, replay: null, ...store("session", {}) };
+// Online and offline sessions use separate localStorage keys so offline play never
+// overwrites seat tokens for an active online game.
+let sessionKey = "session";
+export const session = { gid: null, tokens: {}, seat: null, replay: null, ...store(sessionKey, {}) };
 session.replay = null;
+export function useOfflineSession(on) {
+  sessionKey = on ? "offlineSession" : "session";
+  const saved = store(sessionKey, {});
+  session.gid = saved.gid ?? null;
+  session.tokens = saved.tokens || {};
+  const seats = Object.keys(session.tokens).map(Number);
+  session.seat = saved.seat ?? (seats[0] ?? null);
+  session.replay = null;
+}
 export function setSession(gid, tokens, seat) {
   session.gid = gid;
   session.tokens = tokens || {};
   const seats = Object.keys(session.tokens).map(Number);
   session.seat = seat ?? (seats.includes(session.seat) ? session.seat : seats[0] ?? null);
-  save("session", { gid: session.gid, tokens: session.tokens, seat: session.seat });
+  save(sessionKey, { gid: session.gid, tokens: session.tokens, seat: session.seat });
 }
 export const localSeats = () => Object.keys(session.tokens).map(Number);
 export const els = {};        // svg element caches
@@ -66,14 +79,15 @@ export function noteServerBuild(raw) {
 
 // ------------------------------------------------------------------ api
 export async function api(route, body, query = {}) {
-  const q = new URLSearchParams(route === "new" ? {} : { since: G.evCount });
-  if (session.gid && route !== "new") q.set("g", session.gid);
-  if (G.epoch !== null && G.evCount && route !== "new") q.set("ep", G.epoch);
+  const token = route === "new" ? null : session.tokens[session.seat] || null;
+  const params = route === "new" ? {} : { since: String(G.evCount) };
+  if (session.gid && route !== "new") params.g = session.gid;
+  if (G.epoch !== null && G.evCount && route !== "new") params.ep = String(G.epoch);
+  for (const [k, v] of Object.entries(query)) params[k] = String(v);
+  if (offline.active) return offlineApi(route, body, params, token);
   // the seat key goes in a header, never the URL: proxies log URLs, and redact Authorization
-  const token = session.tokens[session.seat];
-  const headers = token && route !== "new" ? { Authorization: `Bearer ${token}` } : {};
-  for (const [k, v] of Object.entries(query)) q.set(k, v);
-  const res = await fetch(`/api/${route}?${q}`, body === undefined ? { headers } : {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(`/api/${route}?${new URLSearchParams(params)}`, body === undefined ? { headers } : {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   noteServerBuild(res.headers.get("x-hexfield-build"));
@@ -81,6 +95,7 @@ export async function api(route, body, query = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.data = data;
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -97,4 +112,5 @@ export const can = (kind) => (legal().kinds || []).includes(kind);
 
 // a touch-only device: no hover, no keyboard badges, "tap" in the copy
 export const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
+export const DESKTOP_MQ = matchMedia("(min-width: 900px)");
 export const roundName = () => (S.round ? `round ${S.round}` : "setup");

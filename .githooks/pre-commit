@@ -5,7 +5,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --locked
 if command -v node >/dev/null 2>&1; then
   node --test tests/js/*.test.mjs
-  for f in static/js/*.js; do
+  for f in static/js/*.js static/sw.js; do
     node --check "$f"
   done
 fi

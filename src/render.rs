@@ -1,7 +1,5 @@
 //! ANSI terminal rendering: coloured hex board, player panel, event log, and second-person phrasing.
 
-use std::io::IsTerminal;
-
 use crate::constants::{
     COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DockKind, HOARD, LANDMARK, MAX_TOWNS,
     MAX_TRAILS, MAX_VILLAGES, PATHFINDER, RANGER, VENTURE_NAMES, WINDFALL, pips,
@@ -190,6 +188,7 @@ pub fn term_width() -> usize {
     target_os = "dragonfly"
 ))]
 fn terminal_columns_from_tty() -> Option<usize> {
+    use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() {
         return None;
     }

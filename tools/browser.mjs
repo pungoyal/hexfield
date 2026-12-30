@@ -174,3 +174,19 @@ async function connect(browser, url, { width, height, mobile }) {
   if (url) await page.goto(url);
   return page;
 }
+
+export async function startGame(page, picks, { waitBoard = true } = {}) {
+  await page.eval(`document.querySelector("#dlg-new").open || document.querySelector("#btn-new").click()`);
+  await page.waitFor(`document.querySelector("#dlg-new").open`, 8000, "the new game dialog");
+  await page.eval(`(() => {
+    const f = document.querySelector("#form-new");
+    for (const [name, value] of ${JSON.stringify(Object.entries(picks))}) {
+      const radio = f.querySelector('[name="' + name + '"][value="' + value + '"]');
+      if (radio) radio.click(); else f.elements[name].value = value;
+    }
+    f.querySelector('button[value="start"]').click();
+  })()`);
+  if (waitBoard) {
+    await page.waitFor(`!document.querySelector("#dlg-new").open && document.querySelectorAll("#board .hex-tile").length > 0`, 15000, "the board");
+  }
+}

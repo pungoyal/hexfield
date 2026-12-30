@@ -26,7 +26,7 @@ export const STYLE_NOTES = {
   trader: "settles on docks and trades often",
 };
 export const SPEEDS = { fast: 60, normal: 380, slow: 900 };
-export const SVGNS = "http://www.w3.org/2000/svg";
+const SVGNS = "http://www.w3.org/2000/svg";
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -35,6 +35,7 @@ export const onThisComputer = () => ["127.0.0.1", "localhost", "[::1]"].includes
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const pc = (p) => `var(--p${p})`;
+export const playerInitial = (name, p) => (name.trim()[0] || String(p + 1)).toUpperCase();
 export const icon = (id, cls = "") => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
 export const resIcon = (r, cls = "ri") => `<img class="${cls} r-${RES[r]}" src="art/card-${RES[r]}.webp" alt="" draggable="false">`;
 export const cardArt = (kind, name) => `<img class="card-art" src="art/${kind}-${name}.webp" alt="" draggable="false">`;

@@ -6,9 +6,10 @@ import { askCoachOffer } from "./coach.js";
 import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
+import { offline } from "./offline.js";
 import { G, S, api, coachEnabled, myDecision, prefs } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
-import { $, $$, COSTS, RES, cardArt, delta, esc, icon, onThisComputer, pc, resIcon, save, setHTML, sleep, store } from "./util.js";
+import { $, $$, COSTS, RES, cardArt, esc, onThisComputer, pc, playerInitial, resIcon, save, setHTML, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ dialogs
 export function stepperRow(r, max, onChange) {
@@ -92,6 +93,12 @@ export function openDiscard() {
 
 // An offer made to you (by a bot, or in a shared game by another player): accept,
 // decline, or answer with different terms.
+const bumpSide = (obj, side, other, r, d) => {
+  obj[side][r] = Math.max(0, obj[side][r] + d);
+  if (obj[side][r]) obj[other][r] = 0; // can't give and ask for the same card
+};
+const fmtMini = (counts, prefix = "") => counts.map((n, r) => (n ? `<span class="rc-mini">${resIcon(r)}<b>${prefix}${n}</b></span>` : "")).join("");
+
 const counter = { on: false, give: [0, 0, 0, 0, 0], get: [0, 0, 0, 0, 0] }; // from your side
 
 export function openBotOffer() {
@@ -105,7 +112,7 @@ export function openBotOffer() {
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
   const kid = !!prefs.minimal;
   const fromName = S.players[po.from].name;
-  const fromInitial = (fromName.trim()[0] || String(po.from + 1)).toUpperCase();
+  const fromInitial = playerInitial(fromName, po.from);
   $("#bo-title").innerHTML = `<span class="bo-avatar" id="bo-avatar" aria-hidden="true">${esc(fromInitial)}</span><span><span id="bo-name"></span> ${kid ? "wants to swap cards!" : "offers a trade"}</span>`;
   $("#bo-name").textContent = fromName;
   $("#bo-avatar").style.setProperty("--pc", pc(po.from));
@@ -155,9 +162,8 @@ export function openBotOffer() {
   $("#bo-counter").onclick = (e) => {
     const pick = e.target.closest("[data-side]");
     if (!pick) return;
-    const side = pick.dataset.side, r = Number(pick.dataset.r), other = side === "give" ? "get" : "give";
-    counter[side][r] = Math.max(0, counter[side][r] + (pick.dataset.d === "-1" ? -1 : 1));
-    if (counter[side][r]) counter[other][r] = 0;
+    const side = pick.dataset.side;
+    bumpSide(counter, side, side === "give" ? "get" : "give", Number(pick.dataset.r), pick.dataset.d === "-1" ? -1 : 1);
     renderCounter();
   };
   renderCounter();
@@ -221,13 +227,12 @@ function renderCounter() {
   counter.give = counter.give.map((n, r) => Math.min(n, S.hand[r]));
   renderPickGrid($("#boc-give"), "give", counter.give, true, false);
   renderPickGrid($("#boc-get"), "get", counter.get, true, false);
-  const fmtMini = (c) => c.map((n, r) => (n ? `<span class="rc-mini">${resIcon(r)}<b>×${n}</b></span>` : "")).join("");
   const same = JSON.stringify(counter.give) === JSON.stringify(po.get) && JSON.stringify(counter.get) === JSON.stringify(po.give);
   const ready = counter.give.some(Boolean) && counter.get.some(Boolean) && !same;
   const deltaHand = counter.get.map((n, r) => n - counter.give[r]);
   const impact = ready ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
   setHTML($("#boc-summary"), ready
-    ? `<div class="boc-preview">${fmtMini(counter.give)} <span class="muted">⇄</span> ${fmtMini(counter.get)}</div>${impact ? `<div class="th-builds">${impact}</div>` : ""}`
+    ? `<div class="boc-preview">${fmtMini(counter.give, "×")} <span class="muted">⇄</span> ${fmtMini(counter.get, "×")}</div>${impact ? `<div class="th-builds">${impact}</div>` : ""}`
     : `<span class="muted">${same ? (kid ? "Tap cards to suggest a different swap" : "Change the cards to make it your offer") : "Pick cards on both sides"}</span>`);
   const sendBtn = $("#boc-send");
   sendBtn.disabled = !ready;
@@ -329,7 +334,6 @@ export function renderTrade() {
     readyBadge.hidden = affordRows.length === 0;
     readyBadge.textContent = `${affordRows.length} ready`;
   }
-  if (dlg) dlg.classList.toggle("bank-ready", affordRows.length > 0);
   const unavailSummary = unavail.length
     ? `<div class="bt-collapsed">${live
       ? (kid ? `<span class="bt-col-lbl">Collect 4 of a kind (or a dock!) to swap with the Bank.</span>` : `<span class="bt-col-lbl">Bank rates</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`)
@@ -367,15 +371,14 @@ export function renderTrade() {
   if (rHead) rHead.hidden = !trade.replies;
   if (trade.replies) {
     let nth = 0;
-    const fmtCardsMini = (c) => c.map((n, r) => (n ? `<span class="rc-mini">${resIcon(r)}<b>${n}</b></span>` : "")).join("");
     setHTML(box, trade.replies.map((r) => {
       const c = r.counter;
       const can2 = c && c.give.every((n, k) => n <= S.hand[k]);
       const pName = S.players[r.p].name;
-      const pInit = (pName.trim()[0] || String(r.p + 1)).toUpperCase();
-      const stateCls = r.ok ? "is-yes" : c ? "is-counter" : r.ok === null ? "is-wait" : "is-no";
+      const pInit = playerInitial(pName, r.p);
+      const stateCls = r.ok ? "is-yes" : c ? "is-counter" : r.ok === null ? "" : "is-no";
       const ans = r.ok === null ? `<span class="ans muted">thinking…</span>`
-        : c ? `<span class="ans counter" title="Their counter-offer">wants ${fmtCardsMini(c.give)} <span class="muted">→</span> ${fmtCardsMini(c.get)}</span>`
+        : c ? `<span class="ans counter" title="Their counter-offer">wants ${fmtMini(c.give)} <span class="muted">→</span> ${fmtMini(c.get)}</span>`
         : `<span class="ans ${r.ok ? "yes" : "no"}">${r.ok ? (kid ? "Yes!" : "Accepts") : (kid ? "No thanks" : "Declines")}</span>`;
       const btn = r.ok ? `<button class="btn primary r-swap" data-q="${r.p}" data-key="${"JKLMNO"[nth++]}" ${live ? "" : "disabled"}>Swap!</button>`
         : c ? `<button class="btn r-take" data-q="${r.p}" data-counter="1" data-key="${"JKLMNO"[nth++]}" ${live && can2 ? "" : "disabled"} title="${can2 ? "Trade on their terms" : "You don't have those cards"}">Take it</button>` : "";
@@ -439,10 +442,8 @@ export async function onTradeClick(e) {
   }
   const pick = e.target.closest("[data-side]");
   if (pick) {
-    const side = pick.dataset.side, r = Number(pick.dataset.r);
-    const other = side === "give" ? "want" : "give";
-    trade[side][r] = Math.max(0, trade[side][r] + (pick.dataset.d === "-1" ? -1 : 1));
-    if (trade[side][r]) trade[other][r] = 0; // can't give and want the same card
+    const side = pick.dataset.side;
+    bumpSide(trade, side, side === "give" ? "want" : "give", Number(pick.dataset.r), pick.dataset.d === "-1" ? -1 : 1);
     trade.replies = null;
     trade.note = "";
     return renderTrade();
@@ -642,7 +643,7 @@ export function showGameOver() {
 }
 
 export function openNewGame(cancellable = true) {
-  if (G.me?.accounts && !G.me.host) return openAccount(); // sign in, or wait for the admin's approval
+  if (!offline.active && G.me?.accounts && !G.me.host) return openAccount(); // sign in, or wait for the admin's approval
   const dlg = $("#dlg-new");
   if (dlg.open) return;
   $("#new-cancel").hidden = !cancellable || !S;
@@ -653,11 +654,21 @@ export function openNewGame(cancellable = true) {
     else if (k === "names") f.dataset.names = JSON.stringify(v);
     else { const radio = f.querySelector(`[name="${k}"][value="${v}"]`); if (radio) radio.checked = true; }
   }
+  const onlineRadio = f.querySelector('[name="mode"][value="online"]');
+  if (onlineRadio) {
+    onlineRadio.disabled = offline.active;
+    onlineRadio.closest("label").title = offline.active
+      ? "Online multiplayer requires a server connection"
+      : "Each player uses their own device";
+    if (offline.active && onlineRadio.checked) {
+      f.querySelector('[name="mode"][value="solo"]').checked = true;
+    }
+  }
   const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   const expRadio = f.querySelector(`[name="experience"][value="${expVal}"]`);
   if (expRadio) expRadio.checked = true;
   // an account plays under its own name (the server holds it to that)
-  const account = G.me?.user?.name;
+  const account = offline.active ? null : G.me?.user?.name;
   if (account) f.elements.name.value = account;
   f.elements.name.readOnly = !!account;
   f.elements.name.tabIndex = account ? -1 : 0; // nothing to type: Tab skips it
@@ -681,9 +692,15 @@ export function syncNewGame(e) {
   // (going between alone and with friends changes the table too much for it to carry over)
   if (changed === "mode" && (f.dataset.mode === "solo") !== solo) delete f.dataset.bots;
   f.dataset.mode = mode;
-  $("#new-intro").textContent = solo ? "You against machine opponents that search several moves ahead and track every card you play."
-    : mode === "hotseat" ? "Friends around one screen. Bots can fill the other seats."
-    : "Friends on their own devices. Bots can fill the other seats.";
+  $("#new-intro").textContent = solo
+    ? (offline.active
+      ? "Playing offline in your browser — games save on this device. Bots search several moves ahead and track every card you play."
+      : "You against machine opponents that search several moves ahead and track every card you play.")
+    : mode === "hotseat"
+      ? (offline.active
+        ? "Friends around one screen (offline on this device). Bots can fill the other seats."
+        : "Friends around one screen. Bots can fill the other seats.")
+      : "Friends on their own devices. Bots can fill the other seats.";
   $("#new-multi").hidden = solo;
   $("#new-seat").hidden = !solo;
   $("#new-name-field").hidden = mode === "hotseat";

@@ -3,30 +3,67 @@
 
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
-import { G, S, api } from "./state.js";
+import { offline, setOfflineMode, wantManualOffline } from "./offline.js";
+import { G, S, api, useOfflineSession } from "./state.js";
 import { $, esc } from "./util.js";
+
+let onPlayOffline = null;
+export function setOfflineHandler(fn) { onPlayOffline = fn; }
+
+const DEFAULT_ME = Object.freeze({ accounts: false, admin: false, host: true, user: null, lan: null });
+const hasInviteParam = () => new URLSearchParams(location.search).has("g");
+
+export function activateOffline(reason) {
+  setOfflineMode(true, reason);
+  useOfflineSession(true);
+  G.me = { ...DEFAULT_ME, offline: true };
+  syncAccountUI();
+  return G.me;
+}
 
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 const bytes = (s) => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 
-// who this browser is: { accounts, admin, host, lan, user: { name, host } | null }. If the
-// server can't be asked, the first time assumes a plain local server; later it throws.
-export async function loadMe() {
-  try { G.me = await api("me"); } catch (e) {
-    if (G.me) throw e;
-    G.me = { accounts: false, admin: false, host: true, user: null, lan: null };
-  }
-  const me = G.me;
+export function syncAccountUI() {
+  const me = G.me || DEFAULT_ME;
   const btn = $("#btn-account");
-  btn.hidden = !me.accounts;
+  btn.hidden = offline.active || !me.accounts;
   btn.querySelector("span").textContent = me.user ? me.user.name : me.admin ? "Admin" : "Sign in";
+  const offBtn = $("#btn-offline");
+  if (offBtn) {
+    offBtn.hidden = !offline.active;
+    offBtn.title = offline.reason === "manual"
+      ? "Playing offline on this device — click to return online"
+      : "No server connection — playing offline on this device (click to reconnect)";
+  }
   // the new game dialog can't be closed before there is a game: the account is reachable from it too
-  $("#new-account").hidden = !me.accounts || !(me.user || me.admin);
+  $("#new-account").hidden = offline.active || !me.accounts || !(me.user || me.admin);
   $("#new-account").textContent = me.admin ? "Accounts…" : "Account…";
   $("#new-account").title = me.user ? `Signed in as ${me.user.name}` : "Approve who may host";
-  // what only a host can use (the server refuses the rest anyway)
-  for (const id of ["#btn-new", "#btn-games", "#over-replay"]) $(id).hidden = !me.host;
-  return me;
+  // what only a host (or offline player) can use (the server refuses the rest anyway)
+  const canHost = offline.active || !!me.host;
+  for (const id of ["#btn-new", "#btn-games", "#over-replay"]) $(id).hidden = !canHost;
+}
+
+// who this browser is: { accounts, admin, host, lan, user: { name, host } | null }.
+// When offline or unreachable on boot, switches cleanly to the local in-browser engine.
+export async function loadMe() {
+  if (!G.me && (navigator.onLine === false || (!hasInviteParam() && wantManualOffline()))) {
+    return activateOffline(navigator.onLine === false ? "network" : "manual");
+  }
+  if (offline.active) {
+    syncAccountUI();
+    return G.me;
+  }
+  try {
+    G.me = await api("me");
+  } catch (e) {
+    if (G.me) throw e;
+    if (!e.status || e.status >= 502) return activateOffline("network");
+    G.me = { ...DEFAULT_ME };
+  }
+  syncAccountUI();
+  return G.me;
 }
 
 async function passkey(fn) {
@@ -75,23 +112,27 @@ async function signOut() {
 // top bar) who you are, with the admin's list of accounts.
 export function openAccount() {
   const me = G.me, dlg = $("#dlg-account"), body = $("#account-body");
-  const invited = new URLSearchParams(location.search).has("g");
+  const invited = hasInviteParam();
   // closable once there is something behind it: a game, or the means to start one
   const closable = me.host || !!S;
   dlg.setAttribute("closedby", closable ? "any" : "none");
   $("#account-close").hidden = !closable;
+  const offlineBlock = `<div class="acct-offline">
+    <p class="muted">Just want to play against bots? Run Hexfield offline right in your browser — saved on this device.</p>
+    <div class="dlg-actions"><button class="btn ghost" id="acct-offline" type="button">Play offline against bots</button></div>
+  </div>`;
   if (!me.user && !me.admin) {
     $("#account-title").textContent = "Sign in to play";
     body.innerHTML = `<p class="muted">${invited ? "You've been invited to a game: sign in to take your seat." : "Accounts here use passkeys: no password, no email."}</p>
       <div class="dlg-actions"><button class="btn primary obvious" id="acct-signin" autofocus>Sign in with a passkey</button></div>
       <form id="acct-signup" class="acct-new"><h3>New here?</h3>
         <label class="field">Your name<input name="name" maxlength="14" autocomplete="nickname" required></label>
-        <div class="dlg-actions"><button class="btn">Create an account</button></div></form>`;
+        <div class="dlg-actions"><button class="btn">Create an account</button></div></form>${invited ? "" : offlineBlock}`;
   } else if (!me.host) {
     $("#account-title").textContent = `Hi, ${me.user.name}`;
     body.innerHTML = `<p>You can play in any game you're invited to: open its invite link.</p>
       <p class="muted">Starting your own games needs the admin's approval. Ask them to let <b>${esc(me.user.name)}</b> host.</p>
-      <div class="dlg-actions"><button class="btn ghost" id="acct-signout">Sign out</button><button class="btn primary obvious" id="acct-check" autofocus>Check again</button></div>`;
+      <div class="dlg-actions"><button class="btn ghost" id="acct-signout">Sign out</button><button class="btn primary obvious" id="acct-check" autofocus>Check again</button></div>${offlineBlock}`;
   } else {
     $("#account-title").textContent = me.admin ? "Accounts" : `Signed in as ${me.user.name}`;
     body.innerHTML = `${me.admin ? `<p class="muted">Anyone can make an account and join the games they're invited to. Tick the ones that may host games of their own.</p><div id="acct-users" class="table-x"><p class="muted">Loading…</p></div>`
@@ -123,6 +164,7 @@ export function wireAccount() {
     if (e.target.id === "acct-signin") signIn();
     else if (e.target.id === "acct-signout") signOut();
     else if (e.target.id === "acct-check") checkAgain();
+    else if (e.target.id === "acct-offline") onPlayOffline?.();
     else if (e.target.dataset.delete && confirm(`Delete ${e.target.dataset.name}'s account and saved games?`)) {
       api("accounts", { id: e.target.dataset.delete, delete: true }).then(loadUsers, (err) => toast("Couldn't delete", err.message, "var(--worst)"));
     }

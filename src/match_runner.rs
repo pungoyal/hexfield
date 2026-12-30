@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use crate::ai::{AIPlayer, Decision, STYLE_NAMES};
@@ -331,17 +332,6 @@ pub fn resolve_proposal(
     resolve_proposal_with(s, agents, proposer, give, get, None, None, None, &mut apply)
 }
 
-/// Alias for `resolve_proposal`.
-pub fn resolve_offer(
-    s: &mut GameState,
-    agents: &mut [Option<AIPlayer>],
-    proposer: usize,
-    give: [i32; 5],
-    get: [i32; 5],
-) -> Result<Option<usize>, IllegalAction> {
-    resolve_proposal(s, agents, proposer, give, get)
-}
-
 /// Options for [`play_headless`].
 #[derive(Debug, Clone)]
 pub struct HeadlessOptions {
@@ -408,7 +398,10 @@ pub fn play_headless(
         agents.push(Some(bot));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     let t0 = Instant::now();
+    #[cfg(target_arch = "wasm32")]
+    let t0 = crate::record::now_unix_f64();
     while s.phase != Phase::Over && s.turn < opts.max_turns {
         let p = s.actor();
         let (decision, why) = agents[p].as_mut().unwrap().decide(&s);
@@ -446,7 +439,11 @@ pub fn play_headless(
             }
         }
     }
-    Ok((s, t0.elapsed().as_secs_f64()))
+    #[cfg(not(target_arch = "wasm32"))]
+    let secs = t0.elapsed().as_secs_f64();
+    #[cfg(target_arch = "wasm32")]
+    let secs = (crate::record::now_unix_f64() - t0).max(0.0);
+    Ok((s, secs))
 }
 
 // ====================================================== selfplay & benchmark

@@ -5,6 +5,7 @@
 //! Replaying it on a fresh [`GameState`] gives back the exact game.
 
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::ser::SerializeMap;
@@ -226,10 +227,22 @@ impl<'de> Deserialize<'de> for Entry {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn now_unix_f64() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    fn hexfield_now_unix() -> f64;
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn now_unix_f64() -> f64 {
+    unsafe { hexfield_now_unix() }
 }
 
 /// A complete, self-contained game record (format 2 or format 3).
@@ -420,6 +433,11 @@ impl Record {
             .collect()
     }
 
+    /// True when the saved metadata records a finished game result.
+    pub fn is_finished(&self) -> bool {
+        self.meta.get("result").is_some_and(|v| !v.is_null())
+    }
+
     /// An independent copy cut after `upto` entries (for "play on from here").
     pub fn copy(&self, upto: Option<usize>) -> Self {
         let n = upto.unwrap_or(self.entries.len()).min(self.entries.len());
@@ -438,6 +456,20 @@ impl Record {
             .filter(|r| r.get("at").and_then(Value::as_u64).unwrap_or(0) < n as u64)
             .cloned()
             .collect();
+        rec
+    }
+
+    /// Branch a new record starting after `upto` entries from `from_gid`.
+    pub fn branch(&self, from_gid: &str, upto: usize) -> Self {
+        let mut rec = self.copy(Some(upto));
+        rec.meta.remove("result");
+        rec.meta.remove("coach");
+        rec.meta.insert(
+            "branched_from".to_string(),
+            Value::String(from_gid.to_string()),
+        );
+        rec.meta
+            .insert("created".to_string(), Value::from(now_unix_f64()));
         rec
     }
 
@@ -724,9 +756,4 @@ impl RawRecordFile {
         rec.reviews = reviews;
         Ok((rec, live))
     }
-}
-
-/// Parse a raw JSON string into a `serde_json::Value` (kept for compatibility).
-pub fn parse_raw_record(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(text)
 }
