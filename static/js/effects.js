@@ -137,8 +137,8 @@ export function flyCard(from, toEl, r, owner, delay) {
   el.style.cssText = `left:${from.x}px;top:${from.y}px;--pc:${pc(owner)}`;
   el.innerHTML = cardArt("card", RES[r]);
   document.body.append(el);
-  // bots: land on the card count, at the left of their panel; you: on the matching hand card
-  const tx = (owner === S.human ? box.left + box.width / 2 : box.left + 34) - from.x;
+  // bots: land on the player's avatar / card count; you: on the matching hand card
+  const tx = (owner === S.human ? box.left + box.width / 2 : box.left + Math.min(26, box.width / 2)) - from.x;
   const ty = box.top + box.height / 2 - from.y;
   const at = (x, y, sc) => `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(${sc})`;
   const done = () => el.remove();
@@ -268,14 +268,27 @@ export function syncCockpit(onChange, animate = false) {
   const stTitle = $(".study-title");
   if (stTitle) stTitle.textContent = docked ? "Table Desk" : "Deep Study";
   if (log) (wide ? left : right)?.append(log);
-  // In desktop Kid Mode, dock the dice tray cleanly inside the left command column (no floating ocean clutter)
-  const dice = $("#dice"), kidDiceSlot = $("#kid-dice-slot"), boardWrap = $(".board-wrap");
-  if (dice && kidDiceSlot && boardWrap) {
-    const dockDice = DESKTOP_MQ.matches
-      && document.body.classList.contains("minimal")
-      && !document.body.classList.contains("replaying");
-    const diceHost = dockDice ? kidDiceSlot : boardWrap;
-    if (dice.parentElement !== diceHost) diceHost.append(dice);
+  // On desktop (>=900px), float #players in the top-center capsule and unify #dice + #status
+  // in the bottom-left Turn Stage; on mobile (<900px), restore stacked bar / players / board order.
+  const desktop = DESKTOP_MQ.matches;
+  const players = $("#players"), topPlayers = $("#top-players-slot");
+  if (players && topPlayers && left) {
+    if (desktop) {
+      if (players.parentElement !== topPlayers) topPlayers.append(players);
+    } else if (players.parentElement !== left) {
+      left.prepend(players);
+    }
+  }
+  const dice = $("#dice"), status = $("#status"), stageTurn = $("#stage-turn-slot");
+  const topbar = $(".topbar"), topActions = $(".top-actions"), boardWrap = $(".board-wrap");
+  if (dice && status && stageTurn && topbar && boardWrap) {
+    if (desktop) {
+      if (dice.parentElement !== stageTurn) stageTurn.append(dice);
+      if (status.parentElement !== stageTurn) stageTurn.append(status);
+    } else {
+      if (dice.parentElement !== boardWrap) boardWrap.append(dice);
+      if (status.parentElement !== topbar) topbar.insertBefore(status, topActions || null);
+    }
   }
   if (slot) {
     for (const id of DESK_IDS) {

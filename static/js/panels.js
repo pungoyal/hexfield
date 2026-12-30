@@ -47,11 +47,13 @@ export function renderPlayers() {
     const perRoll = (inc / 36).toFixed(1);
     const leftTip = pl.left ? `Pieces left: ${pl.left.trail} trails · ${pl.left.village} villages · ${pl.left.town} towns` : "";
     const race = Array.from({ length: 10 }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
+    const initial = (pl.name.trim()[0] || String(p + 1)).toUpperCase();
     const html = `
+      <span class="p-avatar" aria-hidden="true">${esc(initial)}</span>
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
-        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${kid ? "" : awards}
-        <span class="p-fame" title="${pl.fame} of 10 ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : hid}<b>${pl.fame}</b><small>/ 10</small></span>
+        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards ? `<span class="p-awards">${awards}</span>` : ""}
+        <span class="p-fame" title="${pl.fame} of 10 ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : `<span class="p-star full-star" aria-hidden="true">★</span>${hid}`}<b>${pl.fame}</b><small>/ 10</small></span>
       </div>
       <div class="p-race" title="${pl.fame} of 10 fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
@@ -248,23 +250,6 @@ export function renderActions() {
   const label = special ? "Pass" : kid ? "Done" : "End turn";
   if (end.firstChild.nodeValue !== label) end.firstChild.nodeValue = label;
   end.title = special ? "Done building: pass to the next player (E)" : "End your turn (E)";
-  renderKidCosts();
-}
-
-const KID_COST_ROWS = [
-  ["trail", "Trail", "i-trail", ""],
-  ["settle", "Village", "i-settle", "1 ★"],
-  ["town", "Town", "i-town", "2 ★"],
-  ["venture", "Special card", "i-venture", "★"],
-];
-export function renderKidCosts() {
-  const box = $("#kid-costs");
-  if (!box) return;
-  const rows = KID_COST_ROWS.map(([key, name, ic, pts]) => {
-    const pips = COSTS[key].flatMap((n, r) => Array.from({ length: n }, () => resIcon(r, "ri"))).join("");
-    return `<div class="kc-row" data-cost="${key}"><span class="kc-name">${icon(ic)}<span>${name}</span>${pts ? `<em class="kc-pts">${pts}</em>` : ""}</span><span class="kc-icons">${pips}</span></div>`;
-  }).join("");
-  setHTML(box, `<h2>Build costs</h2><div class="kc-list">${rows}</div>`);
 }
 
 // Highlight the cards in your hand that a hovered build will spend (or is missing).
@@ -370,11 +355,11 @@ export function renderDice(animate) {
   const r = S.last_roll;
   const die = (n, red) => `<div class="die ${red ? "red" : ""}">${Array.from({ length: 9 }, (_, i) => `<i class="${(PIP_LAYOUT[n] || []).includes(i) ? "on" : ""}"></i>`).join("")}</div>`;
   if (!r) {
-    if (prefs.minimal && !session.replay && can("roll")) {
+    if (!session.replay && can("roll")) {
       box.classList.remove("stale", "rolling");
       box.classList.add("can-roll");
       box.title = "Tap to roll the dice!";
-      setHTML(box, `<span class="d-who">Your turn</span><span class="d-row">${die(5, false)}${die(2, true)}<span class="d-cta">Tap to roll!</span></span>`);
+      setHTML(box, `<span class="d-who">Your turn</span><span class="d-row">${die(5, false)}${die(2, true)}<span class="d-cta">${prefs.minimal ? "Tap to roll!" : "Roll"}</span></span>`);
       return;
     }
     box.replaceChildren();

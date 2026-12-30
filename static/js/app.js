@@ -480,11 +480,6 @@ export function wireUI() {
     if (bk && e.pointerType === "mouse") highlightResource(bk.dataset.res);
   });
   $("#bank").addEventListener("pointerleave", clearSpotlight);
-  $("#kid-costs")?.addEventListener("pointerover", (e) => {
-    const row = e.target.closest(".kc-row[data-cost]");
-    if (row && e.pointerType === "mouse") previewHandCost(row.dataset.cost);
-  });
-  $("#kid-costs")?.addEventListener("pointerleave", () => previewHandCost(null));
   const buildBar = $(".actions .build");
   const clearBuildPreview = () => { previewHandCost(null); clearSpotlight(); };
   buildBar.addEventListener("pointerover", (e) => {
@@ -536,8 +531,12 @@ export function wireUI() {
   });
   // phones size the board to what the tray leaves (it grows with ventures and warnings)
   new ResizeObserver(() => document.documentElement.style.setProperty("--tray-h", `${$(".tray").offsetHeight}px`)).observe($(".tray"));
-  // phones show the players as a strip of counters: a tap opens the full cards, another closes them
+  // phones & desktop top capsule: a tap opens the full player telemetry cards, another or outside click closes them
   $("#players").addEventListener("click", () => $("#players").classList.toggle("open"));
+  document.addEventListener("pointerdown", (e) => {
+    const pl = $("#players");
+    if (pl?.classList.contains("open") && !e.target.closest("#players")) pl.classList.remove("open");
+  }, { passive: true });
   $("#tb-yes").onclick = () => closeTakeback(true);
   $("#tb-no").onclick = () => closeTakeback(false);
   $("#dlg-takeback").addEventListener("cancel", (e) => e.preventDefault());

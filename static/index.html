@@ -46,6 +46,7 @@
         <div class="brand-sub">settle · trade · build · out-think the machines</div>
       </div>
     </div>
+    <div class="top-players-slot" id="top-players-slot"></div>
     <div class="status" id="status" aria-live="polite"></div>
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
@@ -66,8 +67,6 @@
 
   <aside class="left">
     <section class="players" id="players" aria-label="Players"></section>
-    <div class="kid-dice-slot" id="kid-dice-slot" aria-label="Dice"></div>
-    <section class="card kid-costs" id="kid-costs" aria-label="Build costs"></section>
     <section class="card econ" aria-label="Your income">
       <h2 title="Pips = cards per 36 rolls. Each row: the numbers you collect on, and your trade rate.">Your income <span class="h-sub" id="econ-sum"></span></h2>
       <div id="econ"></div>
@@ -147,13 +146,16 @@
   </aside>
 
   <footer class="tray">
-    <div class="hand-wrap">
-      <div class="tray-cap" id="hand-cap"></div>
-      <div class="hand" id="hand" aria-label="Your resource cards"></div>
-    </div>
-    <div class="venture-wrap">
-      <div class="tray-cap" id="venture-cap"></div>
-      <div class="venturehand" id="venturehand" aria-label="Your ventures"></div>
+    <div class="stage-turn" id="stage-turn-slot" aria-label="Turn and dice"></div>
+    <div class="hand-stage">
+      <div class="hand-wrap">
+        <div class="tray-cap" id="hand-cap"></div>
+        <div class="hand" id="hand" aria-label="Your resource cards"></div>
+      </div>
+      <div class="venture-wrap">
+        <div class="tray-cap" id="venture-cap"></div>
+        <div class="venturehand" id="venturehand" aria-label="Your ventures"></div>
+      </div>
     </div>
     <div class="actions">
       <button class="btn big primary" id="btn-roll" data-key="R" title="Roll the dice (R)"><svg><use href="#i-dice"/></svg><span>Roll</span></button>
