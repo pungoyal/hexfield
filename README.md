@@ -4,11 +4,11 @@ A hex-board settling and trading strategy game for 3–6 players with tough bots
 
 Play online at **[hex.vaari.dev](https://hex.vaari.dev)**, or run it locally in seconds.
 
-* **Strong, varied bots.** Each bot evaluates the board, plans multi-trade turns via beam search, finds exact wins-this-turn, trades with you and with each other, and plays a distinct style.
-* **Built-in coach.** Hints with board highlights, player evaluations, per-decision reviews in fame-equivalents, end-of-game miss reports, and cross-game progress tracking.
+* **Strong, varied bots.** Each bot evaluates the board, plans multi-trade turns via beam search, finds exact wins-this-turn, trades with you and with each other, plays a distinct style, and draws from a rotating 24-name Indian roster.
+* **Built-in coach (optional).** Hints with board highlights, player evaluations, per-decision reviews in fame-equivalents, end-of-game miss reports, and cross-game progress tracking — or switch coaching off completely (`Shift+K`) or jump into **Kid Mode** (`Shift+X`).
 * **Fair dice, fair bots.** Every roll, steal, and venture draw comes from the OS CSPRNG at the moment it happens. Bots and the coach see only public information via per-player card trackers.
-* **Saves, undo, and replays.** Every game saves on every decision. Undo freely solo, resume in terminal or browser, replay move by move, or branch from any position.
-* **Multiplayer & self-hosting.** Pass-and-play on one screen, LAN play, or a self-hosted online server with WebAuthn passkey accounts.
+* **Saves, 2-undo cap, and replays.** Every game saves on every decision. Undo up to **2 decisions per game** (persisted across reloads, rewinding straight to your last real choice while keeping drawn dice fixed), resume in terminal or browser, replay move by move, or branch from any position.
+* **Multiplayer, self-hosting & live update notices.** Pass-and-play on one screen, LAN play, or a self-hosted online server with WebAuthn passkey accounts and non-intrusive live **Update available → Refresh** notices after server deploys.
 
 ## Quick start
 
@@ -37,17 +37,17 @@ hexfield --stats                             # cross-game accuracy and leak brea
 
 ## In the browser
 
-Start locally with `hexfield-web` (or `hexfield-web --port 9000 --no-browser`). Reloading the page or restarting the server resumes your game automatically.
+Start locally with `hexfield-web` (or `hexfield-web --port 9000 --no-browser`). Reloading the page or restarting the server resumes your game automatically, and active tabs detect server updates via `X-Hexfield-Build` and offer a persistent one-click **Refresh** toast without interrupting your turn.
 
-* **Eye-friendly Mediterranean slate-teal atlas.** An SVG hex board paired with 22 locally bundled Retina WebP illustrations (harmonized terrain biomes with soft parchment seams, high-contrast ivory number discs, distinct coral/azure/amber/orchid player pieces with crisp halos, and an engraved sea compass rose) floating on a glare-free slate-teal ocean behind frosted charcoal-slate HUD panels with WCAG AAA contrast and glowing warm-amber build actions.
+* **Zero-chrome "Living Tabletop" Mediterranean slate-teal atlas.** An SVG hex board paired with 22 locally bundled Retina WebP illustrations (harmonized terrain biomes, high-contrast ivory number discs, vibrant coral/azure/amber/orchid/mint/rose pieces with crisp halos, and an engraved compass rose) floats edge-to-edge over a calm slate-teal ocean (`#264b57` → `#0e1d24`) with WCAG AAA contrast and glowing warm-amber build actions.
 * **Adaptive layouts for every screen:**
-  * **Full-bleed desktop canvas (`≥900px`) & Full Screen (`Shift+Z`):** Edge-to-edge slate-teal ocean and cartographic chart behind frosted HUD panels and a fixed-size floating action dock (zero layout shift on mouse/keyboard transitions or turns). The island reframes cleanly when toggling rails, Full Screen, or replays, stays rock-steady during transient trade/offer drawers, and supports smooth opt-in zoom (`+`/`-`/`0`, mouse wheel, double-click) and drag-to-pan when zoomed. Toggle Full Screen (`Shift+Z` or the top-bar button) for an immersive tabletop theater layout.
-  * **Wide monitors (`≥1680px`):** Zero-popup three-column cockpit — **Players**, **Your income**, **Bank**, and live **Game Log** on the left; full-bleed island and centered dock in the middle; collapsible **Table Desk** (**Trade** swapping inline to incoming offers, **Discard**, or **Hoard/Windfall** picks above live **Coach**) on the right.
-  * **Laptops (`900–1679px`):** Full-bleed Pure Table view with island-aware board-visible side drawers for Trade and offers, and a collapsible **Coach** / **Log** study rail (opens on demand, `H`, or replay) with a position balance bar on the board edge.
-  * **Phones (`<900px`):** Fits one screen with safe-area padding — compact status bar, collapsible player strip, full-width board with dock-clear dice pill, hand counters, builds, and one primary action button; Coach, income, bank, and log sit just below.
-  * **Kid Mode (`Shift+X`) & Coach toggle (`Shift+K`):** Switch coaching off completely (`Shift+K` — disabling background reviews, hints, eval bar, spot rankings, trade recommendations, card-tracker estimates, and bot-offer advice), or jump into **Kid Mode** from the **★ Kid Mode** preset in **Set the Table**, the top bar, or `Shift+X`: sunlit board with uniform glowing build spots and zero hints, star-based progress to 10, manual dice rolling (tap **Roll dice!** or the dice themselves), plain jargon-free prompts, simplified swap dialogs, confetti celebrations, and clear mobile build labels.
-* **Information where you decide.** Left panel tracks 5-chip player telemetry, pips per resource, numbers collected, bandit blocks, and trade rates. Hovering hand cards, income rows/numbers, bank icons, player cards, or build buttons cross-highlights the board and hand costs in real time; the status bar and Trade desk offer 1-click build-unlock bank trades and quick-fill offer templates; the dice tray shows inline roll payouts; **While you waited** summarizes opponent turns; and procedural Web Audio tabletop Foley cues (with top-bar mute and bot-speed controls) bring every roll and build to life. Playable ventures rise in gold with hover/focus/long-press close-ups.
-* **Keyboard-first & accessible.** `R` roll, `1/2/3` trail/village/town, `D` venture, `T` focus/open Trade, `E` end turn, `H` hint, `U` undo everywhere, `Shift+X` Kid Mode, `Shift+K` coach on/off, `Shift+Z` full screen, `+`/`-`/`0` zoom, `Shift+M` mute bot offers, `Shift+C` colour-blind **Marks** (safe palette + seat numbers on pieces), `?` help. During spot placement, **Space** reveals ranked spot codes (`A` is best, then home-row letters); **Space** again executes the green-ringed obvious move. Every legal board spot is a focusable button, and animations respect `prefers-reduced-motion`.
+  * **Desktop (`≥900px`) & Full Screen (`Shift+Z`):** No full-width navbar and no boxed footer bar — just floating corner top capsules (brand pill + utility capsule), leaving the center top open so the hex island rises to maximum vertical height. Sculpted smoked-glass **Player Medallions** (circular seat-colored initial avatars with glowing active rings, star scores, progress bars, and card counts) float cleanly on the left; a **3-zone floating bottom command stage** anchors the **Tactile Dice & Turn Stage** (bottom-left), **Elevated Physical Card Hand** where held cards rise above recessed `0` cards and playable golden Special Cards tilt beside them (bottom-center), and **Craft & Action Capsule** (bottom-right). Supports opt-in zoom (`+`/`-`/`0`, wheel, double-click) and drag-to-pan when zoomed.
+  * **Wide monitors (`≥1680px`):** Three-column Living Tabletop — floating **Players**, **Your income**, 2×3 **Bank**, and live **Game Log** on the left; full-height island and 3-zone bottom stage in the center; collapsible **Table Desk** (**Trade Stage** swapping inline to incoming offers, **Discard**, or **Hoard/Windfall** picks above live **Coach**) on the right.
+  * **Phones (`<900px`):** Fits one screen with safe-area padding — compact status pill, sleek circular seat-dot player strip with golden `★` scores, full-width board with dock-clear top-left dice pill, vivid resource-tinted card tiles, 5 labeled Craft/Trade tiles with color-coded cost pips, one full-width terracotta CTA, and toasts placed cleanly above the bottom tray (never covering Undo).
+  * **Kid Mode (`Shift+X`) & Coach Off (`Shift+K`):** Switch coaching off completely (`Shift+K` — zero board pip numbers, heat shading, bandit chips, hover math, trade recommendations, or background reviews), or launch **Kid Mode** from **Set the Table**, the top capsule, or `Shift+X`: maximum-height island alongside only the floating left star player medallions, zero hints, manual dice rolling, joyful confetti celebrations, and plain jargon-free prompts.
+* **Visual Trade & Swap Stage (`T`).** Both outgoing trades and incoming bot/player offers use a tactile smoked-glass **Exchange Stage**: live side-by-side **You give ⇄ You want** card wells with tap-to-remove chips and instant `+ Unlocks …` build-impact pills, persistent flicker-free 5-card resource-tinted selector strips, circular player-avatar **Table Responses** (one-click **Swap!** or brass counter-offer **Take it**), golden 1-click **Bank & Docks** pill bars, and segmented **Players / Bank & Docks** tabs on phones.
+* **Information where you decide.** Hovering hand cards, income rows/numbers, bank icons, player medallions, or build buttons cross-highlights the board and previews hand costs in real time; **While you waited** summarizes opponent turns (Full Mode); and procedural Web Audio tabletop Foley cues (with mute and bot-speed toggles) bring every roll and build to life.
+* **Keyboard-first & accessible.** `R` roll, `1/2/3` trail/village/town, `D` venture, `T` Trade, `E` end turn, `H` hint, `U` undo everywhere (up to 2 per game), `Shift+X` Kid Mode, `Shift+K` coach on/off, `Shift+Z` full screen, `+`/`-`/`0` zoom, `Shift+M` mute bot offers, `Shift+C` colour-blind **Marks** (safe palette + seat numbers on pieces), `?` help. During spot placement, **Space** reveals spot codes (ranked when Coach is on, reading order when Coach is off); **Space** again executes the obvious move. Every legal board spot is a focusable button, and animations respect `prefers-reduced-motion`.
 
 ## In the terminal
 
@@ -67,7 +67,7 @@ Best at **132 columns × 40 rows** (narrower terminals stack the side panel belo
 | `e` | End turn (or pass in special building phase) |
 | `h` / `eval` | Engine's top 5 lines with reasons / evaluation & pips for every seat |
 | `review [on\|off]`, `reason [on\|off]` | Toggle post-move reviews / bot reasoning |
-| `undo` | Take back your last decision at any prompt (drawn dice/cards stay fixed) |
+| `undo` | Take back your last decision at any prompt (max 2 per game; dice stay fixed) |
 | `b`, `ids`, `log 30`, `stats`, `cost`, `help`, `q` | Board, IDs, log, progress stats, costs, help, quit |
 
 At the bandit prompt, hexes use fixed letters (`F` or `F vera`) that never clash with commands; at discard prompts, card names come first (`c t t`).
@@ -125,7 +125,7 @@ docker compose up -d --wait    # open http://localhost:8765/#host=<key>
 
 The server speaks plain HTTP; terminate TLS in a reverse proxy (Caddy: `reverse_proxy 127.0.0.1:8765`; nginx: `proxy_pass` with `Host`, `X-Forwarded-For`, and ≥60 s read timeout for long-polling). Pass `--behind-proxy` only when every peer reaching the container is your trusted proxy.
 
-Built-in hardening: host-header allowlist, cross-site `POST` rejection, strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, per-IP/IPv6 `/64` rate limits (HTTP 429), 200 concurrent request cap, 30 s idle timeout, `GET /healthz` returning `{"ok", "version", "build"}`, and graceful `SIGTERM` shutdown.
+Built-in hardening: host-header allowlist, cross-site `POST` rejection, strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, per-IP/IPv6 `/64` rate limits (HTTP 429), 200 concurrent request cap, 30 s idle timeout, `X-Hexfield-Build` response header + `GET /healthz` returning `{"ok", "version", "build"}` for live client update notices, and graceful `SIGTERM` shutdown.
 
 ### Deploying hex.vaari.dev
 
@@ -227,7 +227,7 @@ git config core.hooksPath .githooks
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test                                       # Rust unit, integration, and golden parity suite
-node --test tests/js/logic.test.mjs              # JS logic & asset manifest tests
+node --test tests/js/*.test.mjs                  # JS logic & asset manifest tests
 node --check static/js/*.js                      # JS syntax check
 
 # Headless Chrome/Chromium E2E against hexfield-web

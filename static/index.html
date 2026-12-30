@@ -46,13 +46,12 @@
         <div class="brand-sub">settle · trade · build · out-think the machines</div>
       </div>
     </div>
-    <div class="top-players-slot" id="top-players-slot"></div>
     <div class="status" id="status" aria-live="polite"></div>
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
       <button class="btn ghost icon-only" id="btn-sound" aria-pressed="true" aria-label="Mute tabletop sound effects" title="Mute tabletop sound effects"><svg><use href="#i-sound-on"/></svg></button>
       <button class="btn ghost speed-pill" id="btn-speed" title="Bot speed (click or Shift+F to cycle)"><svg><use href="#i-bolt"/></svg><span id="speed-label">Normal</span></button>
-      <button class="btn ghost" id="btn-undo" data-key="U" title="Undo your last decision (U)"><svg><use href="#i-undo"/></svg><span>Undo</span></button>
+      <button class="btn ghost" id="btn-undo" data-key="U" title="Undo your last decision (U)"><svg><use href="#i-undo"/></svg><span>Undo</span><em class="undo-left" id="undo-left" aria-hidden="true"></em></button>
       <button class="btn ghost" id="btn-stats" data-key="⇧S" title="Dice statistics (Shift+S)"><svg><use href="#i-dice"/></svg><span>Dice</span></button>
       <button class="btn ghost study-toggle" id="btn-study" aria-pressed="false" title="Open or close Deep Study coach rail"><svg><use href="#i-coach"/></svg><span id="study-label">Coach</span></button>
       <button class="btn ghost log-toggle" id="btn-log" aria-pressed="false" title="Open or close game log and table settings"><svg><use href="#i-log"/></svg><span>Log</span></button>
@@ -290,42 +289,66 @@
 </dialog>
 
 <dialog id="dlg-trade" class="trade" aria-labelledby="trade-title" closedby="any">
-  <div class="dlg-head">
-    <h2 id="trade-title">Trade <span class="trade-count" id="trade-count"></span></h2>
+  <div class="dlg-head trade-head">
+    <div class="trade-title-wrap">
+      <h2 id="trade-title">Trade</h2>
+      <span class="trade-count" id="trade-count"></span>
+    </div>
     <button class="btn ghost dlg-undo" data-key="U" title="Undo your last decision"><svg><use href="#i-undo"/></svg>Undo</button>
     <form method="dialog"><button class="btn ghost icon-only" aria-label="Close" data-key="Esc">✕</button></form>
   </div>
+  <div class="trade-tabs" id="trade-tabs" role="tablist" aria-label="Trade mode">
+    <button class="trade-tab" type="button" role="tab" data-trade-tab="players" aria-selected="true">Players</button>
+    <button class="trade-tab" type="button" role="tab" data-trade-tab="bank" aria-selected="false">Bank &amp; Docks <span class="tab-badge" id="bank-ready-badge" hidden></span></button>
+  </div>
   <div class="trade-cols">
     <div class="quick-unlock" id="quick-unlock" hidden></div>
-    <section class="trade-col" aria-labelledby="bank-h">
-      <h3 id="bank-h">Bank &amp; docks <span class="muted">· one click per trade</span></h3>
-      <div class="bank-trade" id="bank-trade"></div>
-    </section>
-    <section class="trade-col" aria-labelledby="offer-h">
-      <div class="offer-head">
-        <h3 id="offer-h">Offer to players</h3>
+    <section class="trade-col trade-players-col" aria-labelledby="offer-h">
+      <h3 id="offer-h" class="sr-only">Offer to players</h3>
+      <div class="trade-stage" id="trade-stage">
+        <div class="ts-wells">
+          <div class="ts-well ts-give">
+            <span class="ts-lbl">You give</span>
+            <div class="ts-cards" id="stage-give"></div>
+          </div>
+          <div class="ts-swap" id="ts-swap" aria-hidden="true">⇄</div>
+          <div class="ts-well ts-want">
+            <span class="ts-lbl">You want</span>
+            <div class="ts-cards" id="stage-want"></div>
+          </div>
+        </div>
+        <div class="offer-bar">
+          <div class="offer-summary" id="offer-summary"></div>
+          <button class="btn ghost" id="offer-clear" data-key="⌫">Clear</button>
+          <button class="btn primary" id="offer-send" data-key="↵" disabled>Ask table</button>
+        </div>
+      </div>
+      <div class="pick-row-head">
+        <span class="pick-label" id="give-label">Tap to give</span>
+        <span class="pick-hint muted" id="give-hint">your hand</span>
+      </div>
+      <div class="picks" id="offer-give"></div>
+      <div class="pick-row-head">
+        <span class="pick-label" id="want-label">Tap what you want</span>
         <div class="offer-presets" id="offer-presets"></div>
       </div>
-      <div class="pick-label">You give</div>
-      <div class="picks" id="offer-give"></div>
-      <div class="pick-label">You want</div>
       <div class="picks" id="offer-get"></div>
-      <div class="offer-bar">
-        <div class="offer-summary" id="offer-summary"></div>
-        <button class="btn ghost" id="offer-clear" data-key="⌫">Clear</button>
-        <button class="btn primary" id="offer-send" data-key="↵" disabled>Offer</button>
-      </div>
+      <div class="replies-head" id="replies-head">Table responses</div>
       <div class="replies" id="offer-replies" aria-live="polite"></div>
+    </section>
+    <section class="trade-col trade-bank-col" aria-labelledby="bank-h">
+      <h3 id="bank-h">Bank &amp; docks <span class="muted">· instant 1-click swap</span></h3>
+      <div class="bank-trade" id="bank-trade"></div>
     </section>
   </div>
 </dialog>
 
 <dialog id="dlg-botoffer" class="botoffer" aria-labelledby="bo-title" closedby="none">
-  <h2 id="bo-title"><span class="dot" id="bo-dot"></span><span><span id="bo-name"></span> offers a trade</span></h2>
+  <h2 id="bo-title"><span class="bo-avatar" id="bo-avatar" aria-hidden="true"></span><span><span id="bo-name"></span> offers a trade</span></h2>
   <div class="bo-cards">
-    <section class="bo-side"><h3>You get</h3><div class="mini-cards" id="bo-get"></div></section>
+    <section class="bo-side bo-side-get"><h3>You get</h3><div class="mini-cards" id="bo-get"></div></section>
     <div class="bo-arrow" aria-hidden="true">⇄</div>
-    <section class="bo-side"><h3>You give</h3><div class="mini-cards" id="bo-give"></div></section>
+    <section class="bo-side bo-side-give"><h3>You give</h3><div class="mini-cards" id="bo-give"></div></section>
   </div>
   <div class="trade-hand" id="bo-hand"></div>
   <p class="bo-coach" id="bo-hint" aria-live="polite"></p>
