@@ -3720,3 +3720,25 @@ async fn idle_timeout_stream_separates_read_and_write_timeouts() {
         t0.elapsed()
     );
 }
+
+#[tokio::test]
+async fn server_emits_build_header_and_healthz_build_when_configured() {
+    let srv = TestServer::start(ServerConfig {
+        build: Some("abc1234deadbeef".to_string()),
+        ..Default::default()
+    })
+    .await;
+
+    for path in ["/healthz", "/api/me", "/"] {
+        let r = send_http(srv.port, "GET", path.to_string(), vec![], vec![]).await;
+        assert_eq!(r.status, 200, "path {path}");
+        assert_eq!(
+            r.header("x-hexfield-build"),
+            Some("abc1234deadbeef"),
+            "missing x-hexfield-build header on {path}"
+        );
+        if path == "/healthz" {
+            assert_eq!(r.json()["build"], "abc1234deadbeef");
+        }
+    }
+}

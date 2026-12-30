@@ -188,6 +188,7 @@ pub struct ServerConfig {
     pub verbose: bool,
     pub home_dir: PathBuf,
     pub static_dir: Option<PathBuf>,
+    pub build: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -202,6 +203,7 @@ impl Default for ServerConfig {
             verbose: false,
             home_dir: store::home(),
             static_dir: None,
+            build: None,
         }
     }
 }
@@ -250,6 +252,7 @@ pub struct App {
     pub home_dir: PathBuf,
     pub static_dir: PathBuf,
     static_root: Option<PathBuf>,
+    pub build: Option<String>,
     pub verbose: bool,
     pub lan: RwLock<Option<String>>,
     pub host_key_hash: RwLock<Option<String>>,
@@ -296,12 +299,18 @@ impl App {
 
         let static_dir = config.static_dir.unwrap_or_else(discover_static_dir);
         let static_root = std::fs::canonicalize(&static_dir).ok();
+        let build = config
+            .build
+            .or_else(|| std::env::var("HEXFIELD_BUILD").ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         Ok(Self {
             persist: config.persist,
             home_dir: config.home_dir,
             static_dir,
             static_root,
+            build,
             verbose: config.verbose,
             lan: RwLock::new(config.lan),
             host_key_hash: RwLock::new(host_key_hash),
@@ -1622,14 +1631,13 @@ async fn read_json_body(headers: &HeaderMap, body: Body, limit: usize) -> Result
 // ------------------------------------------------------------------ Route handlers
 
 fn handle_healthz(ctx: &ReqCtx) -> Response {
-    let build = std::env::var("HEXFIELD_BUILD").ok();
     send_json(
         &ctx.method,
         StatusCode::OK,
         &json!({
             "ok": true,
             "version": VERSION,
-            "build": build,
+            "build": ctx.app.build.as_deref(),
         }),
         &[],
     )
@@ -2663,11 +2671,12 @@ async fn handle_request(
     };
 
     let verbose = app.verbose;
+    let build_hdr = app.build.clone();
     let ctx = ReqCtx::new(app, method.clone(), peer.ip(), headers);
     let remote_for_log = ctx.remote.clone();
     let method_for_log = ctx.method.clone();
 
-    let resp = match method {
+    let mut resp = match method {
         Method::GET | Method::HEAD | Method::POST => {
             if let Some(blocked) = check_guard(&ctx) {
                 blocked
@@ -2682,6 +2691,13 @@ async fn handle_request(
             &[("allow".to_string(), "GET, HEAD, POST".to_string())],
         ),
     };
+
+    if let Some(ref b) = build_hdr
+        && let Ok(val) = HeaderValue::from_str(b)
+    {
+        resp.headers_mut()
+            .insert(HeaderName::from_static("x-hexfield-build"), val);
+    }
 
     if verbose {
         let path_and_query = uri.path_and_query().map_or(uri.path(), |pq| pq.as_str());

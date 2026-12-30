@@ -1165,6 +1165,8 @@ body.curtained .app { visibility: hidden; }
 .toast .t-title { font-weight: 700; }
 .toast .t-sub { color: var(--muted); font-size: 12px; margin-top: 2px; white-space: pre-line; }
 .toast .t-x { background: none; border: 0; color: var(--faint); cursor: pointer; padding: 0 2px; font-size: 14px; }
+.toast .t-act { flex: none; align-self: center; padding: 5px 11px; font-size: 12.5px; border-radius: 7px; }
+.toast.toast-update { align-items: center; background: var(--glass-strong); border-color: rgb(67 197 171 / .45); border-left-color: var(--coach); }
 .toast.out { animation: toastout .22s ease-in forwards; }
 @keyframes toastin { from { opacity: 0; translate: 0 -10px; scale: .97; } }
 @keyframes toastout { to { opacity: 0; translate: 0 -8px; } }
@@ -1516,7 +1518,7 @@ body.marks .piece .seat-mark { display: block; }
   .status { order: 3; flex-basis: 100%; }
   .pill { white-space: normal; text-align: left; line-height: 1.35; border-radius: 12px; }
   .toasts { inset: auto auto calc(var(--tray-h, 152px) + 12px) 50%; translate: -50% 0; }
-  .toast:nth-child(n+2) { display: none; }
+  .toast:not(.toast-update):nth-child(n+2) { display: none; }
 }
 @media (min-width: 700px) and (max-width: 899px) {
   .tray { grid-template-columns: auto minmax(0, 1fr); }
@@ -1569,6 +1571,9 @@ body.marks .piece .seat-mark { display: block; }
   .toast .t-body { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; }
   .toast .t-title { font-size: 12.5px; flex: none; }
   .toast .t-sub { font-size: 12.5px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast.toast-update .t-body { flex-direction: column; gap: 1px; white-space: normal; }
+  .toast.toast-update .t-sub { font-size: 11.5px; }
+  .toast .t-act { padding: 5px 10px; font-size: 12px; }
 
   #players { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; cursor: pointer; }
   #players:not(.open) .player { padding: 5px 7px 5px 10px; border-radius: 9px; min-width: 0; }

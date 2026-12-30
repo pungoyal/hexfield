@@ -341,6 +341,26 @@ try {
   await phone.waitFor(`document.querySelectorAll("#board .v-target").length > 0`, 8000, "setup spots on phone");
   check(await phone.eval(`document.querySelectorAll("#board .v-pips, #board .rb-chip, #board .v-target circle.ring.scored").length === 0`), "phone No Coach setup showed pip hints");
   if (SHOTS) await phone.screenshot(`${SHOTS}/phone-nocoach-setup.png`);
+  // Server update notification: when the server's build ID changes, show a single persistent Refresh toast
+  // cleanly below the top bar so active players can refresh at their own pace without losing their game.
+  step = "server update notice";
+  const upd = await phone.eval(`(async () => {
+    const { noteServerBuild } = await import("/js/state.js");
+    noteServerBuild("build-old");
+    noteServerBuild("build-new");
+    noteServerBuild("build-new");
+    const items = [...document.querySelectorAll("#toasts .toast-update")];
+    const b = document.querySelector("#btn-undo").getBoundingClientRect();
+    const t = items[0]?.getBoundingClientRect();
+    return {
+      count: items.length,
+      hasRefresh: !!items[0]?.querySelector(".t-act")?.textContent?.includes("Refresh"),
+      belowUndo: !!t && t.top >= b.bottom,
+    };
+  })()`);
+  check(upd.count === 1 && upd.hasRefresh && upd.belowUndo, `server update notice failed (${JSON.stringify(upd)})`);
+  await phone.eval(`document.querySelector("#toasts .toast-update .t-x").click()`);
+  await phone.waitFor(`document.querySelectorAll("#toasts .toast-update").length === 0`, 4000, "update notice dismissed");
   check(phone.errors.length === 0, "phone page errors: " + phone.errors.join(" | "));
 
   console.log("ok: solo, hint, reload, saved games, replay, pass and play, take-backs, online, no bot offers, six players, phone");

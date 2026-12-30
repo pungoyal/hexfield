@@ -49,6 +49,21 @@ export function setSession(gid, tokens, seat) {
 export const localSeats = () => Object.keys(session.tokens).map(Number);
 export const els = {};        // svg element caches
 
+// ------------------------------------------------------------------ server build tracking
+let seenBuild = null;
+let notifiedBuild = null;
+let updateHandler = null;
+export function setUpdateHandler(fn) { updateHandler = fn; }
+export function noteServerBuild(raw) {
+  const b = typeof raw === "string" ? raw.trim() : "";
+  if (!b) return false;
+  if (!seenBuild) { seenBuild = b; return false; }
+  if (b === seenBuild || b === notifiedBuild) return false;
+  notifiedBuild = b;
+  updateHandler?.(b);
+  return true;
+}
+
 // ------------------------------------------------------------------ api
 export async function api(route, body, query = {}) {
   const q = new URLSearchParams(route === "new" ? {} : { since: G.evCount });
@@ -61,6 +76,7 @@ export async function api(route, body, query = {}) {
   const res = await fetch(`/api/${route}?${q}`, body === undefined ? { headers } : {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
+  noteServerBuild(res.headers.get("x-hexfield-build"));
   const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
