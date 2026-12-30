@@ -1044,7 +1044,8 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
 }
 .pick-add .have {
   position: absolute; top: 4px; right: 4px; z-index: 2;
-  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center;
+  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 1px;
   font: 800 11px/1 var(--mono); color: #131c20; background: #f6f2e8; border: 1.5px solid #132128;
   box-shadow: 0 1px 4px rgb(3 10 14 / .36);
 }
@@ -1067,7 +1068,7 @@ fieldset.seg label { flex: 1 1 auto; text-align: center; justify-content: center
 
 /* Live Table Responses with Matching Circular Player Avatars */
 .replies-head { font: 800 10.5px/1 var(--font); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 2px 0 6px; }
-.replies { display: flex; flex-direction: column; gap: 6px; max-height: 170px; overflow: auto; }
+.replies { display: flex; flex-direction: column; gap: 6px; }
 .reply {
   display: flex; align-items: center; gap: 9px; padding: 7px 10px;
   border-radius: 13px; background: rgb(255 255 255 / .035); border: 1px solid var(--line);
@@ -1818,7 +1819,7 @@ body.marks .piece .seat-mark { display: block; }
   body:is(.cockpit-collapsed, .minimal):not(.replaying) #btn-answer:not([hidden]) { display: inline-flex !important; }
   body.coach-off:not(.minimal):not(.replaying) .desk-slot { max-height: 100%; }
 
-  .desk-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; }
+  .desk-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 76%; }
   body:is(.replaying, .in-lobby) .desk-slot, .desk-slot:not(:has(dialog[open])) { display: none; }
   .desk-slot dialog { transition: none; translate: none; }
   .desk-slot dialog[open] {
@@ -1843,9 +1844,8 @@ body.marks .piece .seat-mark { display: block; }
   .desk-slot .ts-well { min-height: 54px; padding: 6px 7px; }
   .desk-slot .pick-add { height: 66px; }
   .desk-slot .picks { margin-bottom: 7px; gap: 5px; }
-  .desk-slot .replies { max-height: 120px; }
 
-  .right .coach { flex: 1 1 0; max-height: none; min-height: 180px; }
+  .right .coach { flex: 1 1 0; max-height: none; min-height: 160px; }
   .right .coach:has(.coach-out:not(:empty)) { max-height: none; }
 }
 @media (min-width: 1881px) {
