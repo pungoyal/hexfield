@@ -11,7 +11,7 @@ import {
   applyPreset, clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
   renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
 } from "./dialogs.js";
-import { effects, handGains, isWideCockpit, isWideMonitor, modal, passivateTrade, recapTurn, setCockpitCollapsed, syncCockpit, toast, wireCockpit } from "./effects.js";
+import { effects, handGains, isWideCockpit, isWideMonitor, modal, notifyUpdate, passivateTrade, recapTurn, setCockpitCollapsed, syncCockpit, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
 import { decorateKeys, onKey, renderKeys } from "./keys.js";
 import {
@@ -19,7 +19,7 @@ import {
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
 import { playSound, unlockAudio } from "./sound.js";
-import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, prefs, session, setB, setS, setSession } from "./state.js";
+import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, noteServerBuild, prefs, session, setB, setS, setSession, setUpdateHandler } from "./state.js";
 import { BUILD_NAMES, human } from "./text.js";
 import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, sleep } from "./util.js";
 
@@ -70,8 +70,35 @@ async function hostLogin() {
   }
 }
 
+let updateTimer = null;
+let lastHealthCheck = 0;
+async function checkForUpdate() {
+  if (document.hidden) return;
+  const now = Date.now();
+  if (now - lastHealthCheck < 15000) return;
+  lastHealthCheck = now;
+  try {
+    const res = await fetch("/healthz", { cache: "no-store" });
+    if (!res.ok) return;
+    const hdr = res.headers.get("x-hexfield-build");
+    if (hdr) { noteServerBuild(hdr); return; }
+    const data = await res.json().catch(() => null);
+    if (data?.build) noteServerBuild(data.build);
+  } catch { /* offline or restarting: next check retries */ }
+}
+function startUpdateWatch() {
+  setUpdateHandler(() => {
+    notifyUpdate();
+    if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+  });
+  checkForUpdate();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+  updateTimer = setInterval(checkForUpdate, 60000);
+}
+
 export async function boot() {
   wireUI();
+  startUpdateWatch();
   await hostLogin();
   addEventListener("hashchange", async () => { if (await hostLogin()) location.reload(); });
   const me = await loadMe();
@@ -113,7 +140,7 @@ export function enter(st) {
   $("#log").replaceChildren();
   G.logStick = true;
   $("#coach-out").replaceChildren();
-  $("#toasts").replaceChildren(); // verdicts and news of the game you just left
+  for (const el of $$("#toasts .toast:not(.toast-update)")) el.remove(); // verdicts and news of the game you just left
   for (const f of $$(".fly")) f.remove();
   $("#players").classList.remove("open");
   $("#recap").classList.remove("show");

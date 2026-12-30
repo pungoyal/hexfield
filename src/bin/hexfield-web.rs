@@ -265,6 +265,7 @@ async fn main() -> ExitCode {
         verbose: args.verbose,
         home_dir: home_dir.clone(),
         static_dir: None,
+        build: None,
     };
 
     let app = match App::new(config) {

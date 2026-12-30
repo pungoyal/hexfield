@@ -439,8 +439,34 @@ export function toast(title, sub = "", color = "var(--accent)", ms = 4200, onCli
     t.onclick = () => { onClick(); kill(); };
   }
   box.prepend(t);
-  while (box.children.length > 3) box.lastChild.remove();
+  while (box.children.length > 3) {
+    const victim = [...box.children].reverse().find((el) => !el.classList.contains("toast-update"));
+    if (victim) victim.remove(); else break;
+  }
   if (!box.matches(":popover-open") || openModal()) raiseToasts(color === "var(--worst)", true); // problems are shown wherever you are
   else placeToasts();
   setTimeout(kill, ms);
+}
+
+// Persistent, non-intrusive server update notice with one-click Refresh (never auto-reloads mid-game)
+export function notifyUpdate() {
+  const box = $("#toasts");
+  if (!box || box.querySelector(".toast-update")) return;
+  const t = document.createElement("div");
+  t.className = "toast toast-update";
+  t.style.setProperty("--tc", "var(--coach)");
+  t.innerHTML = `<div class="t-body"><div class="t-title">Update available</div><div class="t-sub">A newer version of Hexfield is live. Your game is saved.</div></div><button class="btn primary t-act" type="button">Refresh</button><button class="t-x" aria-label="Dismiss">✕</button>`;
+  const kill = () => {
+    t.classList.add("out");
+    setTimeout(() => {
+      t.remove();
+      if (!box.children.length) {
+        try { if (box.matches(":popover-open")) box.hidePopover(); } catch { /* unsupported */ }
+      }
+    }, 250);
+  };
+  t.querySelector(".t-act").onclick = () => location.reload();
+  t.querySelector(".t-x").onclick = (e) => { e.stopPropagation(); kill(); };
+  box.prepend(t);
+  raiseToasts(true, true);
 }
