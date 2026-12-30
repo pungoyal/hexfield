@@ -19,7 +19,6 @@ use crate::rng::Seed;
 
 pub const FORMAT_VERSION: u32 = 3;
 pub const READABLE_VERSIONS: [u32; 2] = [2, 3];
-pub const MAX_UNDOS_PER_GAME: u32 = 2;
 
 /// Error returned when parsing or validating a game record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,23 +297,6 @@ impl Record {
             .enumerate()
             .filter_map(|(i, s)| s.is_human().then_some(i))
             .collect()
-    }
-
-    pub fn undos_used(&self) -> u32 {
-        self.meta
-            .get("undos")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            .min(u64::from(u32::MAX)) as u32
-    }
-
-    pub fn undos_left(&self) -> u32 {
-        MAX_UNDOS_PER_GAME.saturating_sub(self.undos_used())
-    }
-
-    pub fn record_undo(&mut self) {
-        let next = self.undos_used().saturating_add(1);
-        self.meta.insert("undos".to_string(), Value::from(next));
     }
 
     /// Build a fresh initial `GameState` sharing this record's `SharedLuck` (if format 3).

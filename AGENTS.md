@@ -15,7 +15,7 @@ For `static/` changes, also run `node tools/e2e.mjs` against a running `hexfield
 
 ## Code & Storage Invariants
 
-- **Save and seed compatibility:** Saved games (v2/v3 in `src/record.rs`) and CPython-compatible MT19937 board generation (`src/rng.rs`) must replay identically. Put new game rules behind off-by-default options, and store additive metadata (such as per-game `undos` count for `MAX_UNDOS_PER_GAME = 2`) in `Record.meta`.
+- **Save and seed compatibility:** Saved games (v2/v3 in `src/record.rs`) and CPython-compatible MT19937 board generation (`src/rng.rs`) must replay identically. Put new game rules behind off-by-default options, and store additive metadata in `Record.meta`.
 - **Browser UI invariants:** Keep zero unsolicited hints whenever Coach is off (`No Coach` / `Kid Mode`), keep the 5-card trade picker DOM & WebP `<img>` elements persistent in `renderPickGrid` (no mobile flicker), keep mobile toasts above `.tray` (never covering `#btn-undo`), and emit `X-Hexfield-Build` when `HEXFIELD_BUILD` is set for live client update notifications.
 - **Storage rollbacks:** Live deploys overlap old/new containers and rollbacks run the old image on new data. Make `accounts.db` and save-format changes backward-compatible across releases: stop reading in one release, remove in a later one.
 - **Bot strength:** Bot-strength changes require `cargo run --release --bin selfplay -- ...` showing 95% CI > 50%.

@@ -128,12 +128,6 @@ body.replaying :is(#btn-study-close, #btn-study, #btn-log) { display: none; }
 .top-actions .speed-pill:hover { background: var(--panel-2); border-color: var(--line-2); }
 .top-actions .speed-pill svg { width: 14px; height: 14px; color: var(--brass); }
 #btn-sound[aria-pressed="false"] { opacity: .55; }
-.undo-left {
-  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px;
-  border-radius: 999px; font: 800 10.5px/1 var(--mono); font-style: normal;
-  background: rgb(255 255 255 / .12); color: var(--text); border: 1px solid var(--line-2);
-}
-.undo-left.out { background: var(--danger-soft); color: var(--worst); border-color: rgb(245 120 128 / .4); }
 #btn-fullscreen[aria-pressed="true"] { background: var(--coach); color: var(--accent-ink); border-color: var(--coach); }
 #btn-fullscreen[aria-pressed="true"]:hover { background: var(--coach-hi); border-color: var(--coach-hi); color: var(--accent-ink); }
 #btn-minimal[aria-pressed="true"] { background: var(--brass); color: var(--accent-ink); border-color: var(--brass-hi); box-shadow: 0 2px 10px rgb(240 190 89 / .28); }
