@@ -7,7 +7,7 @@
 // Bob signs up from her invite link and joins under his own name, signs out and back in.
 // The address must be localhost (a passkey can't belong to an IP address).
 
-import { launch } from "./browser.mjs";
+import { launch, startGame } from "./browser.mjs";
 
 const URL = process.argv[2] || "http://localhost:8765/";
 const KEY = process.argv[3];
@@ -50,11 +50,7 @@ try {
   await ada.goto(URL);
   await ada.waitFor(`document.querySelector("#dlg-new").open`, 8000, "the new game dialog");
   if (await ada.eval(`document.querySelector("#form-new").elements.name.value`) !== "Ada") throw new Error("the new game doesn't use Ada's name");
-  await ada.eval(`(() => {
-    const f = document.querySelector("#form-new");
-    for (const [k, v] of [["mode", "online"], ["humans", "2"], ["opponents", "1"]]) f.querySelector('[name="' + k + '"][value="' + v + '"]').click();
-    f.querySelector('button[value="start"]').click();
-  })()`);
+  await startGame(ada, { mode: "online", humans: "2", opponents: "1" }, { waitBoard: false });
   await ada.waitFor(`!document.querySelector("#lobby").hidden`, 8000, "the lobby");
   const link = await ada.eval(`document.querySelector("#invite-link").value`);
 

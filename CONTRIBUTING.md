@@ -11,9 +11,12 @@ Thanks for helping. A few things keep Hexfield easy to work on:
 * **Tests and lint.** Run `git config core.hooksPath .githooks` once; the pre-commit hook
   then runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`,
   and (with Node 26 installed) `node --test tests/js/*.test.mjs` and
-  `node --check static/js/*.js`. For changes to the browser client (`static/`), also run
-  `node tools/e2e.mjs` and `node tools/e2e-accounts.mjs` against a running `hexfield-web`
-  (needs Chrome or Chromium; accounts E2E requires `http://localhost:<port>/`).
+  `node --check static/js/*.js static/sw.js`. To build the offline WASM engine locally, add
+  `rustup target add wasm32-unknown-unknown` and run
+  `cargo build --release --locked -p hexfield-wasm --target wasm32-unknown-unknown`. For changes
+  to the browser client (`static/`), also run `node tools/e2e.mjs`, `node tools/e2e-accounts.mjs`,
+  and `node tools/e2e-offline.mjs` against a running `hexfield-web` (needs Chrome or Chromium;
+  accounts and offline Service Worker E2E require `http://localhost:<port>/`).
 * **Saved games and seeds stay valid.** A saved game is a seed (the board), a list of
   decisions, and the chance outcomes drawn so far (v3), while v2 saves draw dice from the
   seed. Board generation keeps bit-for-bit CPython MT19937 compatibility (including

@@ -1,11 +1,11 @@
 // The SVG board: tiles, pieces, click targets, highlights and hover tips.
 
 import { act, render } from "./app.js";
-import { BANDIT, boardDefs, compassRose, dockBadge, hexPoints, terrain, tokenArt, townArt, trailArt, villageArt } from "./art.js";
+import { BANDIT, boardDefs, compassRose, dockBadge, f1, hexPoints, terrain, tokenArt, townArt, trailArt, villageArt } from "./art.js";
 import { calm, placeToasts } from "./effects.js";
 import { resetKeyCaches, setObvious } from "./keys.js";
 import { boardBox, stageViewBox } from "./logic.js";
-import { B, G, S, TOUCH, coachEnabled, els, legal, myDecision, prefs } from "./state.js";
+import { B, DESKTOP_MQ, G, S, coachEnabled, els, legal, myDecision, prefs } from "./state.js";
 import { edgeLine, resetBoardCaches as resetTextCaches, trailsToward, spotName } from "./text.js";
 import { $, RES, esc, pc, resIcon, svg } from "./util.js";
 
@@ -52,9 +52,13 @@ export function buildBoard() {
     for (const h of B.hexes) svg("polygon", { points: hexPts(h.x, h.y, k) }, g);
   }
 
+  // Drop a broken tile/dock <image> so the underlying gradient fallback shows cleanly (no inline onerror under strict CSP)
+  if (!board.dataset.imgErrWired) {
+    board.dataset.imgErrWired = "1";
+    board.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
+  }
   // docks (under the tiles so the jetties tuck in)
   const gDocks = svg("g", { class: "docks" }, board);
-  gDocks.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
   for (const dock of B.docks) {
     const [a, b] = dock.v.map((v) => B.vertices[v]);
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -78,8 +82,6 @@ export function buildBoard() {
 
   // tiles: each one a small painted landscape
   const gTiles = svg("g", { class: "tiles" }, board);
-  // Drop a broken tile <image> so the underlying gradient fallback shows cleanly (no inline onerror under strict CSP)
-  gTiles.addEventListener("error", (ev) => { if (ev.target.tagName === "image") ev.target.remove(); }, true);
   els.hex = B.hexes.map((h, i) => {
     const g = svg("g", { class: `hex-tile t-${h.res || "badlands"}`, "data-h": i, transform: `translate(${h.x} ${h.y}) scale(${R / 60})` }, gTiles);
     g.innerHTML = terrain(h, i);
@@ -113,7 +115,6 @@ export function buildBoard() {
 // On desktop (>=900px) the ocean fills the entire viewport and the SVG viewBox frames the
 // island cleanly inside the unobstructed sea stage between the floating HUD panels.
 // User-initiated zoom (wheel / + / -) and drag-to-pan (when zoomed) stay strictly opt-in.
-const DESKTOP_MQ = matchMedia("(min-width: 900px)");
 const cam = { zoom: 1, panX: 0, panY: 0, cur: null, anim: 0, lastPads: { top: 0, right: 0, bottom: 0, left: 0 }, dragged: false };
 
 function measureStagePads() {
@@ -407,8 +408,6 @@ export function renderPieces() {
   els.token.forEach((t, i) => t?.classList.toggle("blocked", i === S.bandit));
 }
 
-const f1 = (n) => Math.round(n * 10) / 10;
-
 // Everything you can build right now is clickable on the board; the build buttons
 // only narrow the highlights down to one kind.
 export function targetsNow() {
@@ -461,7 +460,6 @@ export function renderTargets() {
   $("#board").classList.toggle("aids", G.aids);
   if ($("#board").classList.contains("hl-build")) clearSpotlight();
   g.replaceChildren();
-  $("#board").classList.toggle("robbing", t.h.length > 0);
   g.classList.toggle("quick", t.quick);
   let order = 0;
   const enter = (el) => el.style.setProperty("--i", Math.min(order++, 40));
@@ -502,7 +500,8 @@ export function renderTargets() {
       if (coached) {
         // label each spot with its pip total; hotter spots read brighter (only when coach is on & aids shown)
         tg.style.setProperty("--heat", Math.min(1, p.pips / 13).toFixed(2));
-        tg.classList.add(p.pips >= 10 ? "t-hi" : p.pips <= 5 ? "t-lo" : "t-mid");
+        if (p.pips >= 10) tg.classList.add("t-hi");
+        else if (p.pips <= 5) tg.classList.add("t-lo");
         svg("circle", { class: "halo", cx: p.x, cy: p.y, r: 13 }, tg);
         svg("circle", { class: "ring scored", cx: p.x, cy: p.y, r: 13 }, tg);
         const tx = svg("text", { class: "v-pips", x: p.x, y: p.y + 4.2 }, tg);

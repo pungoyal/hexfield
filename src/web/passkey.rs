@@ -264,16 +264,7 @@ pub fn verify(key: &[u8; 64], message: &[u8], der: &[u8]) -> Result<bool, Passke
     Ok(vk.verify(message, &sig).is_ok())
 }
 
-fn is_json_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(m) => !m.is_empty(),
-    }
-}
+use crate::store::is_json_truthy;
 
 fn parse_client_data(raw: &[u8], kind: &str, origin: &str) -> Result<String, PasskeyError> {
     let value: Value = serde_json::from_slice(raw).map_err(|_| PasskeyError::BadClientData)?;

@@ -30,20 +30,24 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p hexfield-wasm --target wasm32-unknown-unknown -- -D warnings
       - name: Tests
         run: cargo test --locked
       - name: Release build
-        run: cargo build --release --locked
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked -p hexfield-wasm --target wasm32-unknown-unknown
       - name: Browser client checks
         run: |
           node --test tests/js/*.test.mjs
-          for f in static/js/*.js; do node --check "$f"; done
+          for f in static/js/*.js static/sw.js; do node --check "$f"; done
 
   browser:
     runs-on: ubuntu-26.04-arm
@@ -58,11 +62,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - run: cargo build --release --locked --bin hexfield-web
+      - run: |
+          cargo build --release --locked --bin hexfield-web
+          cargo build --release --locked -p hexfield-wasm --target wasm32-unknown-unknown
       # Google Chrome has no Linux arm64 build; Playwright's Chromium does.
       - run: |
           npx -y "playwright@$PLAYWRIGHT_VERSION" install chromium
@@ -92,6 +99,18 @@ jobs:
             sleep 0.1
           done
           node tools/e2e-accounts.mjs http://localhost:8766/ "$key"
+      - name: Offline PWA E2E
+        run: |
+          tmp=$(mktemp -d)
+          key="admin-key-for-the-browser-test"
+          HEXFIELD_HOME="$tmp" target/release/hexfield-web --port 8767 --accounts --host-key "$key" --no-browser &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+          for _ in $(seq 1 50); do
+            target/release/hexfield-web --healthcheck --port 8767 && break
+            sleep 0.1
+          done
+          node tools/e2e-offline.mjs http://localhost:8767/
 
   image:
     runs-on: ubuntu-26.04-arm
@@ -134,6 +153,9 @@ jobs:
           docker compose up -d --no-build --wait --wait-timeout 60 app || { docker compose logs; exit 1; }
           curl -fs http://127.0.0.1:8765/healthz | grep -qF "\"build\":\"$GITHUB_SHA\""
           curl -fs -o /dev/null http://127.0.0.1:8765/js/art.js
+          curl -fsI http://127.0.0.1:8765/hexfield.wasm | grep -qiF "application/wasm"
+          curl -fs -o /dev/null http://127.0.0.1:8765/sw.js
+          curl -fs -o /dev/null http://127.0.0.1:8765/manifest.webmanifest
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/games)" = 403
           curl -fs http://127.0.0.1:8765/api/me | grep -qF '"accounts":true'
           docker compose stop app

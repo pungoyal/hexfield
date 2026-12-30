@@ -17,7 +17,8 @@ use clap::{CommandFactory, Parser};
 use serde_json::{Map, Value, json};
 
 use crate::ai::{
-    AIPlayer, Decision, PlanStep, VERDICTS, describe, describe_action, style_note, verdict,
+    AIPlayer, AgentSnapshot, Decision, PlanStep, VERDICTS, describe, describe_action, style_note,
+    verdict,
 };
 use crate::constants::{BADLANDS, RANGER, RES_NAMES, parse_res, pips};
 use crate::game::{Action, DiceMode, GameState, IllegalAction, Layout, Phase, fmt_cards};
@@ -29,7 +30,7 @@ use crate::render::{
     PLAYER_COLOR_NAMES, PLAYER_COLORS, RES_ABBR, Renderer, Style, clip, pad, plural, second_person,
     term_width, use_color_default,
 };
-use crate::rng::{PyRandom, Seed, new_seed};
+use crate::rng::{Seed, new_seed};
 use crate::store;
 
 const HELP_ROWS: &[(&str, &[(&str, &str)])] = &[
@@ -429,8 +430,6 @@ pub struct ResumeOffer {
     pub why: String,
 }
 
-type AgentSnapshot = (PyRandom, Option<(usize, usize)>);
-
 #[derive(Debug, Clone)]
 struct UndoSnapshot {
     state: GameState,
@@ -724,17 +723,6 @@ impl Game {
         Self::out(w, &self.renderer().screen(vertex_ids, edge_ids, highlight));
     }
 
-    fn format_prompt(&self, prompt: &str) -> String {
-        let st = self.style();
-        let p = self.human;
-        let tag = st.fg_bg_bold(&format!(" {} ", self.s.names[p]), 16, PLAYER_COLORS[p]);
-        format!(
-            "{tag} {} {} ",
-            st.bold(prompt),
-            st.fg_bold("›", PLAYER_COLORS[p])
-        )
-    }
-
     fn ask(
         &self,
         prompt: &str,
@@ -822,30 +810,7 @@ impl Game {
         if !self.save_on {
             return;
         }
-        let round = if self.s.turn > 0 {
-            (self.s.turn - 1) / self.s.n + 1
-        } else {
-            0
-        };
-        self.rec
-            .meta
-            .insert("round".to_string(), Value::from(round as u64));
-        if self.s.phase == Phase::Over {
-            let fame: Vec<i32> = (0..self.s.n).map(|p| self.s.fame(p)).collect();
-            self.rec.meta.insert(
-                "result".to_string(),
-                json!({
-                    "winner": self.s.winner,
-                    "fame": fame,
-                    "rounds": round,
-                    "human": self.human,
-                }),
-            );
-            let coach_val = store::review_summary(&self.rec.reviews, self.human)
-                .map(|rs| serde_json::to_value(rs).expect("review_summary serializes"))
-                .unwrap_or(Value::Null);
-            self.rec.meta.insert("coach".to_string(), coach_val);
-        }
+        store::update_record_meta(&mut self.rec, &self.s, self.human);
         if let Err(ex) = store::save_in(&self.home_dir, &self.gid, &mut self.rec, "", &Map::new()) {
             self.warn(w, &format!("couldn't save the game: {ex}"));
             self.save_on = false;
@@ -867,11 +832,6 @@ impl Game {
             .collect();
         lines.push(st.dim("   settle · trade · build · outthink the machines"));
         format!("\n{}\n", lines.join("\n"))
-    }
-
-    /// Run the interactive game loop reading from `reader` and writing to `writer`.
-    pub fn run<R: BufRead, W: Write>(&mut self, reader: &mut R, writer: &mut W) {
-        self.run_io(reader, writer);
     }
 
     /// Run the interactive game loop using `BufRead` + `Write`, printing prompts onto `writer`.
@@ -1329,40 +1289,23 @@ impl Game {
         if !self.review_on || self.trivial(a) {
             return;
         }
-        let mut base = self.s.clone_full();
-        base.floor_trade_belief(self.human, a);
-        let Some(best_opt) = self.coach.best_value(&base) else {
+        let Some(rev) = self.coach.review_move(&self.s, a, times) else {
             return;
         };
-        let same = times == 1
-            && (best_opt.step.as_action() == Some(a)
-                || matches!(best_opt.step, PlanStep::Macro { .. })
-                    && best_opt.step.first_action() == *a);
-        let mine = if same {
-            best_opt.score
-        } else {
-            let mut t = base;
-            for _ in 0..times.saturating_sub(1) {
-                if t.apply(a).is_err() {
-                    return;
-                }
-            }
-            let Some(val) = self.coach.try_value_of_action(&t, a) else {
-                return;
-            };
-            val
+        let Some(best_step) = rev.best_step else {
+            return;
         };
-        let desc = if self.s.phase == Phase::Main && best_opt.why.starts_with("plan:") {
-            best_opt.why.get(6..).unwrap_or("").to_string()
+        let desc = if self.s.phase == Phase::Main && rev.best_why.starts_with("plan:") {
+            rev.best_why.get(6..).unwrap_or("").to_string()
         } else {
-            self.option_text(&best_opt.step, &best_opt.why)
+            self.option_text(&best_step, &rev.best_why)
         };
         let mut label = describe_action(&self.s, a);
         if times > 1 {
             label.push_str(&format!(" ×{times}"));
         }
-        let cmd = self.command_for(&best_opt.step);
-        self.report(mine, best_opt.score, &desc, &label, cmd.as_deref());
+        let cmd = self.command_for(&best_step);
+        self.report(rev.mine, rev.best, &desc, &label, cmd.as_deref());
     }
 
     fn option_text(&self, step: &PlanStep, why: &str) -> String {
@@ -1627,33 +1570,32 @@ impl Game {
     }
 
     fn eval_cmd(&self, w: &mut dyn Write) {
-        let view = AIPlayer::view(&self.s, self.human);
-        let vals = self.coach.ev.values(&view, self.human);
+        let rows = self.coach.evaluate_players(&self.s, self.human);
         let st = self.style();
         let r = self.renderer();
         Self::out(
             w,
             &st.bold("  Engine evaluation (fame-equivalents, your point of view):"),
         );
-        let top = vals
+        let top = rows
             .iter()
-            .copied()
+            .map(|row| row.value)
             .fold(f64::NEG_INFINITY, f64::max)
             .max(1.0);
-        for (p, &val) in vals.iter().enumerate() {
-            let prod = self.coach.ev.production(&self.s, p);
-            let bar_len = (val.max(0.0) / top * 24.0) as usize;
-            let bar = st.fg(&"█".repeat(bar_len), PLAYER_COLORS[p]);
+        for row in rows {
+            let bar_len = (row.value.max(0.0) / top * 24.0) as usize;
+            let bar = st.fg(&"█".repeat(bar_len), PLAYER_COLORS[row.player]);
             let pips_str = (0..5)
-                .map(|res| format!("{}{:>2}", RES_ABBR[res], prod[res] as i32))
+                .map(|res| format!("{}{:>2}", RES_ABBR[res], row.pips[res] as i32))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let total_pips = prod.iter().sum::<f64>() as i32;
+            let total_pips = row.pips.iter().sum::<f64>() as i32;
             Self::out(
                 w,
                 &format!(
-                    "   {} {val:5.2} {} pips/36: {pips_str}  (={total_pips})",
-                    r.pname(p, Some(8)),
+                    "   {} {:5.2} {} pips/36: {pips_str}  (={total_pips})",
+                    r.pname(row.player, Some(8)),
+                    row.value,
                     pad(&bar, 25)
                 ),
             );
@@ -1901,18 +1843,14 @@ impl Game {
             }
         };
         if self.review_on {
-            let ranked = self.coach.rank_discards(&self.s, self.human, Some(counts));
-            if ranked.len() >= 2 {
-                let (best_v, best_c) = ranked[0];
-                let (mine_v, _) = ranked[1];
-                self.report(
-                    mine_v,
-                    best_v,
-                    &format!("discard {}", fmt_cards(&best_c)),
-                    &format!("discard {}", fmt_cards(&counts)),
-                    None,
-                );
-            }
+            let rev = self.coach.review_discard(&self.s, self.human, counts);
+            self.report(
+                rev.mine,
+                rev.best,
+                &rev.best_why,
+                &format!("discard {}", fmt_cards(&counts)),
+                None,
+            );
         }
         self.apply(&Action::Discard(counts), None)
             .unwrap_or_else(|e| panic!("discard {counts:?} failed: {e}"));
@@ -2611,11 +2549,6 @@ impl Game {
             &format!("  This board again (with new dice): {}", self.replay_cmd()),
         );
     }
-
-    /// Format the interactive prompt string for tests or custom frontends.
-    pub fn prompt_prefix(&self, prompt: &str) -> String {
-        self.format_prompt(prompt)
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2813,37 +2746,21 @@ fn counter_impl(
     get: [i32; 5],
 ) -> Option<Action> {
     let st = Style::new(color);
+    let usage = "  ✗ usage: c <cards you give> for <cards you get>   e.g. c timber for stone";
     let joined = format!(" {} ", words.join(" "));
     let Some((left, right)) = joined.split_once(" for ") else {
-        Game::out(
-            w,
-            &st.fg(
-                "  ✗ usage: c <cards you give> for <cards you get>   e.g. c timber for stone",
-                203,
-            ),
-        );
+        Game::out(w, &st.fg(usage, 203));
         return None;
     };
-    let mine = parse_cards(left.split_whitespace());
-    let theirs = parse_cards(right.split_whitespace());
-    let (Some(mine), Some(theirs)) = (mine, theirs) else {
-        Game::out(
-            w,
-            &st.fg(
-                "  ✗ usage: c <cards you give> for <cards you get>   e.g. c timber for stone",
-                203,
-            ),
-        );
+    let (Some(mine), Some(theirs)) = (
+        parse_cards(left.split_whitespace()),
+        parse_cards(right.split_whitespace()),
+    ) else {
+        Game::out(w, &st.fg(usage, 203));
         return None;
     };
     if !mine.iter().any(|&c| c > 0) || !theirs.iter().any(|&c| c > 0) {
-        Game::out(
-            w,
-            &st.fg(
-                "  ✗ usage: c <cards you give> for <cards you get>   e.g. c timber for stone",
-                203,
-            ),
-        );
+        Game::out(w, &st.fg(usage, 203));
         return None;
     }
     if !s.can_afford(q, &mine) {

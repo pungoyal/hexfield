@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "wasm"]
+default-members = ["."]
+
 [package]
 name = "hexfield"
 version = "3.1.0"
@@ -28,6 +32,10 @@ name = "tune"
 path = "src/bin/tune.rs"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 axum = "0.8"
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -36,8 +44,6 @@ flate2 = "1"
 getrandom = "0.4"
 p256 = { version = "0.14", features = ["ecdsa"] }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 subtle = "2"
 tar = "0.4"

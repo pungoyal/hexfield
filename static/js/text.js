@@ -1,6 +1,6 @@
 // Words and numbers: turning engine notation and positions into things a person reads.
 
-import { covers, handPlus, tradesNeeded } from "./logic.js";
+import { covers, tradesNeeded } from "./logic.js";
 import { B, S } from "./state.js";
 import { COSTS, RES } from "./util.js";
 export { accuracy, covers, handPlus, scored, totalLost } from "./logic.js";
@@ -77,7 +77,7 @@ export function spotName(v) {
 
 // a trail, or a chain of trails, by where it leads: the far end of the chain, or for a
 // single trail the end that isn't already on your network
-export let vEdges = null;
+let vEdges = null;
 export function resetBoardCaches() { vEdges = null; }
 export function trailsToward(edges) {
   if (!vEdges) {

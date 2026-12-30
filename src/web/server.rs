@@ -1,6 +1,6 @@
 //! Axum HTTP server for the Hexfield browser UI, REST/long-poll API, passkeys, and static assets.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -20,7 +20,6 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use flate2::{Compression, GzBuilder};
 use serde::Serialize;
-use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -32,11 +31,10 @@ use tokio::time::{Sleep, sleep};
 use crate::VERSION;
 use crate::game::IllegalAction;
 use crate::record::Record;
-use crate::rng::Seed;
 use crate::store;
 use crate::web::accounts::{self, AccountError, Accounts, SessionUser};
-use crate::web::passkey::{self, ChallengeError, ChallengeStore, PasskeyError, host_name};
-use crate::web::session::{MODES, NewGameOptions, Replay, WebGame};
+use crate::web::passkey::{self, ChallengeError, ChallengeStore, host_name};
+use crate::web::session::{JsonBody, NewGameOptions, Replay, RouteError, WebGame};
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_PORT: u16 = 8765;
@@ -77,7 +75,7 @@ pub const SECURITY_HEADERS: [(&str, &str); 7] = [
     ),
     (
         "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     ),
 ];
 
@@ -244,6 +242,20 @@ struct SessionPool {
     games: HashMap<String, Arc<WebGame>>,
     latest: HashMap<String, Arc<WebGame>>,
     replays: HashMap<(String, String), Arc<Replay>>,
+}
+
+impl SessionPool {
+    fn remove_game(&mut self, gid: &str) -> Option<Arc<WebGame>> {
+        let g = self.games.remove(gid)?;
+        if self
+            .latest
+            .get(&g.owner)
+            .is_some_and(|cur| Arc::ptr_eq(cur, &g))
+        {
+            self.latest.remove(&g.owner);
+        }
+        Some(g)
+    }
 }
 
 /// Shared application state for the HTTP server.
@@ -421,14 +433,6 @@ impl App {
             .contains_key(key)
     }
 
-    /// Clear all rate-limit buckets.
-    pub fn clear_buckets(&self) {
-        self.buckets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-
     /// Set a bucket's token balance directly (for deterministic rate-limit testing).
     pub fn set_bucket_tokens(&self, key: BucketKey, tokens: f64) {
         let now = self.monotonic_secs();
@@ -475,18 +479,7 @@ impl App {
 
     /// Remove a live game from memory (saving and closing it) without deleting it from disk.
     pub fn evict_live_game(&self, gid: &str) -> Option<Arc<WebGame>> {
-        let g = {
-            let mut pool = self.lock_sessions();
-            let g = pool.games.remove(gid)?;
-            if pool
-                .latest
-                .get(&g.owner)
-                .is_some_and(|cur| Arc::ptr_eq(cur, &g))
-            {
-                pool.latest.remove(&g.owner);
-            }
-            g
-        };
+        let g = self.lock_sessions().remove_game(gid)?;
         g.close();
         Some(g)
     }
@@ -533,14 +526,7 @@ impl App {
             }
 
             for g in &drop_games {
-                pool.games.remove(&g.gid);
-                if pool
-                    .latest
-                    .get(&g.owner)
-                    .is_some_and(|cur| Arc::ptr_eq(cur, g))
-                {
-                    pool.latest.remove(&g.owner);
-                }
+                pool.remove_game(&g.gid);
             }
             drop_games
         };
@@ -595,111 +581,12 @@ impl App {
         owner: &str,
         forced_name: Option<&str>,
     ) -> Result<Arc<WebGame>, IllegalAction> {
-        let opp = body.get_num("opponents", Some(3))?.unwrap_or(3);
-        let seed = body.get_seed("seed")?;
-        let mut seat = body.get_num("seat", None)?;
-
-        let mode = body.get_str("mode").unwrap_or_else(|| "solo".to_string());
-        if !MODES.contains(&mode.as_str()) {
-            return Err(IllegalAction::new("unknown mode"));
-        }
-
-        let name = forced_name
-            .map(str::to_owned)
-            .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
-            .unwrap_or_else(|| "You".to_string());
-
-        let mut humans: Option<Vec<String>> = None;
-        if mode != "solo" {
-            let mut raw_names: Vec<Option<String>> = body
-                .get_value("names")
-                .and_then(|v| v.as_array().cloned())
-                .map(|arr| {
-                    arr.into_iter()
-                        .map(|item| match item {
-                            Value::Null => None,
-                            Value::String(s) if !s.is_empty() => Some(s),
-                            Value::String(_) => None,
-                            other => Some(other.to_string()),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(fnm) = forced_name
-                && !raw_names.is_empty()
-            {
-                raw_names[0] = Some(fnm.to_string());
-            }
-            let default_count = if body.get_value("names").is_some_and(|v| v.is_array()) {
-                raw_names.len() as i64
-            } else {
-                2
-            };
-            let count = body
-                .get_num("humans", Some(default_count))?
-                .unwrap_or(default_count);
-            if !(2..=6).contains(&count) {
-                return Err(IllegalAction::new("2 to 6 human players"));
-            }
-            let host_fallback = forced_name
-                .map(str::to_owned)
-                .or_else(|| body.get_str("name").filter(|s| !s.is_empty()))
-                .unwrap_or_else(|| "Host".to_string());
-            let mut list = Vec::with_capacity(count as usize);
-            for i in 0..(count as usize) {
-                let nm = raw_names.get(i).and_then(|x| x.clone()).unwrap_or_else(|| {
-                    if i == 0 {
-                        host_fallback.clone()
-                    } else {
-                        format!("Player {}", i + 1)
-                    }
-                });
-                list.push(nm);
-            }
-            humans = Some(list);
-            seat = None;
-        }
-
-        let human_count = humans.as_ref().map_or(1, Vec::len) as i64;
-        if !(0..=5).contains(&opp) || !(3..=6).contains(&(opp + human_count)) {
-            return Err(IllegalAction::new("a game has 3 to 6 players"));
-        }
-        let seat_opt = match seat {
-            Some(0) | None => None,
-            Some(s) if (1..=(opp + 1)).contains(&s) => Some(s as usize),
-            Some(_) => return Err(IllegalAction::new("seat out of range")),
-        };
-
-        let review = match body.get_value("review") {
-            None => true,
-            Some(_) => body.get_truthy("review"),
-        };
-        let level = body.get_str("level").unwrap_or_else(|| "hard".to_string());
-        let styles = body
-            .get_str("styles")
-            .unwrap_or_else(|| "mixed".to_string());
-        let dice = body.get_str("dice").unwrap_or_else(|| "random".to_string());
-        let layout = body
-            .get_str("layout")
-            .unwrap_or_else(|| "random".to_string());
-
-        let is_online = mode == "online";
-        let game = WebGame::new(NewGameOptions {
-            opponents: opp as usize,
-            level,
-            seed,
-            seat: seat_opt,
-            name,
-            review,
-            styles,
-            dice,
-            layout,
-            humans,
-            mode,
-            persist: self.persist,
-            owner: owner.to_string(),
-            home_dir: self.home_dir.clone(),
-        })?;
+        let mut opts = NewGameOptions::from_json(body, true, forced_name)?;
+        let is_online = opts.mode == "online";
+        opts.persist = self.persist;
+        opts.owner = owner.to_string();
+        opts.home_dir = self.home_dir.clone();
+        let game = WebGame::new(opts)?;
 
         if !owner.is_empty() && self.persist {
             let _ = store::prune_in(&self.home_dir, USER_GAMES, owner);
@@ -861,137 +748,6 @@ impl Drop for WaitGuard {
 }
 
 // ------------------------------------------------------------------ JSON body
-
-/// Parsed JSON object body that keeps every value as a raw JSON slice (`RawValue`),
-/// preserving arbitrary-precision >64-bit integer seeds without `f64` rounding.
-#[derive(Debug, Default)]
-pub struct JsonBody {
-    fields: BTreeMap<String, Box<RawValue>>,
-}
-
-impl JsonBody {
-    pub fn empty() -> Self {
-        Self {
-            fields: BTreeMap::new(),
-        }
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.is_empty() {
-            return Ok(Self::empty());
-        }
-        let fields: BTreeMap<String, Box<RawValue>> =
-            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        Ok(Self { fields })
-    }
-
-    pub fn contains_key(&self, key: &str) -> bool {
-        self.fields.contains_key(key)
-    }
-
-    pub fn get_raw(&self, key: &str) -> Option<&RawValue> {
-        self.fields.get(key).map(Box::as_ref)
-    }
-
-    pub fn get_value(&self, key: &str) -> Option<Value> {
-        self.get_raw(key)
-            .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
-    }
-
-    pub fn get_str(&self, key: &str) -> Option<String> {
-        self.get_value(key)
-            .and_then(|v| v.as_str().map(str::to_owned))
-    }
-
-    /// Match Python's `str(body.get(key) or "")` for name fields.
-    pub fn get_name_string(&self, key: &str) -> String {
-        match self.get_value(key) {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-            Some(Value::String(s)) => s,
-            Some(Value::Bool(true)) => "True".to_string(),
-            Some(other) => other.to_string(),
-        }
-    }
-
-    /// Match Python's `body.get(key, "")` where a missing/null field is `""` and non-string errors.
-    pub fn get_b64_field(&self, key: &str) -> Result<String, PasskeyError> {
-        match self.get_value(key) {
-            None => Ok(String::new()),
-            Some(Value::String(s)) => Ok(s),
-            Some(_) => Err(PasskeyError::BadBase64),
-        }
-    }
-
-    pub fn get_i32(&self, key: &str) -> Option<i32> {
-        self.get_value(key)
-            .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
-            .and_then(|n| i32::try_from(n).ok())
-    }
-
-    pub fn get_i64_strict(&self, key: &str) -> Option<i64> {
-        self.get_value(key)
-            .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
-    }
-
-    pub fn get_u64_strict(&self, key: &str) -> Option<u64> {
-        self.get_value(key)
-            .and_then(|v| if v.is_boolean() { None } else { v.as_u64() })
-    }
-
-    /// Parse an optional integer field (matching Python's `num(key, default)` in `App.new`).
-    pub fn get_num(&self, key: &str, default: Option<i64>) -> Result<Option<i64>, IllegalAction> {
-        let Some(v) = self.get_value(key) else {
-            return Ok(default);
-        };
-        match v {
-            Value::Null => Ok(default),
-            Value::String(ref s) if s.is_empty() => Ok(default),
-            Value::String(ref s) => s
-                .trim()
-                .parse::<i64>()
-                .map(Some)
-                .map_err(|_| IllegalAction::new(format!("{key} must be a number"))),
-            Value::Number(ref n) => n
-                .as_i64()
-                .map(Some)
-                .ok_or_else(|| IllegalAction::new(format!("{key} must be a number"))),
-            _ => Err(IllegalAction::new(format!("{key} must be a number"))),
-        }
-    }
-
-    /// Parse an optional arbitrary-precision integer seed without `f64` rounding.
-    pub fn get_seed(&self, key: &str) -> Result<Option<Seed>, IllegalAction> {
-        let Some(raw) = self.get_raw(key) else {
-            return Ok(None);
-        };
-        let text = raw.get().trim();
-        if text == "null" || text == "\"\"" {
-            return Ok(None);
-        }
-        if let Ok(s) = serde_json::from_str::<String>(text) {
-            if s.is_empty() {
-                return Ok(None);
-            }
-            return Seed::from_decimal_str(&s)
-                .map(Some)
-                .map_err(|_| IllegalAction::new(format!("{key} must be a number")));
-        }
-        Seed::from_raw_json(raw)
-            .map(Some)
-            .map_err(|_| IllegalAction::new(format!("{key} must be a number")))
-    }
-
-    pub fn get_truthy(&self, key: &str) -> bool {
-        match self.get_value(key) {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(b)) => b,
-            Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
-            Some(Value::String(s)) => !s.is_empty(),
-            Some(Value::Array(a)) => !a.is_empty(),
-            Some(Value::Object(m)) => !m.is_empty(),
-        }
-    }
-}
 
 // ------------------------------------------------------------------ Network / request helpers
 
@@ -1364,6 +1120,8 @@ fn guess_mime(path: &Path) -> (&'static str, bool) {
         Some("css") => ("text/css", true),
         Some("js" | "mjs") => ("text/javascript", true),
         Some("json") => ("application/json", true),
+        Some("webmanifest") => ("application/manifest+json", true),
+        Some("wasm") => ("application/wasm", false),
         Some("xml") => ("application/xml", true),
         Some("svg") => ("image/svg+xml", true),
         Some("txt") => ("text/plain", true),
@@ -1448,7 +1206,7 @@ fn load_static(app: &App, full: &Path) -> io::Result<CachedStatic> {
     } else {
         mime.to_string()
     };
-    let gz = if is_text && raw.len() > 1024 {
+    let gz = if (is_text || mime == "application/wasm") && raw.len() > 1024 {
         let mut enc = GzBuilder::new()
             .mtime(0)
             .write(Vec::new(), Compression::new(6));
@@ -1477,12 +1235,44 @@ fn load_static(app: &App, full: &Path) -> io::Result<CachedStatic> {
     Ok(entry)
 }
 
+/// Locate the compiled `hexfield_wasm.wasm` artifact when running from a source checkout
+/// (Docker images place `hexfield.wasm` directly in `static_dir`).
+fn discover_wasm_path(static_dir: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(p) = std::env::var("HEXFIELD_WASM_PATH")
+        && !p.is_empty()
+    {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Some(parent) = static_dir.parent() {
+        candidates.push(parent.join("target/wasm32-unknown-unknown/release/hexfield_wasm.wasm"));
+        candidates.push(parent.join("target/wasm32-unknown-unknown/debug/hexfield_wasm.wasm"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("target/wasm32-unknown-unknown/release/hexfield_wasm.wasm"));
+        candidates.push(cwd.join("target/wasm32-unknown-unknown/debug/hexfield_wasm.wasm"));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(target_dir) = exe.parent().and_then(Path::parent)
+    {
+        candidates.push(target_dir.join("wasm32-unknown-unknown/release/hexfield_wasm.wasm"));
+        candidates.push(target_dir.join("wasm32-unknown-unknown/debug/hexfield_wasm.wasm"));
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/wasm32-unknown-unknown/release/hexfield_wasm.wasm"),
+    );
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 fn serve_static(ctx: &ReqCtx, url_path: &str) -> Response {
-    let Some(full) = resolve_static_path(
+    let full = resolve_static_path(
         ctx.app.static_root.as_deref(),
         &ctx.app.static_dir,
         url_path,
-    ) else {
+    )
+    .or_else(|| (url_path == "/hexfield.wasm").then(|| discover_wasm_path(&ctx.app.static_dir))?);
+    let Some(full) = full else {
         return send_error(&ctx.method, StatusCode::NOT_FOUND, "not found", &[]);
     };
     let Ok(asset) = load_static(&ctx.app, &full) else {
@@ -1868,30 +1658,13 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
             )
         }
         "signup" => {
-            let client_data = match body
-                .get_b64_field("clientData")
-                .and_then(|s| passkey::unb64u(&s))
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            };
-            let auth_data = match body
-                .get_b64_field("authData")
-                .and_then(|s| passkey::unb64u(&s))
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            };
-            let spki = match body
-                .get_b64_field("publicKey")
-                .and_then(|s| passkey::unb64u(&s))
-            {
-                Ok(v) => v,
-                Err(e) => {
+            let (client_data, auth_data, spki) = match (
+                body.get_b64_bytes("clientData"),
+                body.get_b64_bytes("authData"),
+                body.get_b64_bytes("publicKey"),
+            ) {
+                (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                     return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
                 }
             };
@@ -1957,27 +1730,13 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
             )
         }
         "signin" => {
-            let client_data = match body
-                .get_b64_field("clientData")
-                .and_then(|s| passkey::unb64u(&s))
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            };
-            let auth_data = match body
-                .get_b64_field("authData")
-                .and_then(|s| passkey::unb64u(&s))
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            };
-            let cred = match body.get_b64_field("id").and_then(|s| passkey::unb64u(&s)) {
-                Ok(v) => v,
-                Err(e) => {
+            let (client_data, auth_data, cred) = match (
+                body.get_b64_bytes("clientData"),
+                body.get_b64_bytes("authData"),
+                body.get_b64_bytes("id"),
+            ) {
+                (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
                     return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
                 }
             };
@@ -1993,10 +1752,7 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
                 }
                 Err(e) => return internal_err(&e),
             };
-            let sig = match body
-                .get_b64_field("signature")
-                .and_then(|s| passkey::unb64u(&s))
-            {
+            let sig = match body.get_b64_bytes("signature") {
                 Ok(v) => v,
                 Err(e) => {
                     return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
@@ -2045,10 +1801,23 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
     }
 }
 
+fn send_route_error(method: &Method, err: RouteError) -> Response {
+    let status = StatusCode::from_u16(err.status).unwrap_or(StatusCode::BAD_REQUEST);
+    send_error(method, status, err.message, &[])
+}
+
+async fn run_blocking<F>(method: &Method, local: bool, f: F) -> Response
+where
+    F: FnOnce() -> Response + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| blocking_join_error(method, local, e))
+}
+
 fn check_unfinished_online(rec: &Record) -> Result<(), &'static str> {
     let is_online = rec.meta.get("mode").and_then(Value::as_str) == Some("online");
-    let finished = rec.meta.get("result").is_some_and(|v| !v.is_null());
-    if is_online && !finished {
+    if is_online && !rec.is_finished() {
         Err("an online game can be exported or played on once it is over")
     } else {
         Ok(())
@@ -2096,11 +1865,7 @@ fn handle_host_routes(
                 .into_iter()
                 .map(|g| {
                     let is_live = live_ids.contains(&g.id);
-                    let mut v = serde_json::to_value(g).expect("GameSummary serializes");
-                    if let Some(obj) = v.as_object_mut() {
-                        obj.insert("live".to_string(), Value::Bool(is_live));
-                    }
-                    v
+                    store::summary_to_json(g, is_live)
                 })
                 .collect();
             send_json(
@@ -2117,17 +1882,13 @@ fn handle_host_routes(
         "delete" if post => {
             let removed = {
                 let mut pool = ctx.app.lock_sessions();
-                let g = pool.games.get(&gid).filter(|g| g.owner == owner).cloned();
-                if let Some(ref game) = g {
-                    pool.games.remove(&gid);
-                    if pool
-                        .latest
-                        .get(owner)
-                        .is_some_and(|cur| Arc::ptr_eq(cur, game))
-                    {
-                        pool.latest.remove(owner);
-                    }
-                }
+                let g = pool
+                    .games
+                    .get(&gid)
+                    .filter(|g| g.owner == owner)
+                    .is_some()
+                    .then(|| pool.remove_game(&gid))
+                    .flatten();
                 pool.replays.remove(&(owner.to_string(), gid.clone()));
                 g
             };
@@ -2235,25 +1996,11 @@ fn handle_host_routes(
             };
 
             let guard = g.lock();
-            let Some(&seat) = guard.table.humans.first() else {
-                return send_error(
-                    &ctx.method,
-                    StatusCode::BAD_REQUEST,
-                    "this game has no human players",
-                    &[],
-                );
-            };
-            let mine: &[usize] = if guard.table.mode == "online" && route == "resume" {
-                &guard.table.humans[..1]
-            } else {
-                &guard.table.humans
-            };
-            let mut out = guard.view(Some(seat), 0, false);
-            if let Some(obj) = out.as_object_mut() {
-                obj.insert("board".to_string(), guard.table.geometry.clone());
-                obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
+            let only_host = guard.table.mode == "online" && route == "resume";
+            match guard.open_view(only_host, 0) {
+                Ok(out) => send_json(&ctx.method, StatusCode::OK, &out, &[]),
+                Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
             }
-            send_json(&ctx.method, StatusCode::OK, &out, &[])
         }
         "replay" | "replay_hint" => {
             let r = match ctx.app.replay(&gid, owner) {
@@ -2261,59 +2008,16 @@ fn handle_host_routes(
                 Err(e) => return cant_open(&e),
             };
             let mut guard = r.lock();
-            let k = match query_first(query, "k").unwrap_or("0").parse::<i64>() {
-                Ok(v) => v,
-                Err(_) => {
-                    return send_error(
-                        &ctx.method,
-                        StatusCode::BAD_REQUEST,
-                        "k and seat must be numbers",
-                        &[],
-                    );
-                }
-            };
-            let default_seat = guard.table.human.to_string();
-            let seat_i64 = match query_first(query, "seat")
-                .unwrap_or(&default_seat)
-                .parse::<i64>()
-            {
-                Ok(v) => v,
-                Err(_) => {
-                    return send_error(
-                        &ctx.method,
-                        StatusCode::BAD_REQUEST,
-                        "k and seat must be numbers",
-                        &[],
-                    );
-                }
-            };
-            if seat_i64 < 0 || (seat_i64 as usize) >= guard.table.s.n {
-                return send_error(&ctx.method, StatusCode::BAD_REQUEST, "no such seat", &[]);
+            match guard.handle_query(
+                route == "replay_hint",
+                query_first(query, "k"),
+                query_first(query, "seat"),
+                query_first(query, "reveal") == Some("1"),
+                0,
+            ) {
+                Ok(out) => send_json(&ctx.method, StatusCode::OK, &out, &[]),
+                Err(err) => send_route_error(&ctx.method, err),
             }
-            let seat = seat_i64 as usize;
-            let reveal = query_first(query, "reveal") == Some("1");
-            if !guard.finished() && (seat != guard.table.human || reveal) {
-                return send_error(
-                    &ctx.method,
-                    StatusCode::FORBIDDEN,
-                    "the other hands show once the game is over",
-                    &[],
-                );
-            }
-            guard.seek(k);
-            if route == "replay_hint" {
-                return match guard.hint_here(Some(seat)) {
-                    Ok(hint) => {
-                        send_json(&ctx.method, StatusCode::OK, &json!({ "hint": hint }), &[])
-                    }
-                    Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
-                };
-            }
-            let mut out = guard.view(Some(seat), 0, reveal);
-            if let Some(obj) = out.as_object_mut() {
-                obj.insert("board".to_string(), guard.table.geometry.clone());
-            }
-            send_json(&ctx.method, StatusCode::OK, &out, &[])
         }
         _ => send_error(&ctx.method, StatusCode::NOT_FOUND, "unknown route", &[]),
     }
@@ -2351,47 +2055,42 @@ async fn handle_api(
         };
         if route != "new" {
             let route_owned = route;
-            let method_for_err = ctx.method.clone();
-            let local_for_err = ctx.local();
-            return tokio::task::spawn_blocking(move || {
+            let method = ctx.method.clone();
+            let local = ctx.local();
+            return run_blocking(&method, local, move || {
                 handle_host_routes(&ctx, &route_owned, &query, &body, &owner_str)
             })
-            .await
-            .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
+            .await;
         }
     }
 
     let post = ctx.method == Method::POST;
     if route == "new" && post {
-        let method_for_err = ctx.method.clone();
-        let local_for_err = ctx.local();
+        let method = ctx.method.clone();
+        let local = ctx.local();
         let owner_str = owner.clone().unwrap_or_default();
         let forced_name = if !ctx.local() {
             ctx.account.as_ref().map(|u| u.name.clone())
         } else {
             None
         };
-        return tokio::task::spawn_blocking(move || {
+        return run_blocking(&method, local, move || {
             match ctx.app.new_game(&body, &owner_str, forced_name.as_deref()) {
                 Ok(g) => {
                     let guard = g.lock();
-                    let Some(&seat) = guard.table.humans.first() else {
-                        return send_error(
-                            &ctx.method,
-                            StatusCode::BAD_REQUEST,
-                            "this game has no human players",
-                            &[],
-                        );
+                    let only_host = guard.table.mode == "online";
+                    let mut out = match guard.open_view(only_host, since_raw) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            return send_error(
+                                &ctx.method,
+                                StatusCode::BAD_REQUEST,
+                                e.to_string(),
+                                &[],
+                            );
+                        }
                     };
-                    let mine: &[usize] = if guard.table.mode == "online" {
-                        &guard.table.humans[..1]
-                    } else {
-                        &guard.table.humans
-                    };
-                    let mut out = guard.view(Some(seat), since_raw, false);
                     if let Some(obj) = out.as_object_mut() {
-                        obj.insert("board".to_string(), guard.table.geometry.clone());
-                        obj.insert("tokens".to_string(), Value::Object(guard.tokens_of(mine)));
                         if let Some(lan) = ctx.app.lan() {
                             obj.insert("lan".to_string(), Value::String(lan));
                         }
@@ -2405,8 +2104,7 @@ async fn handle_api(
                 Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
             }
         })
-        .await
-        .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
+        .await;
     }
 
     let gid = query_first(&query, "g").map(str::to_owned);
@@ -2452,7 +2150,7 @@ async fn handle_api(
         }
     }
 
-    tokio::task::spawn_blocking(move || {
+    run_blocking(&method_for_err, local_for_err, move || {
         execute_game_route(
             &ctx,
             &game,
@@ -2464,7 +2162,6 @@ async fn handle_api(
         )
     })
     .await
-    .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e))
 }
 
 fn execute_game_route(
@@ -2537,101 +2234,19 @@ fn execute_game_route(
             }
         };
 
-        match route {
-            "board" => {
-                extra.insert("board".to_string(), guard.table.geometry.clone());
-            }
-            "state" | "wait" => {}
-            "step" if post => {
-                guard.step(body.get_u64_strict("v"));
-            }
-            "act" if post => {
-                let raw_action = body.get_value("action");
-                if let Err(e) = guard.act(raw_action.as_ref(), Some(seat)) {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            }
-            "respond" if post => {
-                let accept = body.get_truthy("accept");
-                let counter = body.get_value("counter");
-                if let Err(e) = guard.respond(accept, Some(seat), counter.as_ref()) {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            }
-            "offer" if post => {
-                let give = body.get_value("give");
-                let get = body.get_value("get");
-                if let Err(e) = guard.make_offer(give.as_ref(), get.as_ref(), Some(seat)) {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            }
-            "undo" if post => match guard.undo(Some(seat)) {
-                Ok(undone) => {
-                    let did_undo = undone.is_some();
-                    extra.insert(
-                        "undone".to_string(),
-                        undone.map_or(Value::Null, Value::String),
-                    );
-                    if did_undo {
-                        since = 0;
-                        extra.insert("reset_log".to_string(), Value::Bool(true));
-                    }
-                }
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            },
-            "takeback" if post => {
-                if let Err(e) = guard.answer_takeback(body.get_truthy("ok"), Some(seat)) {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            }
-            "start" if post => {
-                if guard.table.humans.first().copied() != Some(seat) {
-                    return send_error(
-                        &ctx.method,
-                        StatusCode::FORBIDDEN,
-                        "only the host can start the game",
-                        &[],
-                    );
-                }
-                guard.fill_with_bots(None);
-            }
-            "hint" => match guard.table.hint(Some(seat)) {
-                Ok(h) => {
-                    extra.insert("hint".to_string(), h);
-                }
-                Err(e) => {
-                    return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]);
-                }
-            },
-            "eval" => {
-                let ev = guard.table.evaluate(Some(seat));
-                extra.insert("eval".to_string(), ev);
-            }
-            "settings" if post => {
-                if body.contains_key("review") {
-                    guard
-                        .table
-                        .review_on
-                        .insert(seat, body.get_truthy("review"));
-                }
-                if body.contains_key("mute_offers") {
-                    guard.mute_offers(seat, body.get_truthy("mute_offers"));
-                }
-            }
-            _ => {
-                return send_error(&ctx.method, StatusCode::NOT_FOUND, "unknown route", &[]);
-            }
+        if let Err(err) = guard.execute_route(
+            route,
+            post,
+            body,
+            seat,
+            &mut since,
+            query_first(query, "ep"),
+            &mut extra,
+        ) {
+            return send_route_error(&ctx.method, err);
         }
     }
 
-    if let Some(ep) = query_first(query, "ep")
-        && ep != guard.table.epoch.to_string()
-    {
-        since = 0;
-        extra.insert("reset_log".to_string(), Value::Bool(true));
-    }
     if let Some(lan) = ctx.app.lan() {
         extra.insert("lan".to_string(), Value::String(lan));
     }
@@ -2713,6 +2328,20 @@ async fn handle_request(
     resp
 }
 
+async fn dispatch_account_route(mut ctx: ReqCtx, route: &str, body: JsonBody) -> Response {
+    if route == "me" {
+        ctx.load_account().await;
+        return handle_me(&ctx);
+    }
+    let route_owned = route.to_string();
+    let method = ctx.method.clone();
+    let local = ctx.local();
+    run_blocking(&method, local, move || {
+        handle_auth(&ctx, &route_owned, &body)
+    })
+    .await
+}
+
 async fn dispatch_request(mut ctx: ReqCtx, uri: &axum::http::Uri, body: Body) -> Response {
     let path = uri.path();
     let query = parse_query(uri.query());
@@ -2745,16 +2374,7 @@ async fn dispatch_request(mut ctx: ReqCtx, uri: &axum::http::Uri, body: Body) ->
             return handle_host_login(&ctx, &parsed);
         }
         if ACCOUNT_ROUTES.contains(&route) {
-            if route == "me" {
-                ctx.load_account().await;
-                return handle_me(&ctx);
-            }
-            let route_owned = route.to_string();
-            let method_for_err = ctx.method.clone();
-            let local_for_err = ctx.local();
-            return tokio::task::spawn_blocking(move || handle_auth(&ctx, &route_owned, &parsed))
-                .await
-                .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
+            return dispatch_account_route(ctx, route, parsed).await;
         }
         if route != "import" {
             ctx.load_account().await;
@@ -2777,27 +2397,16 @@ async fn dispatch_request(mut ctx: ReqCtx, uri: &axum::http::Uri, body: Body) ->
         }
         let empty = JsonBody::empty();
         if ACCOUNT_ROUTES.contains(&route) {
-            if route == "me" {
-                ctx.load_account().await;
-                return handle_me(&ctx);
-            }
-            let route_owned = route.to_string();
-            let method_for_err = ctx.method.clone();
-            let local_for_err = ctx.local();
-            return tokio::task::spawn_blocking(move || handle_auth(&ctx, &route_owned, &empty))
-                .await
-                .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e));
+            return dispatch_account_route(ctx, route, empty).await;
         }
         ctx.load_account().await;
         return handle_api(ctx, route.to_string(), query, empty).await;
     }
 
     let path_owned = path.to_string();
-    let method_for_err = ctx.method.clone();
-    let local_for_err = ctx.local();
-    tokio::task::spawn_blocking(move || serve_static(&ctx, &path_owned))
-        .await
-        .unwrap_or_else(|e| blocking_join_error(&method_for_err, local_for_err, e))
+    let method = ctx.method.clone();
+    let local = ctx.local();
+    run_blocking(&method, local, move || serve_static(&ctx, &path_owned)).await
 }
 
 /// Build the Axum router backed by `app`.

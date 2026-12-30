@@ -560,6 +560,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hexfield-wasm"
+version = "3.1.0"
+dependencies = [
+ "hexfield",
+]
+
+[[package]]
 name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

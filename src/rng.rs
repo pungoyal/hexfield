@@ -386,8 +386,26 @@ impl<'de> Deserialize<'de> for Seed {
 }
 
 /// Fill a byte buffer from the OS cryptographic random source.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn fill_secure_random(buf: &mut [u8]) -> Result<(), getrandom::Error> {
     getrandom::fill(buf)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    fn hexfield_random_bytes(ptr: *mut u8, len: usize);
+}
+
+/// Fill a byte buffer from the browser's `crypto.getRandomValues`.
+#[cfg(target_arch = "wasm32")]
+pub fn fill_secure_random(buf: &mut [u8]) -> Result<(), std::convert::Infallible> {
+    if !buf.is_empty() {
+        unsafe {
+            hexfield_random_bytes(buf.as_mut_ptr(), buf.len());
+        }
+    }
+    Ok(())
 }
 
 /// Draw a cryptographically secure random `u64` from the OS CSPRNG.

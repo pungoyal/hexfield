@@ -4,15 +4,17 @@
 //! deploys and rollbacks share the same SQLite database without migrations.
 
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::record::now_unix_f64;
+use crate::store;
+use crate::web::passkey::b64u;
 
 pub const SESSION_DAYS: u64 = 30;
 pub const MAX_NAME_LEN: usize = 14;
@@ -142,7 +144,7 @@ pub fn validate_name(raw: &str) -> Result<String, AccountError> {
 
 /// Check whether `id` is a valid 32-lowercase-hex-digit account id.
 pub fn is_valid_user_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    store::is_valid_owner(id)
 }
 
 /// Generate a fresh 16-byte WebAuthn user handle and its 32-char lowercase hex account id.
@@ -157,19 +159,6 @@ pub fn generate_user_handle() -> Result<([u8; 16], String), AccountError> {
     Ok((handle, hex))
 }
 
-/// Default Hexfield data directory (`$HEXFIELD_HOME` or `$HOME/.hexfield`).
-pub fn default_home() -> PathBuf {
-    if let Ok(home) = std::env::var("HEXFIELD_HOME")
-        && !home.is_empty()
-    {
-        return PathBuf::from(home);
-    }
-    let user_home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    user_home.join(".hexfield")
-}
-
 /// Open and initialize an `accounts.db` connection with WAL, foreign keys, and busy timeout.
 pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
@@ -179,33 +168,11 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn now_unix_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs_f64()
-}
-
 fn is_constraint_violation(err: &rusqlite::Error) -> bool {
     matches!(
         err,
         rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation
     )
-}
-
-fn create_dir_private(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(dir)
-    }
 }
 
 /// Thread-safe SQLite store for player accounts, passkeys, and sessions.
@@ -217,7 +184,7 @@ impl Accounts {
     /// Open `accounts.db` at an explicit file path, initializing schema and purging expired sessions.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, AccountError> {
         let conn = open_db(path.as_ref())?;
-        conn.execute("delete from sessions where expires < ?1", [now_unix_secs()])?;
+        conn.execute("delete from sessions where expires < ?1", [now_unix_f64()])?;
         Ok(Self {
             db: Mutex::new(conn),
         })
@@ -226,13 +193,8 @@ impl Accounts {
     /// Create `home` with mode `0700` (on Unix) and open `<home>/accounts.db`.
     pub fn open_in_home(home: impl AsRef<Path>) -> Result<Self, AccountError> {
         let home = home.as_ref();
-        create_dir_private(home)?;
+        store::create_dir_0700(home)?;
         Self::open(home.join("accounts.db"))
-    }
-
-    /// Open `$HEXFIELD_HOME/accounts.db` (or `$HOME/.hexfield/accounts.db`).
-    pub fn open_default() -> Result<Self, AccountError> {
-        Self::open_in_home(default_home())
     }
 
     fn lock_db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -284,7 +246,7 @@ impl Accounts {
             cred_id,
             public_key,
             sign_count,
-            now_unix_secs(),
+            now_unix_f64(),
         )
     }
 
@@ -354,7 +316,7 @@ impl Accounts {
     /// (a cloned passkey). A `sign_count` of `0` is allowed only when the stored counter
     /// is also `0` (for authenticators that do not maintain a counter).
     pub fn used(&self, cred_id: &[u8], sign_count: u32) -> Result<bool, AccountError> {
-        self.used_at(cred_id, sign_count, now_unix_secs())
+        self.used_at(cred_id, sign_count, now_unix_f64())
     }
 
     /// Deterministic timestamp variant of [`Self::used`].
@@ -375,14 +337,14 @@ impl Accounts {
 
     /// Create a new 30-day session for `user_id` and return the unpadded base64url cookie token.
     pub fn start_session(&self, user_id: &str) -> Result<String, AccountError> {
-        self.start_session_at(user_id, now_unix_secs())
+        self.start_session_at(user_id, now_unix_f64())
     }
 
     /// Deterministic timestamp variant of [`Self::start_session`].
     pub fn start_session_at(&self, user_id: &str, now_secs: f64) -> Result<String, AccountError> {
         let mut raw = [0u8; 32];
         getrandom::fill(&mut raw)?;
-        let token = URL_SAFE_NO_PAD.encode(raw);
+        let token = b64u(&raw);
         let digest = hash_token(&token);
         let expires = now_secs + (SESSION_DAYS * 86_400) as f64;
         let conn = self.lock_db();
@@ -406,7 +368,7 @@ impl Accounts {
 
     /// Resolve the signed-in account for a session cookie token, or `None` if missing/expired.
     pub fn user(&self, token: &str) -> Result<Option<SessionUser>, AccountError> {
-        self.user_at(token, now_unix_secs())
+        self.user_at(token, now_unix_f64())
     }
 
     /// Deterministic timestamp variant of [`Self::user`].
@@ -468,13 +430,6 @@ impl Accounts {
             params![i64::from(on), user_id],
         )?;
         Ok(changed == 1)
-    }
-
-    /// Delete all sessions whose expiry is strictly before `now_secs`.
-    pub fn purge_expired_sessions(&self, now_secs: f64) -> Result<usize, AccountError> {
-        let conn = self.lock_db();
-        let removed = conn.execute("delete from sessions where expires < ?1", [now_secs])?;
-        Ok(removed)
     }
 
     /// Explicitly close the underlying SQLite connection.

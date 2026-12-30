@@ -7,6 +7,10 @@
 <meta name="description" content="A hex-board settling and trading strategy game for 3–6 players with tough bots, a built-in coach, replays, and multiplayer.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#14272f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="art/icon-192.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7-12-7V9z' fill='%23b84222'/%3E%3Cpath d='M16 8l7 4v8l-7 4-7-4v-8z' fill='none' stroke='%23faf7f1' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="js/app.js"></script>
@@ -56,6 +60,7 @@
       <button class="btn ghost study-toggle" id="btn-study" aria-pressed="false" title="Open or close Deep Study coach rail"><svg><use href="#i-coach"/></svg><span id="study-label">Coach</span></button>
       <button class="btn ghost log-toggle" id="btn-log" aria-pressed="false" title="Open or close game log and table settings"><svg><use href="#i-log"/></svg><span>Log</span></button>
       <button class="btn ghost" id="btn-games" data-key="⇧G" title="Saved games, replays and your progress (Shift+G)"><svg><use href="#i-chart"/></svg><span>Games</span></button>
+      <button class="btn ghost offline-pill" id="btn-offline" title="Playing offline on this device — click to reconnect" hidden><span>Offline</span></button>
       <button class="btn ghost" id="btn-account" title="Your account" hidden><svg><use href="#i-user"/></svg><span></span></button>
       <button class="btn ghost" id="btn-help" data-key="?" title="Rules and shortcuts (?)"><svg><use href="#i-help"/></svg><span>Help</span></button>
       <button class="btn ghost minimal-toggle" id="btn-minimal" data-key="⇧X" aria-pressed="false" aria-label="Switch to Kid Mode" title="Kid Mode — simple, friendly tabletop with coach off (Shift+X)"><svg><use href="#i-minimal"/></svg><span>Kid</span></button>
@@ -233,7 +238,7 @@
       </fieldset>
     </div>
     <p class="seg-note muted" id="new-size-note"></p>
-    <p class="seg-note muted" id="new-level-note">Easy plays its first idea and slips often · Medium looks two moves ahead · Hard searches four moves deep and never slips on purpose.</p>
+    <p class="seg-note muted">Easy plays its first idea and slips often · Medium looks two moves ahead · Hard searches four moves deep and never slips on purpose.</p>
     <fieldset class="seg" id="new-seat"><legend>Your seat</legend>
       <label data-key="⇧0"><input type="radio" name="seat" value="" checked>Random</label>
       <label data-key="⇧1"><input type="radio" name="seat" value="1">1st</label>
@@ -243,7 +248,7 @@
       <label class="seat5" data-key="⇧5"><input type="radio" name="seat" value="5">5th</label>
       <label class="seat6" data-key="⇧6"><input type="radio" name="seat" value="6">6th</label>
     </fieldset>
-    <fieldset class="seg" id="new-experience"><legend>Table &amp; coach</legend>
+    <fieldset class="seg"><legend>Table &amp; coach</legend>
       <label title="Full telemetry with live coach reviews, hints, and trade advice"><input type="radio" name="experience" value="full" checked>Full + Coach</label>
       <label title="Full table telemetry with all coaching switched off"><input type="radio" name="experience" value="nocoach">No Coach</label>
       <label title="Simple, friendly kid mode — big buttons, golden stars, confetti, and no distractions"><input type="radio" name="experience" value="minimal">Kid Mode</label>
@@ -311,7 +316,7 @@
             <span class="ts-lbl">You give</span>
             <div class="ts-cards" id="stage-give"></div>
           </div>
-          <div class="ts-swap" id="ts-swap" aria-hidden="true">⇄</div>
+          <div class="ts-swap" aria-hidden="true">⇄</div>
           <div class="ts-well ts-want">
             <span class="ts-lbl">You want</span>
             <div class="ts-cards" id="stage-want"></div>
@@ -324,12 +329,12 @@
         </div>
       </div>
       <div class="pick-row-head">
-        <span class="pick-label" id="give-label">Tap to give</span>
-        <span class="pick-hint muted" id="give-hint">your hand</span>
+        <span class="pick-label">Tap to give</span>
+        <span class="pick-hint muted">your hand</span>
       </div>
       <div class="picks" id="offer-give"></div>
       <div class="pick-row-head">
-        <span class="pick-label" id="want-label">Tap what you want</span>
+        <span class="pick-label">Tap what you want</span>
         <div class="offer-presets" id="offer-presets"></div>
       </div>
       <div class="picks" id="offer-get"></div>

@@ -7,16 +7,16 @@ Rust crate with a build-free HTML/CSS/JS client in `static/` (no bundler or npm 
 Enable the pre-commit hook once: `git config core.hooksPath .githooks`. It runs:
 
 - `cargo fmt --check`
-- `cargo clippy --all-targets -- -D warnings`
+- `cargo clippy --workspace --all-targets -- -D warnings` (plus `cargo clippy -p hexfield-wasm --target wasm32-unknown-unknown -- -D warnings` when touching core/session/wasm code)
 - `cargo test --locked`
-- `node --test tests/js/*.test.mjs` and `node --check static/js/*.js`
+- `node --test tests/js/*.test.mjs` and `node --check static/js/*.js static/sw.js`
 
-For `static/` changes, also run `node tools/e2e.mjs` against a running `hexfield-web` and `node tools/e2e-accounts.mjs http://localhost:<port>/ <host-key>` against `hexfield-web --accounts --host-key <host-key> --no-browser` (`localhost` is required for WebAuthn passkeys).
+For `static/` or `wasm/` changes, build `cargo build --release --locked -p hexfield-wasm --target wasm32-unknown-unknown` and also run `node tools/e2e.mjs`, `node tools/e2e-accounts.mjs http://localhost:<port>/ <host-key>`, and `node tools/e2e-offline.mjs http://localhost:<port>/` against `hexfield-web --accounts --host-key <host-key> --no-browser` (`localhost` is required for WebAuthn passkeys and Service Workers).
 
 ## Code & Storage Invariants
 
 - **Save and seed compatibility:** Saved games (v2/v3 in `src/record.rs`) and CPython-compatible MT19937 board generation (`src/rng.rs`) must replay identically. Put new game rules behind off-by-default options, and store additive metadata in `Record.meta`.
-- **Browser UI invariants:** Keep zero unsolicited hints whenever Coach is off (`No Coach` / `Kid Mode`), keep the 5-card trade picker DOM & WebP `<img>` elements persistent in `renderPickGrid` (no mobile flicker), keep mobile toasts above `.tray` (never covering `#btn-undo`), and emit `X-Hexfield-Build` when `HEXFIELD_BUILD` is set for live client update notifications.
+- **Browser UI invariants:** Keep zero unsolicited hints whenever Coach is off (`No Coach` / `Kid Mode`), keep the 5-card trade picker DOM & WebP `<img>` elements persistent in `renderPickGrid` (no mobile flicker), keep mobile toasts above `.tray` (never covering `#btn-undo`), emit `X-Hexfield-Build` when `HEXFIELD_BUILD` is set for live client update notifications, keep `SHELL_ASSETS` in `static/sw.js` in sync with `static/` files, and keep `#btn-new` hidden on `--accounts` servers until a user is approved to host or explicitly enters offline mode.
 - **Storage rollbacks:** Live deploys overlap old/new containers and rollbacks run the old image on new data. Make `accounts.db` and save-format changes backward-compatible across releases: stop reading in one release, remove in a later one.
 - **Bot strength:** Bot-strength changes require `cargo run --release --bin selfplay -- ...` showing 95% CI > 50%.
 - **SQL & formatting:** Prefer one atomic SQL statement over read-then-write (see `Accounts::used_at` in `src/web/accounts.rs`). Use `#[rustfmt::skip]` only where layout carries meaning (`BEGINNER_TILES` in `src/constants.rs`).

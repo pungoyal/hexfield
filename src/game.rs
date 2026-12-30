@@ -999,6 +999,14 @@ impl GameState {
         self.public_fame(p) + self.landmarks(p)
     }
 
+    pub fn round(&self) -> usize {
+        if self.turn > 0 {
+            (self.turn - 1) / self.n + 1
+        } else {
+            0
+        }
+    }
+
     pub fn can_afford(&self, p: usize, cost: &[i32; 5]) -> bool {
         if let Some(ref sh) = self.sim_hands {
             (0..NUM_RESOURCES).all(|i| sh[p][i] >= cost[i] as f64)

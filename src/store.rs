@@ -9,18 +9,27 @@
 
 use std::collections::HashMap;
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, OpenOptions};
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{LazyLock, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::UNIX_EPOCH;
 
+#[cfg(not(target_arch = "wasm32"))]
 use chrono::Local;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use crate::record::{READABLE_VERSIONS, Record, RecordError, Seat, now_unix_f64};
+use crate::game::{GameState, Phase};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::record::now_unix_f64;
+use crate::record::{READABLE_VERSIONS, Record, RecordError, Seat};
 use crate::rng::{Seed, fill_secure_random};
 
 pub const KEEP: usize = 200;
@@ -92,6 +101,7 @@ impl From<RecordError> for StoreError {
 }
 
 /// Default Hexfield data directory (`$HEXFIELD_HOME` or `~/.hexfield`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn home() -> PathBuf {
     if let Ok(val) = std::env::var("HEXFIELD_HOME")
         && !val.is_empty()
@@ -105,6 +115,7 @@ pub fn home() -> PathBuf {
 }
 
 /// Ensure and return the games directory for `owner` under `home_dir` (mode `0700` on Unix).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn games_dir_in(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError> {
     let mut dir = home_dir.join("games");
     if !owner.is_empty() {
@@ -117,11 +128,8 @@ pub fn games_dir_in(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError>
     Ok(dir)
 }
 
-pub fn games_dir(owner: &str) -> Result<PathBuf, StoreError> {
-    games_dir_in(&home(), owner)
-}
-
-fn create_dir_0700(dir: &Path) -> std::io::Result<()> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn create_dir_0700(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -137,6 +145,7 @@ fn create_dir_0700(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Format a new game id matching Python's `YYYYMMDD-HHMMSS-<6 hex>`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn new_id() -> String {
     let mut bytes = [0u8; 3];
     let _ = fill_secure_random(&mut bytes);
@@ -149,6 +158,33 @@ pub fn new_id() -> String {
     )
 }
 
+/// Format a new game id on wasm32 (`YYYYMMDD-HHMMSS-<6 hex>` in UTC).
+#[cfg(target_arch = "wasm32")]
+pub fn new_id() -> String {
+    let mut bytes = [0u8; 3];
+    let _ = fill_secure_random(&mut bytes);
+    let secs = crate::record::now_unix_f64().max(0.0) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (h, m, s) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    // Howard Hinnant's civil_from_days algorithm (UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = y + i64::from(mo <= 2);
+    format!(
+        "{yr:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}-{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2]
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn game_path_in(home_dir: &Path, gid: &str, owner: &str) -> Result<PathBuf, StoreError> {
     if !is_valid_id(gid) {
         return Err(StoreError::BadId("bad game id".to_string()));
@@ -157,6 +193,7 @@ fn game_path_in(home_dir: &Path, gid: &str, owner: &str) -> Result<PathBuf, Stor
 }
 
 /// Atomically save a game record (writes to a `.tmp` sibling and renames into place).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_in(
     home_dir: &Path,
     gid: &str,
@@ -204,16 +241,8 @@ pub fn save_in(
     Ok(())
 }
 
-pub fn save(
-    gid: &str,
-    record: &mut Record,
-    owner: &str,
-    live: &Map<String, Value>,
-) -> Result<(), StoreError> {
-    save_in(&home(), gid, record, owner, live)
-}
-
 /// Load a saved game record and its `live` map.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_in(
     home_dir: &Path,
     gid: &str,
@@ -224,11 +253,8 @@ pub fn load_in(
     Ok(Record::loads_with_live(&text)?)
 }
 
-pub fn load(gid: &str, owner: &str) -> Result<(Record, Map<String, Value>), StoreError> {
-    load_in(&home(), gid, owner)
-}
-
 /// Delete a saved game file. Returns `Ok(true)` if removed, `Ok(false)` if it did not exist.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn delete_in(home_dir: &Path, gid: &str, owner: &str) -> Result<bool, StoreError> {
     let path = game_path_in(home_dir, gid, owner)?;
     match fs::remove_file(&path) {
@@ -238,22 +264,16 @@ pub fn delete_in(home_dir: &Path, gid: &str, owner: &str) -> Result<bool, StoreE
     }
 }
 
-pub fn delete(gid: &str, owner: &str) -> Result<bool, StoreError> {
-    delete_in(&home(), gid, owner)
-}
-
 /// Remove every saved game of an account.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn delete_owner_in(home_dir: &Path, owner: &str) {
     if is_valid_owner(owner) {
         let _ = fs::remove_dir_all(home_dir.join("games").join("users").join(owner));
     }
 }
 
-pub fn delete_owner(owner: &str) {
-    delete_owner_in(&home(), owner);
-}
-
 /// Whose saved online game `gid` is, or `None`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn online_owner_in(home_dir: &Path, gid: &str) -> Option<String> {
     if !is_valid_id(gid) {
         return None;
@@ -293,20 +313,19 @@ pub fn online_owner_in(home_dir: &Path, gid: &str) -> Option<String> {
     None
 }
 
-pub fn online_owner(gid: &str) -> Option<String> {
-    online_owner_in(&home(), gid)
-}
-
 // ------------------------------------------------------------------ listing
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CachedVersion {
     Int(i64),
     Other,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type CacheKey = (PathBuf, u128, u64);
 
+#[cfg(not(target_arch = "wasm32"))]
 static VERSION_CACHE: LazyLock<Mutex<HashMap<CacheKey, CachedVersion>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -371,11 +390,7 @@ impl<'de> Deserialize<'de> for SummaryFile {
                         }
                     }
                 }
-                let readable = out
-                    .version
-                    .as_ref()
-                    .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
-                    .is_some_and(|v| READABLE_VERSIONS.iter().any(|&r| r as i64 == v));
+                let readable = json_int_strict(out.version.as_ref()).is_some_and(is_readable_ver);
                 out.meta = raw_meta.and_then(|v| match v {
                     Value::Object(m) => Some(m),
                     _ => None,
@@ -398,17 +413,61 @@ impl<'de> Deserialize<'de> for SummaryFile {
     }
 }
 
-fn is_truthy(v: Option<&Value>) -> bool {
+fn json_int_strict(v: Option<&Value>) -> Option<i64> {
+    v.and_then(|x| (!x.is_boolean()).then(|| x.as_i64()).flatten())
+}
+
+fn is_readable_ver(v: i64) -> bool {
+    READABLE_VERSIONS.iter().any(|&r| r as i64 == v)
+}
+
+/// Python-compatible JSON truthiness (used across store, web API, and passkey verification).
+pub(crate) fn is_json_truthy(v: &Value) -> bool {
     match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(m)) => !m.is_empty(),
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(m) => !m.is_empty(),
     }
 }
 
+/// Update `rec.meta` with current `round`, plus `result` and `coach` summary when finished.
+pub(crate) fn update_record_meta(rec: &mut Record, s: &GameState, human: usize) {
+    let round = s.round();
+    rec.meta.insert("round".to_string(), Value::from(round));
+    if s.phase == Phase::Over {
+        let fame: Vec<i32> = (0..s.n).map(|p| s.fame(p)).collect();
+        rec.meta.insert(
+            "result".to_string(),
+            serde_json::json!({
+                "winner": s.winner,
+                "fame": fame,
+                "rounds": round,
+                "human": human,
+            }),
+        );
+        let coach = review_summary(&rec.reviews, human)
+            .and_then(|summary| serde_json::to_value(summary).ok())
+            .unwrap_or(Value::Null);
+        rec.meta.insert("coach".to_string(), coach);
+    } else {
+        rec.meta.remove("result");
+        rec.meta.remove("coach");
+    }
+}
+
+/// Serialize a [`GameSummary`] to JSON with its `"live"` status flag attached.
+pub(crate) fn summary_to_json(summary: GameSummary, live: bool) -> Value {
+    let mut v = serde_json::to_value(summary).expect("GameSummary serializes");
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("live".to_string(), Value::Bool(live));
+    }
+    v
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn scan_files(
     home_dir: &Path,
     owner: &str,
@@ -440,15 +499,12 @@ fn scan_files(
     Ok(files)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_and_cache(key: &CacheKey) -> Option<SummaryFile> {
     let parsed = fs::read_to_string(&key.0)
         .ok()
         .and_then(|text| serde_json::from_str::<SummaryFile>(&text).ok());
-    let cached = match parsed
-        .as_ref()
-        .and_then(|d| d.version.as_ref())
-        .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
-    {
+    let cached = match json_int_strict(parsed.as_ref().and_then(|d| d.version.as_ref())) {
         Some(v) => CachedVersion::Int(v),
         None => CachedVersion::Other,
     };
@@ -460,16 +516,32 @@ fn read_and_cache(key: &CacheKey) -> Option<SummaryFile> {
     parsed
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn is_readable_version(v: &CachedVersion) -> bool {
     match *v {
-        CachedVersion::Int(n) => READABLE_VERSIONS.iter().any(|&r| r as i64 == n),
+        CachedVersion::Int(n) => is_readable_ver(n),
         CachedVersion::Other => false,
     }
 }
 
+/// Parse a saved game JSON string into a [`GameSummary`] if this version can read it.
+pub fn summary_from_json(gid: String, text: &str) -> Option<GameSummary> {
+    let data = serde_json::from_str::<SummaryFile>(text).ok()?;
+    let readable = json_int_strict(data.version.as_ref()).is_some_and(is_readable_ver);
+    readable.then(|| build_summary(gid, data))
+}
+
+/// True if `text` is a valid Hexfield JSON file written in another integer save format.
+pub fn is_other_version_json(text: &str) -> bool {
+    let Ok(data) = serde_json::from_str::<SummaryFile>(text) else {
+        return false;
+    };
+    json_int_strict(data.version.as_ref()).is_some_and(|ver| !is_readable_ver(ver))
+}
+
 fn build_summary(gid: String, data: SummaryFile) -> GameSummary {
     let meta = data.meta.unwrap_or_default();
-    let finished = is_truthy(meta.get("result"));
+    let finished = meta.get("result").is_some_and(is_json_truthy);
     let seed = if finished {
         data.seed.and_then(|raw| {
             Seed::from_raw_json(&raw)
@@ -506,6 +578,7 @@ fn build_summary(gid: String, data: SummaryFile) -> GameSummary {
 }
 
 /// List the newest `limit` games this version can open (skips unreadable files).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list_games_in(
     home_dir: &Path,
     limit: usize,
@@ -527,11 +600,7 @@ pub fn list_games_in(
         let Some(data) = read_and_cache(&key) else {
             continue;
         };
-        let readable = data
-            .version
-            .as_ref()
-            .and_then(|v| if v.is_boolean() { None } else { v.as_i64() })
-            .is_some_and(|v| READABLE_VERSIONS.iter().any(|&r| r as i64 == v));
+        let readable = json_int_strict(data.version.as_ref()).is_some_and(is_readable_ver);
         if readable {
             out.push(build_summary(gid, data));
         }
@@ -539,11 +608,8 @@ pub fn list_games_in(
     Ok(out)
 }
 
-pub fn list_games(limit: usize, owner: &str) -> Result<Vec<GameSummary>, StoreError> {
-    list_games_in(&home(), limit, owner)
-}
-
 /// Count saved games in `owner`'s folder written in another integer save format.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn other_versions_in(home_dir: &Path, owner: &str) -> Result<usize, StoreError> {
     let mut n = 0usize;
     for (mtime, _gid, path, size) in scan_files(home_dir, owner)? {
@@ -561,7 +627,7 @@ pub fn other_versions_in(home_dir: &Path, owner: &str) -> Result<usize, StoreErr
             }
         };
         if let CachedVersion::Int(ver) = v
-            && !READABLE_VERSIONS.iter().any(|&r| r as i64 == ver)
+            && !is_readable_ver(ver)
         {
             n += 1;
         }
@@ -569,11 +635,8 @@ pub fn other_versions_in(home_dir: &Path, owner: &str) -> Result<usize, StoreErr
     Ok(n)
 }
 
-pub fn other_versions(owner: &str) -> Result<usize, StoreError> {
-    other_versions_in(&home(), owner)
-}
-
 /// Drop the oldest games beyond `keep` (finished games before unfinished ones).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn prune_in(home_dir: &Path, keep: usize, owner: &str) -> Result<usize, StoreError> {
     let mut games = list_games_in(home_dir, 1_000_000, owner)?;
     if games.len() <= keep {
@@ -591,10 +654,6 @@ pub fn prune_in(home_dir: &Path, keep: usize, owner: &str) -> Result<usize, Stor
         let _ = delete_in(home_dir, &g.id, owner);
     }
     Ok(extra)
-}
-
-pub fn prune(keep: usize, owner: &str) -> Result<usize, StoreError> {
-    prune_in(&home(), keep, owner)
 }
 
 // ---------------------------------------------------------------- statistics
@@ -620,7 +679,7 @@ pub fn review_summary(reviews: &[Value], seat: usize) -> Option<ReviewSummary> {
         .iter()
         .filter(|r| {
             r.get("seat").and_then(Value::as_u64) == Some(seat as u64)
-                && !is_truthy(r.get("forced"))
+                && !r.get("forced").is_some_and(is_json_truthy)
         })
         .collect();
     if revs.is_empty() {
@@ -698,13 +757,12 @@ pub struct StatsResult {
     pub groups: HashMap<String, StatsGroup>,
 }
 
-/// Coach statistics across finished solo games, oldest first.
-pub fn stats_in(home_dir: &Path, limit: usize, owner: &str) -> Result<StatsResult, StoreError> {
+/// Coach statistics across finished solo games, oldest first (from newest-first `games`).
+pub fn stats_from_summaries(games: Vec<GameSummary>) -> StatsResult {
     let mut rows = Vec::new();
     let mut groups: HashMap<String, (usize, f64, usize)> = HashMap::new();
     let mut won = 0usize;
 
-    let games = list_games_in(home_dir, limit, owner)?;
     for g in games.into_iter().rev() {
         let Some(ref res) = g.result else {
             continue;
@@ -789,13 +847,15 @@ pub fn stats_in(home_dir: &Path, limit: usize, owner: &str) -> Result<StatsResul
         })
         .collect();
 
-    Ok(StatsResult {
+    StatsResult {
         games: rows,
         won,
         groups: out_groups,
-    })
+    }
 }
 
-pub fn stats(limit: usize, owner: &str) -> Result<StatsResult, StoreError> {
-    stats_in(&home(), limit, owner)
+/// Coach statistics across finished solo games, oldest first.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stats_in(home_dir: &Path, limit: usize, owner: &str) -> Result<StatsResult, StoreError> {
+    Ok(stats_from_summaries(list_games_in(home_dir, limit, owner)?))
 }

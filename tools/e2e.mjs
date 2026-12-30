@@ -8,7 +8,7 @@
 // six-player board. Exits non-zero on the first failure or on any script error in the
 // page.
 
-import { launch } from "./browser.mjs";
+import { launch, startGame } from "./browser.mjs";
 
 const URL = process.argv[2] || "http://127.0.0.1:8765/";
 const SHOTS = process.argv[3];
@@ -28,19 +28,7 @@ const state = (p) => p.eval(`(async () => {
     dlg: [...document.querySelectorAll("dialog[open]")].map((d) => d.id) };
 })()`);
 
-async function newGame(p, picks) {
-  await p.eval(`document.querySelector("#dlg-new").open || document.querySelector("#btn-new").click()`);
-  await p.waitFor(`document.querySelector("#dlg-new").open`, 8000, "the new game dialog");
-  await p.eval(`(() => {
-    const f = document.querySelector("#form-new");
-    for (const [name, value] of ${JSON.stringify(Object.entries(picks))}) {
-      const radio = f.querySelector('[name="' + name + '"][value="' + value + '"]');
-      if (radio) radio.click(); else f.elements[name].value = value;
-    }
-    f.querySelector('button[value="start"]').click();
-  })()`);
-  await p.waitFor(`!document.querySelector("#dlg-new").open && document.querySelectorAll("#board .hex-tile").length > 0`, 8000, "the board");
-}
+const newGame = (p, picks) => startGame(p, picks);
 
 // Space on the board: the first press only shows the letters and pips, so press again to build
 async function obvious(p) {

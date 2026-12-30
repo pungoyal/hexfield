@@ -50,16 +50,25 @@ export function renderEvalBar(rows = null) {
 // the coach panel answers one decision; it closes once the game moves on
 export const decisionKey = () => `${S.gid}|${S.turn}|${S.phase}|${S.actor}|${S.ev_total}`;
 let pinnedRev = null;
+const QUALITY = ["best", "good", "inaccuracy", "mistake", "blunder"];
+function requireCoach() {
+  if (coachEnabled()) return true;
+  toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200);
+  return false;
+}
+function unpinReviews() {
+  for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned");
+}
 export function clearPinnedReview() {
   const had = !!pinnedRev;
   pinnedRev = null;
-  for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned");
+  unpinReviews();
   if (had) clearGlow();
   return had;
 }
 export function pinReview(li) {
   const next = pinnedRev === li ? null : li;
-  for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned");
+  unpinReviews();
   pinnedRev = next;
   if (pinnedRev) pinnedRev.classList.add("pinned");
   restoreReviewGlow();
@@ -71,7 +80,7 @@ export function restoreReviewGlow() {
     glowCompare(pinnedRev.dataset.b ? JSON.parse(pinnedRev.dataset.b) : null, pinnedRev.dataset.a ? JSON.parse(pinnedRev.dataset.a) : null);
   }
 }
-export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; pinnedRev = null; for (const x of $$("#reviews .rev.pinned")) x.classList.remove("pinned"); clearGlow(); }
+export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; pinnedRev = null; unpinReviews(); clearGlow(); }
 
 // ------------------------------------------------------------------ coach
 export function newReviews() {
@@ -114,7 +123,6 @@ export function renderReviews() {
     return;
   }
   // how the decisions split by verdict, as one bar
-  const QUALITY = ["best", "good", "inaccuracy", "mistake", "blunder"];
   const cnt = Object.fromEntries(QUALITY.map((q) => [q, real.filter((r) => r.verdict === q).length]));
   $("#accuracy").innerHTML = `<div class="acc-top" title="${ACCURACY_NOTE}"><b class="acc-n">${accuracy(real)}%</b><span>accuracy</span>
       <span class="acc-meta">${real.filter((r) => r.delta < 0.2).length} of ${real.length} best or good · <b>${totalLost(real).toFixed(2)}</b> fame given up</span></div>
@@ -123,7 +131,7 @@ export function renderReviews() {
   ol.innerHTML = real.slice().reverse().slice(0, 60).map(reviewItem).join("");
 }
 
-export function reviewItem(r) {
+function reviewItem(r) {
   return `<li class="rev v-${r.verdict}" tabindex="0" title="Hover or click to compare on the board" ${r.action ? `data-a='${JSON.stringify(r.action)}'` : ""} ${r.best_action ? `data-b='${JSON.stringify(r.best_action)}'` : ""}>
     <div class="rev-top">
       <span class="vd-pill vd-${r.verdict}">${symbol(r.verdict)} ${r.verdict}</span>
@@ -134,7 +142,7 @@ export function reviewItem(r) {
 }
 
 export function showFullReview() {
-  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
+  if (!requireCoach()) return;
   const revs = S?.reviews || [];
   const real = scored(revs);
   const counts = {};
@@ -147,14 +155,13 @@ export function showFullReview() {
       <td class="muted">${r.forced ? "—" : r.delta < 0.05 ? "same as yours" : esc(human(r.best))}</td></tr>`).join("");
   openInfo("Every move, rated", `
     <p class="muted">Each of your decisions compared with the engine's best line. The number is the fame it gave up (1.00 is about one village). Forced moves (only one sensible choice) are listed but not scored.</p>
-    <div class="vcounts">${["best", "good", "inaccuracy", "mistake", "blunder"].map((k) => `<span class="vd vd-${k}">${symbol(k)} ${k} ${counts[k] || 0}</span>`).join("")}</div>
+    <div class="vcounts">${QUALITY.map((k) => `<span class="vd vd-${k}">${symbol(k)} ${k} ${counts[k] || 0}</span>`).join("")}</div>
     <p>Accuracy <b>${accuracy(real)}%</b> · <span class="term" title="${FAME_LOST}">fame given up</span> <b>${totalLost(real).toFixed(2)}</b> · ${revs.length} moves</p>
     <div class="table-scroll"><table class="info-table review-table"><thead><tr><th>Turn</th><th>Your move</th><th>Verdict</th><th>Lost</th><th>Engine's best</th></tr></thead><tbody>${rows}</tbody></table></div>`, true);
 }
 
 export async function showHint() {
-  if (!S) return;
-  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
+  if (!S || !requireCoach()) return;
   if (!myDecision() && !S.pending_offer) { toast("Hints are for your decisions", "Wait for your turn.", "var(--muted)", 2200); return; }
   if (S.pending_offer) return askCoachOffer();
   setStudy(true, "coach");
@@ -269,8 +276,7 @@ export async function askCoachOffer() {
 }
 
 export async function showEval() {
-  if (!S) return;
-  if (!coachEnabled()) { toast("Coach is off", "Press Shift+K to turn coaching back on.", "var(--muted)", 2200); return; }
+  if (!S || !requireCoach()) return;
   setStudy(true, "coach");
   await coachPanel("Evaluating…", async () => {
     const rows = (await api("eval")).eval.rows;

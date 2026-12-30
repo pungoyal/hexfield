@@ -337,13 +337,6 @@ impl EvalParams {
     pub fn for_style(style: &str) -> Result<Self, String> {
         Self::make(style, None)
     }
-
-    pub fn to_map(&self) -> BTreeMap<String, f64> {
-        PARAM_NAMES
-            .iter()
-            .map(|&k| (k.to_string(), self.get(k).unwrap()))
-            .collect()
-    }
 }
 
 /// Difficulty search parameters (matches `LEVELS`).
@@ -1098,6 +1091,9 @@ pub struct AIPlayer {
     bandit_plan: Option<((usize, usize), Action, String)>,
 }
 
+/// Snapshot of an [`AIPlayer`]'s mutable RNG and per-turn proposal state for undo support.
+pub type AgentSnapshot = (PyRandom, Option<(usize, usize)>);
+
 impl AIPlayer {
     pub const SETTLE_SCALE: f64 = 0.1;
     pub const SETTLE_SCALE_1: f64 = 0.066;
@@ -1152,12 +1148,12 @@ impl AIPlayer {
     }
 
     /// Snapshot mutable RNG and per-turn proposal state for undo support.
-    pub fn save_state(&self) -> (PyRandom, Option<(usize, usize)>) {
+    pub fn save_state(&self) -> AgentSnapshot {
         (self.rng.clone(), self.proposed)
     }
 
     /// Restore mutable RNG and per-turn proposal state on undo.
-    pub fn restore_state(&mut self, state: (PyRandom, Option<(usize, usize)>)) {
+    pub fn restore_state(&mut self, state: AgentSnapshot) {
         self.rng = state.0;
         self.proposed = state.1;
         self.no_win = None;

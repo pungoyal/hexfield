@@ -1,12 +1,13 @@
 // Beyond one live game: saved games, your progress, the replay viewer, online lobbies
 // and pass-and-play.
 
-import { apply, enter, pump } from "./app.js";
+import { apply, enter, enterLive, pump } from "./app.js";
 import { clearGlow, fitBoard, glowCompare } from "./board.js";
 import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { fmtWhen, replayStep, sparkPoints } from "./logic.js";
+import { offline } from "./offline.js";
 import { G, S, api, els, session, setSession } from "./state.js";
 import { human, plain, short, symbol } from "./text.js";
 import { $, $$, esc, onThisComputer, pc, setHTML, sleep } from "./util.js";
@@ -24,7 +25,8 @@ export async function openGames(which = tab) {
   try {
     if (tab === "saved") {
       const res = await api("games"), n = res.other_versions || 0;
-      body.innerHTML = savedHTML(res.games) + (n ? `<p class="coach-note">${n} saved game${n === 1 ? " was" : "s were"} written by another version of Hexfield and can't be opened by this one. ${n === 1 ? "It is" : "They are"} still on the server's disk.</p>` : "");
+      const scope = offline.active ? `<p class="coach-note">Offline mode — games are saved locally on this device.</p>` : "";
+      body.innerHTML = scope + savedHTML(res.games) + (n ? `<p class="coach-note">${n} saved game${n === 1 ? " was" : "s were"} written by another version of Hexfield and can't be opened by this one. ${n === 1 ? "It is" : "They are"} still ${offline.active ? "in this browser" : "on the server's disk"}.</p>` : "");
     } else body.innerHTML = progressHTML(await api("stats"));
   } catch (e) {
     body.innerHTML = `<p class="coach-note">${esc(e.message)}</p>`;
@@ -55,7 +57,9 @@ function savedHTML(games) {
       <td class="row-actions">
         ${res ? "" : `<button class="btn primary" data-do="resume">Resume</button>`}
         <button class="btn" data-do="replay" ${g.moves ? "" : "disabled"}>Replay</button>
-        <a class="btn ghost" href="/api/export?id=${g.id}" download="hexfield-${g.id}.json" title="Save this game as a file">Export</a>
+        ${offline.active
+          ? `<button class="btn ghost" data-do="export" title="Save this game as a file">Export</button>`
+          : `<a class="btn ghost" href="/api/export?id=${g.id}" download="hexfield-${g.id}.json" title="Save this game as a file">Export</a>`}
         <button class="btn ghost danger" data-do="delete" aria-label="Delete this game">Delete</button>
       </td></tr>`;
   }).join("");
@@ -119,16 +123,28 @@ async function onGamesClick(e) {
       leaveReplay();
       const st = await api("resume", { id });
       $("#dlg-games").close();
-      enter(st);
-      if (S.phase === "game_over") G.overShown = S.gid;
-      pump();
+      enterLive(st);
     } else if (b.dataset.do === "replay") {
       $("#dlg-games").close();
       await openReplay(id);
+    } else if (b.dataset.do === "export") {
+      const exp = await api("export", undefined, { id });
+      const blob = new Blob([exp.text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = exp.filename || `hexfield-${id}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } else if (b.dataset.do === "delete") {
       if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Really delete?"; return; }
       await api("delete", { id });
-      if (S?.gid === id && !session.replay) { setSession(null, {}, null); location.search = ""; return; }
+      if (S?.gid === id && !session.replay) {
+        setSession(null, {}, null);
+        if (offline.active) { $("#dlg-games").close(); openNewGame(false); return; }
+        location.search = "";
+        return;
+      }
       openGames("saved");
     }
   } catch (err) {
@@ -140,11 +156,15 @@ async function importGame(file) {
   try {
     const text = await file.text();
     JSON.parse(text); // a clear message for a file that isn't JSON
-    // the file's own text goes to the server: JSON.parse would round its seed and dice
-    // (numbers past 2**53) and the game would no longer replay
-    const res = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: `{"record":${text}}` });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (offline.active) {
+      await api("import", { raw_record: text });
+    } else {
+      // the file's own text goes to the server: JSON.parse would round its seed and dice
+      // (numbers past 2**53) and the game would no longer replay
+      const res = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: `{"record":${text}}` });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    }
     toast("Game imported", "It is in your saved games.", "var(--good)");
     openGames("saved");
   } catch (e) {
@@ -234,9 +254,7 @@ async function closeReplay() {
   try {
     const st = await api("board");
     if (st.nogame || st.join) throw new Error("no live game");
-    enter(st);
-    if (S.phase === "game_over") G.overShown = S.gid;
-    pump();
+    enterLive(st);
   } catch {
     openNewGame(false);
   }

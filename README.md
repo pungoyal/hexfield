@@ -8,6 +8,7 @@ Play online at **[hex.vaari.dev](https://hex.vaari.dev)**, or run it locally in 
 * **Built-in coach (optional).** Hints with board highlights, player evaluations, per-decision reviews in fame-equivalents, end-of-game miss reports, and cross-game progress tracking — or switch coaching off completely (`Shift+K`) or jump into **Kid Mode** (`Shift+X`).
 * **Fair dice, fair bots.** Every roll, steal, and venture draw comes from the OS CSPRNG at the moment it happens. Bots and the coach see only public information via per-player card trackers.
 * **Saves, undo, and replays.** Every game saves on every decision. Undo freely solo (rewinding straight to your last real choice while keeping drawn dice fixed), resume in terminal or browser, replay move by move, or branch from any position.
+* **Offline bot play & installable PWA.** The exact same Rust rules engine, bots, and coach compile to WebAssembly (`hexfield.wasm`) with zero extra dependencies and run inside a browser Web Worker backed by IndexedDB and a Service Worker cache. Play solo vs. bots or pass-and-play offline (including airplane mode or without signing in on a `--accounts` server), with full coach hints/reviews, replays, progress stats, and portable v3 JSON import/export.
 * **Multiplayer, self-hosting & live update notices.** Pass-and-play on one screen, LAN play, or a self-hosted online server with WebAuthn passkey accounts and non-intrusive live **Update available → Refresh** notices after server deploys.
 
 ## Quick start
@@ -209,32 +210,37 @@ src/render.rs           256-colour ANSI terminal board and panel
 src/cli.rs              terminal game, coach, undo, resume, replay, stats
 src/web/server.rs       Axum HTTP API, seat keys, long-polling, static ETag/gzip serving
 src/web/session.rs      live games, offers, reviews, replays
+src/web/local.rs        in-memory offline/local session engine (shared by tests & WASM)
 src/web/accounts.rs     SQLite account & session store (bundled rusqlite)
 src/web/passkey.rs      WebAuthn ES256 passkey verification (pure-Rust p256)
 src/bin/                binaries: hexfield, hexfield-web, selfplay, tune
-static/                 browser client root (index.html, app.css — no build step)
-static/art/             22 illustrated WebP terrain tiles, resource cards, and venture plates
+wasm/                   zero-dep `cdylib` (`hexfield-wasm`) compiled to `wasm32-unknown-unknown`
+static/                 browser client root (index.html, app.css, sw.js, manifest.webmanifest — no build step)
+static/art/             22 illustrated WebP terrain tiles, resource cards, venture plates, and PWA icons
 static/js/              ES-module browser client:
                         app · state · board · art · panels · keys · coach · dialogs ·
-                        effects · sound · games · account · text · util · logic (DOM-free)
+                        effects · sound · games · account · offline · offline-worker · text · util · logic (DOM-free)
 tests/                  Rust integration & golden parity tests, tests/fixtures/, tests/js/ Node tests
-tools/                  browser.mjs, e2e.mjs, e2e-accounts.mjs
+tools/                  browser.mjs, e2e.mjs, e2e-accounts.mjs, e2e-offline.mjs
 ```
 
 ```sh
 git config core.hooksPath .githooks
 
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test                                       # Rust unit, integration, and golden parity suite
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p hexfield-wasm --target wasm32-unknown-unknown -- -D warnings
+cargo test --locked                              # Rust unit, integration, and golden parity suite
+cargo build --release --locked -p hexfield-wasm --target wasm32-unknown-unknown
 node --test tests/js/*.test.mjs                  # JS logic & asset manifest tests
-node --check static/js/*.js                      # JS syntax check
+node --check static/js/*.js static/sw.js         # JS syntax check
 
 # Headless Chrome/Chromium E2E against hexfield-web
 cargo run --release --bin hexfield-web -- --port 8765 --no-browser &
 node tools/e2e.mjs http://127.0.0.1:8765/
 HEXFIELD_HOME=$(mktemp -d) cargo run --release --bin hexfield-web -- --port 8766 --accounts --host-key test-host-key-012345 --no-browser &
 node tools/e2e-accounts.mjs http://localhost:8766/ test-host-key-012345
+node tools/e2e-offline.mjs http://localhost:8766/
 ```
 
 CI runs on arm64 (`test` with Rust formatting, clippy, test suite, release build, and Node 26 JS checks; `browser` Chromium E2E; `image` multi-stage Docker build + smoke test; and `deploy` on `main`). Dependencies, base images, and actions are pinned and updated automatically by [Renovate](renovate.json).
