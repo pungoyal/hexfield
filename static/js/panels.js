@@ -32,9 +32,10 @@ export function renderPlayers() {
         : wait ? `<i class="p-due"></i>${p === S.human ? "your" : "their"} ${S.takeback || p !== S.actor ? "answer" : "move"}` : p === S.human ? "you" : "player");
     const hid = p === S.human && pl.hidden_fame ? `<span class="hid" title="includes ${pl.hidden_fame} hidden landmark(s)">★${pl.hidden_fame}</span>` : "";
     const badges = [];
-    // the two awards ride in the header as icon chips (2 fame each); warnings get a line of their own
-    const awards = (S.longest === p ? `<span class="badge award" title="Great Trail: 2 fame">${icon("i-longest")}</span>` : "") +
-      (S.patrol === p ? `<span class="badge award" title="Great Patrol: 2 fame">${icon("i-patrol")}</span>` : "");
+    // the two awards ride in the header as icon chips (2 fame each); in Kid Mode they sit on the
+    // footer row beside card count with full labels so names and scores never crowd or truncate
+    const awards = (S.longest === p ? `<span class="badge award" title="Great Trail: 2 fame">${icon("i-longest")}${kid ? `<span>Great Trail</span>` : ""}</span>` : "") +
+      (S.patrol === p ? `<span class="badge award" title="Great Patrol: 2 fame">${icon("i-patrol")}${kid ? `<span>Great Patrol</span>` : ""}</span>` : "");
     // a player within two points of winning is the one to stop (bots may also hold hidden Landmarks)
     const close = S.phase !== "game_over" && pl.fame >= 8;
     el.classList.toggle("threat", close && p !== S.human);
@@ -49,16 +50,17 @@ export function renderPlayers() {
     const html = `
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
-        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards}
+        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${kid ? "" : awards}
         <span class="p-fame" title="${pl.fame} of 10 ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : hid}<b>${pl.fame}</b><small>/ 10</small></span>
       </div>
       <div class="p-race" title="${pl.fame} of 10 fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
-        <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b><small>cards</small></span>
+        <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b><small>${kid && pl.cards === 1 ? "card" : "cards"}</small></span>
         <span title="Ventures held"><b>${pl.ventures}</b><small>vent</small></span>
         <span title="Rangers played (3+ and the most wins Great Patrol)"><b>${pl.rangers}</b><small>rng</small></span>
         <span title="Longest continuous trail (5+ wins Great Trail)${pl.left ? ` · ${pl.left.trail} trails left` : ""}"><b>${pl.trail}</b><small>trail</small></span>
         <span class="st-inc ${inc > 0 ? "has" : ""}" title="Income: ${inc} pips — about ${(inc / 36).toFixed(2)} cards per roll${p === S.human ? "" : " (from their buildings)"}"><b>${perRoll}</b><small>/roll</small></span>
+        ${kid && awards ? `<div class="p-kid-awards">${awards}</div>` : ""}
       </div>
       ${badges.length || owe ? `<div class="p-badges">${badges.join("")}${owe ? `<span class="muted" style="font-size:12px">${owe}</span>` : ""}</div>` : ""}
       ${pl.hand ? `<div class="p-open" title="This player's cards (replay with all cards shown)">${pl.hand.map((n, r) => (n ? `<span>${resIcon(r)}${n}</span>` : "")).join("") || `<span class="muted">no cards</span>`}${pl.venture_cards.some(Boolean) ? `<span class="muted">· ${pl.venture_cards.map((n, k) => (n ? `${n} ${VENTURES[k].name.toLowerCase()}` : "")).filter(Boolean).join(", ")}</span>` : ""}</div>` : ""}
@@ -246,6 +248,23 @@ export function renderActions() {
   const label = special ? "Pass" : kid ? "Done" : "End turn";
   if (end.firstChild.nodeValue !== label) end.firstChild.nodeValue = label;
   end.title = special ? "Done building: pass to the next player (E)" : "End your turn (E)";
+  renderKidCosts();
+}
+
+const KID_COST_ROWS = [
+  ["trail", "Trail", "i-trail", ""],
+  ["settle", "Village", "i-settle", "1 ★"],
+  ["town", "Town", "i-town", "2 ★"],
+  ["venture", "Special card", "i-venture", "★"],
+];
+export function renderKidCosts() {
+  const box = $("#kid-costs");
+  if (!box) return;
+  const rows = KID_COST_ROWS.map(([key, name, ic, pts]) => {
+    const pips = COSTS[key].flatMap((n, r) => Array.from({ length: n }, () => resIcon(r, "ri"))).join("");
+    return `<div class="kc-row" data-cost="${key}"><span class="kc-name">${icon(ic)}<span>${name}</span>${pts ? `<em class="kc-pts">${pts}</em>` : ""}</span><span class="kc-icons">${pips}</span></div>`;
+  }).join("");
+  setHTML(box, `<h2>Build costs</h2><div class="kc-list">${rows}</div>`);
 }
 
 // Highlight the cards in your hand that a hovered build will spend (or is missing).
@@ -349,13 +368,24 @@ export const PIP_LAYOUT = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5:
 export function renderDice(animate) {
   const box = $("#dice");
   const r = S.last_roll;
-  if (!r) { box.replaceChildren(); return; }
-  const [d1, d2, total] = r;
   const die = (n, red) => `<div class="die ${red ? "red" : ""}">${Array.from({ length: 9 }, (_, i) => `<i class="${(PIP_LAYOUT[n] || []).includes(i) ? "on" : ""}"></i>`).join("")}</div>`;
+  if (!r) {
+    if (prefs.minimal && !session.replay && can("roll")) {
+      box.classList.remove("stale", "rolling");
+      box.classList.add("can-roll");
+      box.title = "Tap to roll the dice!";
+      setHTML(box, `<span class="d-who">Your turn</span><span class="d-row">${die(5, false)}${die(2, true)}<span class="d-cta">Tap to roll!</span></span>`);
+      return;
+    }
+    box.replaceChildren();
+    box.dataset.html = "";
+    return;
+  }
+  const [d1, d2, total] = r;
   const who = G.lastRoller === null || G.lastRoller === undefined ? "" : G.lastRoller === S.human ? "You rolled" : `${esc(S.players[G.lastRoller].name)} rolled`;
   const gain = G.lastRollGain && G.lastRollGain.some(Boolean)
     ? `<span class="d-gain">${G.lastRollGain.map((n, i) => (n ? `<span class="dg">${resIcon(i)}+${n}</span>` : "")).join("")}</span>`
-    : total === 7 && !S.phase.startsWith("setup") && S.phase !== "pre_roll" ? `<span class="d-seven">Bandit!</span>` : "";
+    : total === 7 && !S.phase.startsWith("setup") && !S.phase.startsWith("pre_roll") ? `<span class="d-seven">Bandit!</span>` : "";
   const html = (who ? `<span class="d-who">${who}${gain}</span>` : "") + `<span class="d-row">${d1 ? die(d1, false) + die(d2, true) : ""}<span class="total ${total === 7 ? "seven" : ""}">${total}</span></span>`;
   // before a roll the dice on show are the previous player's
   box.classList.toggle("stale", S.phase === "pre_roll" || S.phase.startsWith("setup"));

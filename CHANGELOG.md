@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **First-principles ergonomic tabletop & Kid Mode layout redesign:**
+  * **Zero wasted left real estate:** Widened the desktop left command column (`clamp(292px, 22vw, 344px)`) to full height on `≥1200px` across both Kid Mode and Full Mode, eliminating name truncation (`amu`) and wrapped `/ 10` scores; in desktop Kid Mode, docked a prominent **Tactile Dice Card** (`46px` dice, `30px` total, interactive `Tap to roll!`) and a **Build Costs** visual reference card (with hand-cost hover previews) cleanly into the left column.
+  * **Larger, low-strain typography & icons everywhere:** Upgraded top bar (`56px`, `15px` status pill, `17px` icons), player cards (`16–17.5px` names, `22–24px` scores, `8px` Kid Mode star bars, footer-aligned award labels), Income/Bank cards, and the bottom action dock (`126px` tall, larger illustrated resource/venture cards, `22px` action icons, `16px` resource cost icons, `16px` primary CTA), plus crisper mobile typography (`≤560px`).
 * **Zero hints when Coach is off, Undo to last user action, mobile toast clearance & UI consistency:**
   * **Zero board/tooltip/dialog hints:** Removed vertex pip-sum numbers (`#board .v-pips`), heat-shaded rings (`t-hi`/`t-lo`/`--heat`), bandit pip-loss chips (`#board .rb-chip`), bandit hex color hints, hover pip math, `"Space for aids"` copy, and game-over decision misses whenever Coach is off (`No Coach` and `Kid Mode`), and kept boards raw on touch devices so unsolicited pip circles never clutter the board or overlap dock badges.
   * **Undo rewinds to the last real user action:** Auto-roll no longer pushes a fake human undo checkpoint (matching the CLI), pending auto-roll timers are cancelled on Undo, and bot delays interrupt immediately so one Undo click rewinds past bot turns and auto-roll straight to your actual last move.

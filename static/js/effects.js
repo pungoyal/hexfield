@@ -219,6 +219,7 @@ export function handGains(evs) {
 }
 
 // ------------------------------------------------------------------ cockpit & dialogs
+const DESKTOP_MQ = matchMedia("(min-width: 900px)");
 const WIDE_MQ = matchMedia("(min-width: 1680px)");
 const DESK_IDS = ["dlg-trade", "dlg-botoffer", "dlg-discard", "dlg-pick"];
 const modalStack = [];
@@ -267,6 +268,15 @@ export function syncCockpit(onChange, animate = false) {
   const stTitle = $(".study-title");
   if (stTitle) stTitle.textContent = docked ? "Table Desk" : "Deep Study";
   if (log) (wide ? left : right)?.append(log);
+  // In desktop Kid Mode, dock the dice tray cleanly inside the left command column (no floating ocean clutter)
+  const dice = $("#dice"), kidDiceSlot = $("#kid-dice-slot"), boardWrap = $(".board-wrap");
+  if (dice && kidDiceSlot && boardWrap) {
+    const dockDice = DESKTOP_MQ.matches
+      && document.body.classList.contains("minimal")
+      && !document.body.classList.contains("replaying");
+    const diceHost = dockDice ? kidDiceSlot : boardWrap;
+    if (dice.parentElement !== diceHost) diceHost.append(dice);
+  }
   if (slot) {
     for (const id of DESK_IDS) {
       const dlg = $("#" + id);
@@ -289,6 +299,7 @@ export function syncCockpit(onChange, animate = false) {
 export function wireCockpit(onChange) {
   cockpitChange = onChange;
   syncCockpit(onChange);
+  DESKTOP_MQ.addEventListener("change", () => syncCockpit(onChange));
   WIDE_MQ.addEventListener("change", () => syncCockpit(onChange));
   document.addEventListener("pointerdown", (e) => {
     const t = $("#dlg-trade");
