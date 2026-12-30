@@ -126,16 +126,22 @@ function measureStagePads() {
     return r.width > 0 && r.height > 0 ? r : null;
   };
   const topEl = vis($(".topbar"));
+  const topActs = vis($(".top-actions"));
   const leftEl = vis($(".left"));
   const rightEl = vis($(".right"));
   const trayEl = vis($(".tray"));
   const replayEl = vis($("#replay-bar"));
   const fs = document.body.classList.contains("fullscreen");
-  const top = topEl ? Math.ceil(topEl.bottom) + (fs ? 2 : 6) : 12;
-  const left = leftEl ? Math.ceil(leftEl.right) + 8 : 12;
-  const right = rightEl ? Math.ceil(W - rightEl.left) + 8 : 12;
+  const left = leftEl ? Math.ceil(leftEl.right) + 10 : 12;
+  const right = rightEl ? Math.ceil(W - rightEl.left) + 10 : 12;
   const trayBottom = trayEl ? Math.ceil(H - trayEl.top) + (fs ? 2 : 6) : 12;
   const bottom = trayBottom + (replayEl ? Math.ceil(replayEl.height) + 14 : 0);
+  // With no top-center bar, the island rises right to the top edge whenever the top-right
+  // utility capsule clears the island's narrower hexagonal peak (freeing ~56px of vertical height).
+  const stageCx = left + (W - left - right) / 2;
+  const maxStageH = Math.max(240, H - 14 - bottom);
+  const topClear = !topActs || topActs.left >= stageCx + maxStageH * 0.27;
+  const top = topClear ? (fs ? 8 : 12) : (topEl ? Math.ceil(topEl.bottom) + (fs ? 2 : 6) : 12);
   return { top, right, bottom, left, trayBottom };
 }
 

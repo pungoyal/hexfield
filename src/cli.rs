@@ -1262,11 +1262,26 @@ impl Game {
             }
             return false;
         }
+        if self.rec.undos_left() == 0 {
+            self.warn(
+                w,
+                &format!(
+                    "undo limit reached ({} per game)",
+                    crate::record::MAX_UNDOS_PER_GAME
+                ),
+            );
+            if let Some(last) = self.history.pop() {
+                self.resume = last.resume;
+                self.rec.truncate(last.rec_len);
+            }
+            return false;
+        }
         self.shown = None;
         self.history.pop();
         let snap = self.history.pop().expect("len >= 2");
         self.resume = snap.resume;
         self.rec.truncate(snap.rec_len);
+        self.rec.record_undo();
         self.s = snap.state;
         for (a, saved) in self.agents.iter_mut().zip(snap.agents) {
             if let (Some(agent), Some(st)) = (a.as_mut(), saved) {
@@ -1276,10 +1291,16 @@ impl Game {
         self.reviews.truncate(snap.nrev);
         self.pending_review = None;
         self.printed = self.s.events.as_ref().map_or(0, Vec::len);
+        let left = self.rec.undos_left();
+        let rem = match left {
+            0 => "no undos left".to_string(),
+            1 => "1 undo left".to_string(),
+            n => format!("{n} undos left"),
+        };
         self.info(
             w,
             &format!(
-                "undone - back to turn {} ({})",
+                "undone - back to turn {} ({}) · {rem}",
                 self.s.turn,
                 self.s.phase.as_str().replace('_', " ")
             ),

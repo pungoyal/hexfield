@@ -9,8 +9,8 @@ Thanks for helping. A few things keep Hexfield easy to work on:
   dependencies. Avoid adding new crates unnecessarily and keep the browser client
   build-free.
 * **Tests and lint.** Run `git config core.hooksPath .githooks` once; the pre-commit hook
-  then runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`,
-  and (with Node 26 installed) `node --test tests/js/logic.test.mjs` and
+  then runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`,
+  and (with Node 26 installed) `node --test tests/js/*.test.mjs` and
   `node --check static/js/*.js`. For changes to the browser client (`static/`), also run
   `node tools/e2e.mjs` and `node tools/e2e-accounts.mjs` against a running `hexfield-web`
   (needs Chrome or Chromium; accounts E2E requires `http://localhost:<port>/`).

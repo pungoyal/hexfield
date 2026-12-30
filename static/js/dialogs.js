@@ -104,12 +104,14 @@ export function openBotOffer() {
   dlg.dataset.sig = sig;
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
   const kid = !!prefs.minimal;
-  $("#bo-title").innerHTML = `<span class="dot" id="bo-dot"></span><span><span id="bo-name"></span> ${kid ? "wants to swap cards!" : "offers a trade"}</span>`;
-  $("#bo-name").textContent = S.players[po.from].name;
-  $("#bo-dot").style.background = pc(po.from);
+  const fromName = S.players[po.from].name;
+  const fromInitial = (fromName.trim()[0] || String(po.from + 1)).toUpperCase();
+  $("#bo-title").innerHTML = `<span class="bo-avatar" id="bo-avatar" aria-hidden="true">${esc(fromInitial)}</span><span><span id="bo-name"></span> ${kid ? "wants to swap cards!" : "offers a trade"}</span>`;
+  $("#bo-name").textContent = fromName;
+  $("#bo-avatar").style.setProperty("--pc", pc(po.from));
   $("#bo-yes").firstChild.nodeValue = kid ? "Yes, swap!" : "Accept";
   $("#bo-no").firstChild.nodeValue = kid ? "No thanks" : "Decline";
-  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}" title="${n} ${RES[r]}">${cardArt("card", RES[r])}<span class="n">${n}</span></div>` : "").join("");
+  const mini = (counts) => counts.map((n, r) => n ? `<div class="rcard r-${RES[r]}" title="${n} ${RES[r]}">${cardArt("card", RES[r])}<span class="n">×${n}</span><span class="lbl">${RES[r]}</span></div>` : "").join("");
   $("#bo-get").innerHTML = mini(po.give);
   $("#bo-give").innerHTML = mini(po.get);
   handStrip($("#bo-hand"), RES.map((_, r) => po.give[r] - po.get[r]), "After");
@@ -126,8 +128,10 @@ export function openBotOffer() {
   }
   $("#bo-note").textContent = po.note || (S.mode === "online" ? "No answer within 30 seconds counts as a decline." : "");
   if (fresh) { counter.on = false; counter.give = po.get.slice(); counter.get = po.give.slice(); }
-  $("#bo-counter-btn").hidden = kid || po.counters_left <= 0;
-  if (kid || po.counters_left <= 0) counter.on = false;
+  $("#bo-counter-btn").hidden = po.counters_left <= 0;
+  const counterLbl = kid ? "Different swap…" : "Counter…";
+  if ($("#bo-counter-btn").firstChild.nodeValue !== counterLbl) $("#bo-counter-btn").firstChild.nodeValue = counterLbl;
+  if (po.counters_left <= 0) counter.on = false;
   const answer = async (body) => {
     while (G.busy) await sleep(40);
     // a second press while the first answer was in flight: that offer is already answered
@@ -175,30 +179,35 @@ function renderPickGrid(box, side, counts, live, withKeys = false) {
       wrap.className = `pick r-${res}`;
       const keyAdd = withKeys ? ` data-key="${isGive ? "" : "⇧"}${r + 1}"` : "";
       const keySub = withKeys ? ` data-key="⌥${isGive ? "" : "⇧"}${r + 1}"` : "";
-      wrap.innerHTML = `<button class="pick-add" data-side="${side}" data-r="${r}"${keyAdd} aria-label="${isGive ? "give" : "ask for"} one more ${res}">${cardArt("card", res)}<span class="n" hidden></span><span class="have"></span></button><button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1"${keySub} hidden aria-label="one fewer ${res}">−</button>`;
+      wrap.innerHTML = `<button class="pick-add" data-side="${side}" data-r="${r}"${keyAdd} aria-label="${isGive ? "give" : "ask for"} one more ${res}">${cardArt("card", res)}<span class="n" hidden></span><span class="have"></span><span class="pick-name">${res}</span></button><button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1"${keySub} hidden aria-label="one fewer ${res}">−</button>`;
       return wrap;
     }));
   }
   RES.forEach((res, r) => {
     const wrap = box.children[r];
     const n = counts[r];
-    const max = isGive ? S.hand[r] : 9;
+    const have = S.hand[r];
+    const max = isGive ? have : 9;
     wrap.classList.toggle("on", n > 0);
+    wrap.classList.toggle("empty-hand", isGive && have === 0);
     const add = wrap.firstElementChild;
     const sub = wrap.lastElementChild;
     add.disabled = !(live && n < max);
     if (withKeys) {
-      const title = `${isGive ? "Give" : "Ask for"} one more ${res} (you have ${S.hand[r]})`;
+      const title = `${isGive ? "Give" : "Ask for"} one more ${res} (you have ${have})`;
       if (add.title !== title) add.title = title;
     }
     const badge = add.querySelector(".n");
     badge.hidden = !n;
     if (n && badge.textContent !== `×${n}`) badge.textContent = `×${n}`;
     const haveEl = add.querySelector(".have");
-    const haveHtml = withKeys && n
-      ? `${S.hand[r]} → <b>${S.hand[r] + (isGive ? -n : n)}</b>`
-      : `have ${S.hand[r]}`;
-    setHTML(haveEl, haveHtml);
+    if (isGive) {
+      haveEl.hidden = false;
+      const haveHtml = n ? `${have}→<b>${have - n}</b>` : `${have}`;
+      setHTML(haveEl, haveHtml);
+    } else {
+      haveEl.hidden = true;
+    }
     sub.hidden = !n;
   });
 }
@@ -208,15 +217,22 @@ function renderCounter() {
   $("#bo-counter").hidden = !counter.on;
   $("#bo-counter-btn").setAttribute("aria-pressed", String(counter.on));
   if (!counter.on || !po) return;
+  const kid = !!prefs.minimal;
   counter.give = counter.give.map((n, r) => Math.min(n, S.hand[r]));
   renderPickGrid($("#boc-give"), "give", counter.give, true, false);
   renderPickGrid($("#boc-get"), "get", counter.get, true, false);
-  const fmt = (c) => c.map((n, r) => n ? `${n} ${RES[r]}` : "").filter(Boolean).join(" + ");
+  const fmtMini = (c) => c.map((n, r) => (n ? `<span class="rc-mini">${resIcon(r)}<b>×${n}</b></span>` : "")).join("");
   const same = JSON.stringify(counter.give) === JSON.stringify(po.get) && JSON.stringify(counter.get) === JSON.stringify(po.give);
   const ready = counter.give.some(Boolean) && counter.get.some(Boolean) && !same;
-  setHTML($("#boc-summary"), ready ? `<b>${fmt(counter.give)}</b> <span class="muted">for</span> <b>${fmt(counter.get)}</b>`
-    : `<span class="muted">${same ? "Change the cards to make it your offer" : "Pick cards on both sides"}</span>`);
-  $("#boc-send").disabled = !ready;
+  const deltaHand = counter.get.map((n, r) => n - counter.give[r]);
+  const impact = ready ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
+  setHTML($("#boc-summary"), ready
+    ? `<div class="boc-preview">${fmtMini(counter.give)} <span class="muted">⇄</span> ${fmtMini(counter.get)}</div>${impact ? `<div class="th-builds">${impact}</div>` : ""}`
+    : `<span class="muted">${same ? (kid ? "Tap cards to suggest a different swap" : "Change the cards to make it your offer") : "Pick cards on both sides"}</span>`);
+  const sendBtn = $("#boc-send");
+  sendBtn.disabled = !ready;
+  const sendLbl = kid ? "Send swap offer" : "Send counter-offer";
+  if (sendBtn.firstChild.nodeValue !== sendLbl) sendBtn.firstChild.nodeValue = sendLbl;
   const note = po.note || (po.counters_left ? `${po.counters_left} counter-offer${po.counters_left === 1 ? "" : "s"} left` : "");
   if ($("#bo-note").textContent !== note) $("#bo-note").textContent = note;
 }
@@ -226,7 +242,7 @@ export const BANK_KEYS = "ABCDEFGHIMNOPQRSTUVW";
 
 // Trade dialog: bank/docks and player offers side by side at a fixed size.
 // Give/want tiles add one card per click; the small minus takes one back.
-export const trade = { give: [0, 0, 0, 0, 0], want: [0, 0, 0, 0, 0], replies: null, note: "", sent: null };
+export const trade = { give: [0, 0, 0, 0, 0], want: [0, 0, 0, 0, 0], replies: null, note: "", sent: null, tab: "players" };
 
 export function clearOffer(note = "") {
   trade.give = [0, 0, 0, 0, 0];
@@ -239,24 +255,40 @@ export function clearOffer(note = "") {
 export function openTrade() {
   if (!myDecision() || S.phase !== "main") return;
   const dlg = $("#dlg-trade");
+  trade.tab = "players";
   if (!dlg.closest("#desk-slot") || !dlg.open) clearOffer();
   modal(dlg);
+}
+
+function stageCards(counts, side, emptyText) {
+  const chips = counts.map((n, r) => (n
+    ? `<button class="ts-card r-${RES[r]}" type="button" data-side="${side}" data-r="${r}" data-d="-1" title="Remove 1 ${RES[r]}">${resIcon(r)}<span class="ts-name">${RES[r]}</span><span class="ts-qty">×${n}</span><span class="ts-rm" aria-hidden="true">−</span></button>`
+    : "")).join("");
+  return chips || `<span class="ts-empty">${emptyText}</span>`;
 }
 
 export function renderTrade() {
   const live = myDecision() && S.phase === "main";
   const kid = !!prefs.minimal;
+  const dlg = $("#dlg-trade");
   // in a shared game the other players' answers arrive one by one
   if (trade.sent && S.my_offer) trade.replies = S.my_offer.replies;
   trade.give = trade.give.map((n, r) => Math.min(n, S.hand[r]));
   const totalCards = S.hand.reduce((a, b) => a + b, 0);
-  const titleTxt = kid ? "Swap cards " : "Trade ";
-  if ($("#trade-title").firstChild.nodeValue !== titleTxt) $("#trade-title").firstChild.nodeValue = titleTxt;
-  const countTxt = kid ? `· ${totalCards} ${totalCards === 1 ? "card" : "cards"}` : `· ${totalCards} ${totalCards === 1 ? "card" : "cards"} in hand`;
+  const titleTxt = kid ? "Swap cards" : "Trade";
+  if ($("#trade-title").textContent !== titleTxt) $("#trade-title").textContent = titleTxt;
+  const countTxt = `${totalCards} ${totalCards === 1 ? "card" : "cards"}`;
   if ($("#trade-count").textContent !== countTxt) $("#trade-count").textContent = countTxt;
-  setHTML($("#bank-h"), kid ? "Swap with the Bank" : `Bank &amp; docks <span class="muted">· one click per trade</span>`);
+  setHTML($("#bank-h"), kid ? "Swap with the Bank" : `Bank &amp; docks <span class="muted">· instant 1-click swap</span>`);
   const offerTxt = kid ? "Swap with Players" : "Offer to players";
   if ($("#offer-h").textContent !== offerTxt) $("#offer-h").textContent = offerTxt;
+  const sendBtn = $("#offer-send");
+  const sendLabel = kid ? "Ask table!" : "Ask table";
+  if (sendBtn.firstChild.nodeValue !== sendLabel) sendBtn.firstChild.nodeValue = sendLabel;
+  if (dlg) dlg.dataset.tab = trade.tab;
+  for (const b of $$("#trade-tabs .trade-tab")) {
+    b.setAttribute("aria-selected", String(b.dataset.tradeTab === trade.tab));
+  }
 
   // Quick Unlock banner: 1-click bank/dock trade that unlocks the best unaffordable build (coach only)
   const coached = coachEnabled();
@@ -267,7 +299,7 @@ export function renderTrade() {
       ? bestUnlockTrade(S.hand, S.ratios, S.bank, COSTS, buildOrder) : null;
     qu.hidden = !best;
     if (best) {
-      setHTML(qu, `<div class="qu-body"><span class="qu-tag">Quick unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> give ${best.ratio} ${resIcon(best.give)} ${RES[best.give]} → 1 ${resIcon(best.get)} ${RES[best.get]}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Trade</button>`);
+      setHTML(qu, `<div class="qu-body"><span class="qu-tag">1-click unlock</span><span class="qu-txt"><b>${BUILD_NAMES[best.build]}:</b> ${best.ratio} ${resIcon(best.give)} → 1 ${resIcon(best.get)}</span></div><button class="btn primary qu-btn" data-give="${best.give}" data-get="${best.get}">Swap now</button>`);
     }
   }
 
@@ -287,18 +319,23 @@ export function renderTrade() {
       const gain = Object.keys(COSTS).filter((k) => !covers(S.hand, COSTS[k]) && covers(after, COSTS[k]));
       return gain.length ? `<i class="bt-unlock" title="Lets you pay for: ${gain.map((k) => BUILD_NAMES[k]).join(", ")}">★</i>` : "";
     };
-    const gets = RES.map((g, j) => j === i ? `<span class="bt-self" aria-hidden="true">·</span>` :
-      `<button class="btn res-btn" data-give="${i}" data-get="${j}" data-key="${BANK_KEYS[cell++]}" ${S.bank[j] > 0 ? "" : "disabled"} title="Give ${ratio} ${r} (${S.hand[i]} → ${S.hand[i] - ratio}), get 1 ${g} (${S.hand[j]} → ${S.hand[j] + 1})${S.bank[j] ? "" : " — bank is out"}" aria-label="Give ${ratio} ${r} for 1 ${g}">${resIcon(j)}<span class="bt-cnt">${S.bank[j] ? `→ ${S.hand[j] + 1}` : "out"}</span>${unlocks(j)}</button>`).join("");
-    affordRows.push(`<div class="bt-row"><div class="bt-give">${resIcon(i)}<b class="bt-have">${S.hand[i]}</b><span class="bt-rate ${ratio < 4 ? "dock" : ""}">${ratio}:1</span><small class="bt-after">→ ${S.hand[i] - ratio}</small></div>${gets}</div>`);
+    const rateLabel = ratio === 2 ? `⚓ 2:1 ${r}` : ratio === 3 ? `⚓ 3:1` : `4:1`;
+    const gets = RES.map((g, j) => j === i ? "" :
+      `<button class="btn res-btn r-${g}" data-give="${i}" data-get="${j}" data-key="${BANK_KEYS[cell++]}" ${S.bank[j] > 0 ? "" : "disabled"} title="Give ${ratio} ${r} (${S.hand[i]} → ${S.hand[i] - ratio}), get 1 ${g} (${S.hand[j]} → ${S.hand[j] + 1})${S.bank[j] ? "" : " — bank is out"}" aria-label="Give ${ratio} ${r} for 1 ${g}">${resIcon(j)}<span class="bt-cnt">${S.bank[j] ? `→${S.hand[j] + 1}` : "out"}</span>${unlocks(j)}</button>`).join("");
+    affordRows.push(`<div class="bt-dock r-${r}"><div class="bt-give">${resIcon(i)}<div class="bt-meta"><span class="bt-rate ${ratio < 4 ? "dock" : ""}">${rateLabel}</span><small class="bt-after">${S.hand[i]} → ${S.hand[i] - ratio}</small></div></div><div class="bt-gets">${gets}</div></div>`);
   });
+  const readyBadge = $("#bank-ready-badge");
+  if (readyBadge) {
+    readyBadge.hidden = affordRows.length === 0;
+    readyBadge.textContent = `${affordRows.length} ready`;
+  }
+  if (dlg) dlg.classList.toggle("bank-ready", affordRows.length > 0);
   const unavailSummary = unavail.length
     ? `<div class="bt-collapsed">${live
-      ? (kid ? `<span class="bt-col-lbl">Collect 4 of a kind (or use a dock) to swap with the Bank!</span>` : `<span class="bt-col-lbl">Need more:</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`)
-      : `<span class="muted">Bank &amp; dock trades open after you roll on your turn.</span>`}</div>`
+      ? (kid ? `<span class="bt-col-lbl">Collect 4 of a kind (or a dock!) to swap with the Bank.</span>` : `<span class="bt-col-lbl">Bank rates</span>${unavail.map(({ r, i, ratio }) => `<span class="bt-chip" title="Have ${S.hand[i]} ${r}, need ${ratio - S.hand[i]} more to trade at ${ratio}:1">${resIcon(i)}<span>${S.hand[i]}/${ratio}</span></span>`).join("")}`)
+      : `<span class="muted">Bank &amp; dock swaps open after you roll.</span>`}</div>`
     : "";
-  setHTML($("#bank-trade"), (affordRows.length
-    ? `<div class="bt-row bt-head"><span>You give</span><span class="bt-get">You get one <span class="muted">(→ held after)</span></span></div>${affordRows.join("")}`
-    : "") + unavailSummary);
+  setHTML($("#bank-trade"), affordRows.join("") + unavailSummary);
 
   // Quick-fill offer templates for builds you don't yet cover (coach only)
   const op = $("#offer-presets");
@@ -308,33 +345,44 @@ export function renderTrade() {
     setHTML(op, chips.join(""));
   }
 
+  // Live visual exchange stage
+  const hasGive = trade.give.some(Boolean), hasWant = trade.want.some(Boolean);
+  const ready = hasGive && hasWant;
+  setHTML($("#stage-give"), stageCards(trade.give, "give", kid ? "Tap cards below" : "Pick cards below"));
+  setHTML($("#stage-want"), stageCards(trade.want, "want", kid ? "Tap what you want" : "Pick what you want"));
+  $("#trade-stage")?.classList.toggle("ready", ready);
+
   renderPickGrid($("#offer-give"), "give", trade.give, live, true);
   renderPickGrid($("#offer-get"), "want", trade.want, live, true);
-  const fmt = (c) => c.map((n, r) => n ? `${n} ${RES[r]}` : "").filter(Boolean).join(" + ");
-  const ready = trade.give.some(Boolean) && trade.want.some(Boolean);
-  setHTML($("#offer-summary"), ready ? `<b>${fmt(trade.give)}</b> <span class="muted">for</span> <b>${fmt(trade.want)}</b><div class="th-builds">${buildChanges(S.hand, handPlus(S.hand, trade.want.map((n, r) => n - trade.give[r])))}</div>`
-    : `<span class="muted">${trade.give.some(Boolean) ? (kid ? "Now tap what you want!" : "Now pick what you want") : trade.want.some(Boolean) ? (kid ? "Now tap what you give!" : "Now pick what you give") : (kid ? "Tap cards to give, then tap what you want!" : "Click your cards to give, then what you want")}</span>`);
+  const deltaHand = trade.want.map((n, r) => n - trade.give[r]);
+  const impact = ready ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
+  setHTML($("#offer-summary"), ready
+    ? `<div class="th-builds">${impact}</div>`
+    : `<span class="muted">${hasGive ? (kid ? "Now tap what you want!" : "Pick what you want") : hasWant ? (kid ? "Now tap what you give!" : "Pick what you give") : (kid ? "Tap cards to give & get" : "Select cards to build an offer")}</span>`);
   $("#offer-send").disabled = !live || !ready || G.busy;
-  $("#offer-clear").disabled = !trade.give.some(Boolean) && !trade.want.some(Boolean);
+  $("#offer-clear").disabled = !hasGive && !hasWant;
 
   const box = $("#offer-replies");
+  const rHead = $("#replies-head");
+  if (rHead) rHead.hidden = !trade.replies;
   if (trade.replies) {
     let nth = 0;
-    // a bot (or player) that says no may name its price: trading on those terms is one click too
-    const fmt2 = (c) => c.map((n, r) => n ? `${n} ${RES[r]}` : "").filter(Boolean).join(" + ");
+    const fmtCardsMini = (c) => c.map((n, r) => (n ? `<span class="rc-mini">${resIcon(r)}<b>${n}</b></span>` : "")).join("");
     setHTML(box, trade.replies.map((r) => {
       const c = r.counter;
       const can2 = c && c.give.every((n, k) => n <= S.hand[k]);
+      const pName = S.players[r.p].name;
+      const pInit = (pName.trim()[0] || String(r.p + 1)).toUpperCase();
+      const stateCls = r.ok ? "is-yes" : c ? "is-counter" : r.ok === null ? "is-wait" : "is-no";
       const ans = r.ok === null ? `<span class="ans muted">thinking…</span>`
-        : c ? `<span class="ans counter" title="Their counter-offer">wants <b>${fmt2(c.give)}</b> for ${fmt2(c.get)}</span>`
-        : `<span class="ans ${r.ok ? "yes" : "no"}">${r.ok ? "accepts" : "declines"}</span>`;
-      const btn = r.ok ? `<button class="btn primary" data-q="${r.p}" data-key="${"JKLMNO"[nth++]}" ${live ? "" : "disabled"}>Trade</button>`
-        : c ? `<button class="btn" data-q="${r.p}" data-counter="1" data-key="${"JKLMNO"[nth++]}" ${live && can2 ? "" : "disabled"} title="${can2 ? "Trade on their terms" : "You don't have those cards"}">Take it</button>` : "";
-      return `<div class="reply" style="--pc:${pc(r.p)}"><span class="dot"></span><b>${esc(S.players[r.p].name)}</b>
-      ${r.why && !c ? `<span class="why muted">${esc(r.why)}</span>` : ""}${ans}${btn}</div>`;
+        : c ? `<span class="ans counter" title="Their counter-offer">wants ${fmtCardsMini(c.give)} <span class="muted">→</span> ${fmtCardsMini(c.get)}</span>`
+        : `<span class="ans ${r.ok ? "yes" : "no"}">${r.ok ? (kid ? "Yes!" : "Accepts") : (kid ? "No thanks" : "Declines")}</span>`;
+      const btn = r.ok ? `<button class="btn primary r-swap" data-q="${r.p}" data-key="${"JKLMNO"[nth++]}" ${live ? "" : "disabled"}>Swap!</button>`
+        : c ? `<button class="btn r-take" data-q="${r.p}" data-counter="1" data-key="${"JKLMNO"[nth++]}" ${live && can2 ? "" : "disabled"} title="${can2 ? "Trade on their terms" : "You don't have those cards"}">Take it</button>` : "";
+      return `<div class="reply ${stateCls}" style="--pc:${pc(r.p)}"><span class="r-avatar" aria-hidden="true">${esc(pInit)}</span><div class="r-info"><b>${esc(pName)}</b>${r.why && !c ? `<span class="why muted">${esc(r.why)}</span>` : ""}</div>${ans}${btn}</div>`;
     }).join(""));
   } else {
-    setHTML(box, `<p class="coach-note">${esc(trade.note || (kid ? "Everyone answers at once — pick who to swap with!" : "Every bot answers at once; you pick who to trade with."))}</p>`);
+    setHTML(box, `<p class="coach-note">${esc(trade.note || (kid ? "Everyone answers at once — pick who to swap with!" : "Everyone answers at once; pick who to trade with."))}</p>`);
   }
   obviousTrade();
 }
@@ -367,6 +415,11 @@ export async function sendOffer() {
 }
 
 export async function onTradeClick(e) {
+  const tab = e.target.closest("[data-trade-tab]");
+  if (tab) {
+    trade.tab = tab.dataset.tradeTab;
+    return renderTrade();
+  }
   const bank = e.target.closest("[data-give]");
   if (bank) {
     await act(["bank", Number(bank.dataset.give), Number(bank.dataset.get)]);

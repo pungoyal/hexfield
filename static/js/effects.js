@@ -268,17 +268,10 @@ export function syncCockpit(onChange, animate = false) {
   const stTitle = $(".study-title");
   if (stTitle) stTitle.textContent = docked ? "Table Desk" : "Deep Study";
   if (log) (wide ? left : right)?.append(log);
-  // On desktop (>=900px), float #players in the top-center capsule and unify #dice + #status
-  // in the bottom-left Turn Stage; on mobile (<900px), restore stacked bar / players / board order.
+  // On desktop (>=900px), unify #dice + #status in the bottom-left Turn Stage while #players
+  // stays in the floating left column (maximizing vertical height for the hex island); on mobile
+  // (<900px), restore stacked topbar status + board-corner dice.
   const desktop = DESKTOP_MQ.matches;
-  const players = $("#players"), topPlayers = $("#top-players-slot");
-  if (players && topPlayers && left) {
-    if (desktop) {
-      if (players.parentElement !== topPlayers) topPlayers.append(players);
-    } else if (players.parentElement !== left) {
-      left.prepend(players);
-    }
-  }
   const dice = $("#dice"), status = $("#status"), stageTurn = $("#stage-turn-slot");
   const topbar = $(".topbar"), topActions = $(".top-actions"), boardWrap = $(".board-wrap");
   if (dice && status && stageTurn && topbar && boardWrap) {
