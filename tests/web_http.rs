@@ -1901,10 +1901,6 @@ fn session_rules_reviews_offers_counters_mute_takeback_replay_and_six_players() 
                 guard.undo(None).unwrap().as_deref(),
                 Some(last_label.as_str())
             );
-            // Only 2 undos are allowed per game: a 3rd undo is rejected even with history remaining.
-            assert_eq!(guard.table.rec.undos_left(), 0);
-            assert!(!guard.table.can_undo(guard.table.human));
-            assert!(guard.undo(None).is_err());
         }
         g.close();
     }
@@ -1942,21 +1938,16 @@ fn session_rules_reviews_offers_counters_mute_takeback_replay_and_six_players() 
         let entries_before = r.lock().table.rec.entries.len();
         r.lock().undo(None).unwrap();
         assert!(r.lock().table.rec.entries.len() < entries_before);
-        assert_eq!(r.lock().table.rec.undos_left(), 1);
-        // Persisted undo count survives reload on disk.
-        let r2 = WebGame::resume_in(&tmp.path, &gid, None, true, "").unwrap();
-        assert_eq!(r2.lock().table.rec.undos_left(), 1);
         // Re-save `g` so the branch/replay checks below operate on `g`'s intact saved record.
         g.lock().save(true);
 
-        // Branching starts a new game with a fresh 2-undo budget.
+        // Branching.
         let steps = g.lock().table.rec.steps();
         let cut = steps[steps.len() / 2];
         let b = WebGame::resume_in(&tmp.path, &gid, Some(cut), true, "").unwrap();
         assert_ne!(b.gid, gid);
         assert_eq!(b.lock().table.rec.entries.len(), cut);
         assert_eq!(b.lock().table.rec.meta["branched_from"], gid);
-        assert_eq!(b.lock().table.rec.undos_left(), 2);
         let orig_turn = g.lock().table.s.turn;
         play_until_sync(&b, |inner| inner.table.s.turn > orig_turn, 4000);
         assert_eq!(

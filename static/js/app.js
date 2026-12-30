@@ -331,30 +331,14 @@ export function render() {
   $("#seed").textContent = S.seed ? `seed ${S.seed}` : ""; // the server sends it once the game is over
   // alone, undo is always there; in a shared game it appears while your last decision can still be taken back
   const shared = S.mode !== "solo";
-  const undosLeft = S.undos_left ?? 2;
-  const undosMax = S.undos_max ?? 2;
   $("#btn-undo").hidden = !!session.replay || (shared && !S.can_undo);
-  const undoRem = undosLeft === 0 ? `no undos left (${undosMax} max per game)` : `${undosLeft} of ${undosMax} left`;
-  $("#btn-undo").title = !shared
-    ? `Undo your last decision (U) · ${undoRem}`
-    : S.mode === "online"
-      ? `Ask the others to let you take back your last decision (U) · ${undoRem}`
-      : `Take back your last decision, if the table agrees (U) · ${undoRem}`;
-  const undoBadge = $("#undo-left");
-  if (undoBadge) {
-    undoBadge.textContent = String(undosLeft);
-    undoBadge.hidden = !!session.replay || (shared && !S.can_undo);
-    undoBadge.classList.toggle("out", undosLeft === 0);
-  }
+  $("#btn-undo").title = !shared ? "Undo your last decision (U)" : S.mode === "online" ? "Ask the others to let you take back your last decision (U)" : "Take back your last decision, if the table agrees (U)";
   document.body.classList.toggle("many", S.n > 4);
   document.body.classList.toggle("my-turn", !!myDecision() || !!S.pending_offer);
   const title = (S.mode === "online" && awaited().includes(S.human) ? "● Your move · " : "") + TITLE;
   if (document.title !== title) document.title = title;
   $("#btn-undo").disabled = !S.can_undo;
-  for (const b of $$(".dlg-undo")) {
-    b.hidden = !S.can_undo;
-    b.title = `Undo your last decision (U) · ${undoRem}`;
-  }
+  for (const b of $$(".dlg-undo")) b.hidden = !S.can_undo;
   $("#review-on").checked = S.review_on;
   $("#reviewing").hidden = !S.reviewing;
 }
@@ -908,11 +892,7 @@ export async function undo() {
       else $("#dlg-trade").close();
     }
     if (S.takeback) toast("Asked the others", `They decide whether you may take back: ${human(S.takeback.label)}`, "var(--muted)", 3600);
-    else {
-      const left = S.undos_left ?? 0;
-      const rem = left === 0 ? "No undos left this game." : `${left} undo${left === 1 ? "" : "s"} left this game.`;
-      toast(`Undid: ${st.undone ? human(st.undone) : "your last decision"}`, `Same dice, different choices · ${rem}`, "var(--muted)", 2800);
-    }
+    else toast(`Undid: ${st.undone ? human(st.undone) : "your last decision"}`, "Same dice, different choices.", "var(--muted)", 2600);
   } catch (e) {
     toast(e.message, "", "var(--worst)");
   }

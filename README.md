@@ -7,7 +7,7 @@ Play online at **[hex.vaari.dev](https://hex.vaari.dev)**, or run it locally in 
 * **Strong, varied bots.** Each bot evaluates the board, plans multi-trade turns via beam search, finds exact wins-this-turn, trades with you and with each other, plays a distinct style, and draws from a rotating 24-name Indian roster.
 * **Built-in coach (optional).** Hints with board highlights, player evaluations, per-decision reviews in fame-equivalents, end-of-game miss reports, and cross-game progress tracking — or switch coaching off completely (`Shift+K`) or jump into **Kid Mode** (`Shift+X`).
 * **Fair dice, fair bots.** Every roll, steal, and venture draw comes from the OS CSPRNG at the moment it happens. Bots and the coach see only public information via per-player card trackers.
-* **Saves, 2-undo cap, and replays.** Every game saves on every decision. Undo up to **2 decisions per game** (persisted across reloads, rewinding straight to your last real choice while keeping drawn dice fixed), resume in terminal or browser, replay move by move, or branch from any position.
+* **Saves, undo, and replays.** Every game saves on every decision. Undo freely solo (rewinding straight to your last real choice while keeping drawn dice fixed), resume in terminal or browser, replay move by move, or branch from any position.
 * **Multiplayer, self-hosting & live update notices.** Pass-and-play on one screen, LAN play, or a self-hosted online server with WebAuthn passkey accounts and non-intrusive live **Update available → Refresh** notices after server deploys.
 
 ## Quick start
@@ -47,7 +47,7 @@ Start locally with `hexfield-web` (or `hexfield-web --port 9000 --no-browser`). 
   * **Kid Mode (`Shift+X`) & Coach Off (`Shift+K`):** Switch coaching off completely (`Shift+K` — zero board pip numbers, heat shading, bandit chips, hover math, trade recommendations, or background reviews), or launch **Kid Mode** from **Set the Table**, the top capsule, or `Shift+X`: maximum-height island alongside only the floating left star player medallions, zero hints, manual dice rolling, joyful confetti celebrations, and plain jargon-free prompts.
 * **Visual Trade & Swap Stage (`T`).** Both outgoing trades and incoming bot/player offers use a tactile smoked-glass **Exchange Stage**: live side-by-side **You give ⇄ You want** card wells with tap-to-remove chips and instant `+ Unlocks …` build-impact pills, persistent flicker-free 5-card resource-tinted selector strips, circular player-avatar **Table Responses** (one-click **Swap!** or brass counter-offer **Take it**), golden 1-click **Bank & Docks** pill bars, and segmented **Players / Bank & Docks** tabs on phones.
 * **Information where you decide.** Hovering hand cards, income rows/numbers, bank icons, player medallions, or build buttons cross-highlights the board and previews hand costs in real time; **While you waited** summarizes opponent turns (Full Mode); and procedural Web Audio tabletop Foley cues (with mute and bot-speed toggles) bring every roll and build to life.
-* **Keyboard-first & accessible.** `R` roll, `1/2/3` trail/village/town, `D` venture, `T` Trade, `E` end turn, `H` hint, `U` undo everywhere (up to 2 per game), `Shift+X` Kid Mode, `Shift+K` coach on/off, `Shift+Z` full screen, `+`/`-`/`0` zoom, `Shift+M` mute bot offers, `Shift+C` colour-blind **Marks** (safe palette + seat numbers on pieces), `?` help. During spot placement, **Space** reveals spot codes (ranked when Coach is on, reading order when Coach is off); **Space** again executes the obvious move. Every legal board spot is a focusable button, and animations respect `prefers-reduced-motion`.
+* **Keyboard-first & accessible.** `R` roll, `1/2/3` trail/village/town, `D` venture, `T` Trade, `E` end turn, `H` hint, `U` undo everywhere, `Shift+X` Kid Mode, `Shift+K` coach on/off, `Shift+Z` full screen, `+`/`-`/`0` zoom, `Shift+M` mute bot offers, `Shift+C` colour-blind **Marks** (safe palette + seat numbers on pieces), `?` help. During spot placement, **Space** reveals spot codes (ranked when Coach is on, reading order when Coach is off); **Space** again executes the obvious move. Every legal board spot is a focusable button, and animations respect `prefers-reduced-motion`.
 
 ## In the terminal
 
@@ -67,7 +67,7 @@ Best at **132 columns × 40 rows** (narrower terminals stack the side panel belo
 | `e` | End turn (or pass in special building phase) |
 | `h` / `eval` | Engine's top 5 lines with reasons / evaluation & pips for every seat |
 | `review [on\|off]`, `reason [on\|off]` | Toggle post-move reviews / bot reasoning |
-| `undo` | Take back your last decision at any prompt (max 2 per game; dice stay fixed) |
+| `undo` | Take back your last decision at any prompt (drawn dice/cards stay fixed) |
 | `b`, `ids`, `log 30`, `stats`, `cost`, `help`, `q` | Board, IDs, log, progress stats, costs, help, quit |
 
 At the bandit prompt, hexes use fixed letters (`F` or `F vera`) that never clash with commands; at discard prompts, card names come first (`c t t`).

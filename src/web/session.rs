@@ -26,7 +26,7 @@ use crate::match_runner::{
     bot_counters, clean_name, next_bot_names, pick_partner, public_reason, rotate_bot_names,
     seat_plan,
 };
-use crate::record::{Entry, MAX_UNDOS_PER_GAME, Record, RecordOptions, Seat, now_unix_f64};
+use crate::record::{Entry, Record, RecordOptions, Seat, now_unix_f64};
 use crate::render::second_person;
 use crate::rng::{PyRandom, Seed, fill_secure_random, new_seed};
 use crate::store;
@@ -597,11 +597,7 @@ impl TableCore {
     }
 
     pub fn can_undo(&self, h: usize) -> bool {
-        if !self.live
-            || self.history.is_empty()
-            || !self.open.is_empty()
-            || self.rec.undos_left() == 0
-        {
+        if !self.live || self.history.is_empty() || !self.open.is_empty() {
             return false;
         }
         if self.humans.len() == 1 {
@@ -994,8 +990,6 @@ impl TableCore {
         out.insert("waiting_on".to_string(), json!(self.waiting_on()));
         out.insert("lobby".to_string(), json!(!self.open.is_empty()));
         out.insert("can_undo".to_string(), json!(self.can_undo(h)));
-        out.insert("undos_left".to_string(), json!(self.rec.undos_left()));
-        out.insert("undos_max".to_string(), json!(MAX_UNDOS_PER_GAME));
         out.insert(
             "winner".to_string(),
             json!(s.winner.map_or(-1, |p| p as i64)),
@@ -2208,11 +2202,6 @@ impl WebGameInner {
         if self.table.history.is_empty() {
             return Err(IllegalAction::new("nothing to undo"));
         }
-        if self.table.rec.undos_left() == 0 {
-            return Err(IllegalAction::new(format!(
-                "undo limit reached ({MAX_UNDOS_PER_GAME} per game)"
-            )));
-        }
         if self.table.humans.len() == 1 {
             return Ok(Some(self.do_undo()));
         }
@@ -2308,7 +2297,6 @@ impl WebGameInner {
 
     pub fn do_undo(&mut self) -> String {
         let h = self.table.history.pop().expect("history non-empty");
-        self.table.rec.record_undo();
         self.table.epoch += 1;
         self.table.s = h.state;
         if let Some(saved_agents) = h.agents {
@@ -2421,7 +2409,6 @@ impl WebGame {
             rec = rec.copy(Some(cut));
             rec.meta.remove("result");
             rec.meta.remove("coach");
-            rec.meta.remove("undos");
             rec.meta
                 .insert("branched_from".to_string(), Value::String(gid.to_string()));
             rec.meta
