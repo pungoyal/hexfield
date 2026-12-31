@@ -662,6 +662,9 @@ impl<'a> Renderer<'a> {
             if s.patrol == Some(p) {
                 awards.push(st.fg_bold("GREAT PATROL", 213));
             }
+            if s.harbormaster == Some(p) {
+                awards.push(st.fg_bold("HARBORMASTER", 81));
+            }
             let marker = if p == cur {
                 st.fg_bold("▶", 226)
             } else {

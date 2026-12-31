@@ -116,7 +116,7 @@ pub fn home() -> PathBuf {
 
 /// Ensure and return the games directory for `owner` under `home_dir` (mode `0700` on Unix).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn games_dir_in(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError> {
+fn games_dir_path(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError> {
     let mut dir = home_dir.join("games");
     if !owner.is_empty() {
         if !is_valid_owner(owner) {
@@ -124,6 +124,12 @@ pub fn games_dir_in(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError>
         }
         dir = dir.join("users").join(owner);
     }
+    Ok(dir)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn games_dir_in(home_dir: &Path, owner: &str) -> Result<PathBuf, StoreError> {
+    let dir = games_dir_path(home_dir, owner)?;
     create_dir_0700(&dir)?;
     Ok(dir)
 }
@@ -185,11 +191,21 @@ pub fn new_id() -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn game_path_in(home_dir: &Path, gid: &str, owner: &str) -> Result<PathBuf, StoreError> {
+fn game_path_in(
+    home_dir: &Path,
+    gid: &str,
+    owner: &str,
+    create: bool,
+) -> Result<PathBuf, StoreError> {
     if !is_valid_id(gid) {
         return Err(StoreError::BadId("bad game id".to_string()));
     }
-    Ok(games_dir_in(home_dir, owner)?.join(format!("{gid}.json")))
+    let dir = if create {
+        games_dir_in(home_dir, owner)?
+    } else {
+        games_dir_path(home_dir, owner)?
+    };
+    Ok(dir.join(format!("{gid}.json")))
 }
 
 /// Atomically save a game record (writes to a `.tmp` sibling and renames into place).
@@ -204,7 +220,7 @@ pub fn save_in(
     record
         .meta
         .insert("updated".to_string(), Value::from(now_unix_f64()));
-    let path = game_path_in(home_dir, gid, owner)?;
+    let path = game_path_in(home_dir, gid, owner, true)?;
     let parent = path.parent().expect("game path has parent");
     let mut rand_bytes = [0u8; 6];
     let _ = fill_secure_random(&mut rand_bytes);
@@ -248,7 +264,7 @@ pub fn load_in(
     gid: &str,
     owner: &str,
 ) -> Result<(Record, Map<String, Value>), StoreError> {
-    let path = game_path_in(home_dir, gid, owner)?;
+    let path = game_path_in(home_dir, gid, owner, false)?;
     let text = fs::read_to_string(&path)?;
     Ok(Record::loads_with_live(&text)?)
 }
@@ -256,7 +272,7 @@ pub fn load_in(
 /// Delete a saved game file. Returns `Ok(true)` if removed, `Ok(false)` if it did not exist.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn delete_in(home_dir: &Path, gid: &str, owner: &str) -> Result<bool, StoreError> {
-    let path = game_path_in(home_dir, gid, owner)?;
+    let path = game_path_in(home_dir, gid, owner, false)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -290,7 +306,7 @@ pub fn online_owner_in(home_dir: &Path, gid: &str) -> Option<String> {
         owners.extend(user_owners);
     }
     for owner in owners {
-        let path = match game_path_in(home_dir, gid, &owner) {
+        let path = match game_path_in(home_dir, gid, &owner, false) {
             Ok(p) => p,
             Err(_) => continue,
         };
@@ -472,9 +488,14 @@ fn scan_files(
     home_dir: &Path,
     owner: &str,
 ) -> Result<Vec<(u128, String, PathBuf, u64)>, StoreError> {
-    let dir = games_dir_in(home_dir, owner)?;
+    let dir = games_dir_path(home_dir, owner)?;
+    let entries = match fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(StoreError::Io(e)),
+    };
     let mut files = Vec::new();
-    for entry in fs::read_dir(&dir)?.flatten() {
+    for entry in entries.flatten() {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -575,6 +596,50 @@ fn build_summary(gid: String, data: SummaryFile) -> GameSummary {
         moves,
         round: meta.get("round").and_then(Value::as_u64).unwrap_or(0),
     }
+}
+
+/// List the newest `limit` games this version can open, and count games in other save formats,
+/// using a single directory scan.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn list_games_with_other_in(
+    home_dir: &Path,
+    limit: usize,
+    owner: &str,
+) -> Result<(Vec<GameSummary>, usize), StoreError> {
+    let mut out = Vec::new();
+    let mut other = 0usize;
+    for (mtime, gid, path, size) in scan_files(home_dir, owner)? {
+        let key = (path, mtime, size);
+        let cached = {
+            let cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.get(&key).cloned()
+        };
+        if let Some(CachedVersion::Int(ver)) = cached
+            && !is_readable_ver(ver)
+        {
+            other += 1;
+            continue;
+        }
+        if matches!(cached, Some(CachedVersion::Other)) {
+            continue;
+        }
+        if out.len() >= limit && matches!(cached, Some(CachedVersion::Int(_))) {
+            continue;
+        }
+        let Some(data) = read_and_cache(&key) else {
+            continue;
+        };
+        match json_int_strict(data.version.as_ref()) {
+            Some(ver) if is_readable_ver(ver) => {
+                if out.len() < limit {
+                    out.push(build_summary(gid, data));
+                }
+            }
+            Some(_) => other += 1,
+            None => {}
+        }
+    }
+    Ok((out, other))
 }
 
 /// List the newest `limit` games this version can open (skips unreadable files).

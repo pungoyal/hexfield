@@ -606,18 +606,17 @@ impl App {
             .get(gid)
             .filter(|g| g.owner == owner)
             .cloned();
-        let live_entries_len = if let Some(ref g) = live {
+        let live_key = if let Some(ref g) = live {
             let mut guard = g.lock();
             guard.save(true);
-            Some(guard.table.rec.entries.len())
+            Some(guard.table.cache_key())
         } else {
             None
         };
 
         let key = (owner.to_string(), gid.to_string());
         if let Some(cached) = self.lock_sessions().replays.get(&key).cloned() {
-            let stale =
-                live_entries_len.is_some_and(|n| cached.lock().table.rec.entries.len() != n);
+            let stale = live_key.is_some_and(|k| cached.lock().table.cache_key() != k);
             if !stale {
                 return Ok(cached);
             }
@@ -848,8 +847,9 @@ pub fn seat_key(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-fn is_https(headers: &HeaderMap) -> bool {
-    header_str(headers, "x-forwarded-proto").is_some_and(|v| v.eq_ignore_ascii_case("https"))
+fn is_https(peer: IpAddr, headers: &HeaderMap, behind_proxy: bool) -> bool {
+    (is_local_addr(peer) || behind_proxy)
+        && header_str(headers, "x-forwarded-proto").is_some_and(|v| v.eq_ignore_ascii_case("https"))
 }
 
 fn set_cookie_header(name: &str, value: &str, days: u64, https: bool) -> (String, String) {
@@ -955,7 +955,7 @@ impl ReqCtx {
             .trim()
             .to_string();
         let host = host_name(&raw_host);
-        let https = is_https(&headers);
+        let https = is_https(peer, &headers, behind_proxy);
         Self {
             app,
             method,
@@ -1007,13 +1007,17 @@ impl ReqCtx {
     }
 
     fn owner(&self) -> Option<String> {
+        // When signed into a passkey account, play under that account's bucket (same across all devices),
+        // letting admins host immediately without separating their games from their player account.
+        if let Some(ref u) = self.account
+            && (u.host || self.local())
+        {
+            return Some(u.id.clone());
+        }
         if self.local() {
             return Some(String::new());
         }
-        self.account
-            .as_ref()
-            .filter(|u| u.host)
-            .map(|u| u.id.clone())
+        None
     }
 
     fn cookie_header(&self, name: &str, value: &str, days: u64) -> (String, String) {
@@ -1755,6 +1759,10 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
                 }
                 Err(e) => return internal_err(&e),
             }
+            if ctx.local() {
+                // Admin creating their own passkey account is automatically approved to host from any device.
+                let _ = acc.set_host(&want.user_id, true);
+            }
             let token = match acc.start_session(&want.user_id) {
                 Ok(t) => t,
                 Err(e) => return internal_err(&e),
@@ -1861,12 +1869,45 @@ fn check_unfinished_online(rec: &Record) -> Result<(), &'static str> {
     }
 }
 
+fn send_open_view(
+    ctx: &ReqCtx,
+    guard: &crate::web::session::WebGameInner,
+    only_host: bool,
+    since: usize,
+    own: bool,
+) -> Response {
+    let mut out = match guard.open_view(only_host, since) {
+        Ok(v) => v,
+        Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+    };
+    if let Some(obj) = out.as_object_mut() {
+        if let Some(lan) = ctx.app.lan() {
+            obj.insert("lan".to_string(), Value::String(lan));
+        }
+        obj.insert("own".to_string(), Value::Bool(own));
+    }
+    send_json(&ctx.method, StatusCode::OK, &out, &[])
+}
+
+fn flush_live_game(app: &App, gid: &str, owner: &str) {
+    let live = app
+        .lock_sessions()
+        .games
+        .get(gid)
+        .filter(|g| g.owner == owner)
+        .cloned();
+    if let Some(g) = live {
+        g.lock().save(true);
+    }
+}
+
 fn handle_host_routes(
     ctx: &ReqCtx,
     route: &str,
     query: &HashMap<String, Vec<String>>,
     body: &JsonBody,
     owner: &str,
+    since_raw: usize,
 ) -> Response {
     let post = ctx.method == Method::POST;
     let gid = body
@@ -1893,11 +1934,11 @@ fn handle_host_routes(
                 .filter(|g| g.owner == owner)
                 .map(|g| g.gid.clone())
                 .collect();
-            let games = match store::list_games_in(&ctx.app.home_dir, 60, owner) {
-                Ok(g) => g,
-                Err(e) => return cant_open(&e),
-            };
-            let other_versions = store::other_versions_in(&ctx.app.home_dir, owner).unwrap_or(0);
+            let (games, other_versions) =
+                match store::list_games_with_other_in(&ctx.app.home_dir, 60, owner) {
+                    Ok(pair) => pair,
+                    Err(e) => return cant_open(&e),
+                };
             let out: Vec<Value> = games
                 .into_iter()
                 .map(|g| {
@@ -1967,6 +2008,7 @@ fn handle_host_routes(
             send_json(&ctx.method, StatusCode::OK, &json!({ "id": new_gid }), &[])
         }
         "export" => {
+            flush_live_game(&ctx.app, &gid, owner);
             let (rec, _) = match store::load_in(&ctx.app.home_dir, &gid, owner) {
                 Ok(pair) => pair,
                 Err(e) => return cant_open(&e),
@@ -1997,6 +2039,7 @@ fn handle_host_routes(
                         &[],
                     );
                 };
+                flush_live_game(&ctx.app, &gid, owner);
                 let (rec, _) = match store::load_in(&ctx.app.home_dir, &gid, owner) {
                     Ok(pair) => pair,
                     Err(e) => return cant_open(&e),
@@ -2004,16 +2047,20 @@ fn handle_host_routes(
                 if let Err(msg) = check_unfinished_online(&rec) {
                     return send_error(&ctx.method, StatusCode::FORBIDDEN, msg, &[]);
                 }
-                let g = match WebGame::resume_in(
-                    &ctx.app.home_dir,
+                let g = match WebGame::branch_record(
+                    &rec,
                     &gid,
-                    Some(entry as usize),
+                    entry as usize,
                     ctx.app.persist,
                     owner,
+                    &ctx.app.home_dir,
                 ) {
                     Ok(g) => ctx.app.add(g),
                     Err(e) => return cant_open(&e),
                 };
+                if !owner.is_empty() && ctx.app.persist {
+                    let _ = store::prune_in(&ctx.app.home_dir, USER_GAMES, owner);
+                }
                 g.lock().save(true);
                 g
             } else {
@@ -2034,10 +2081,7 @@ fn handle_host_routes(
 
             let guard = g.lock();
             let only_host = guard.table.mode == "online" && route == "resume";
-            match guard.open_view(only_host, 0) {
-                Ok(out) => send_json(&ctx.method, StatusCode::OK, &out, &[]),
-                Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
-            }
+            send_open_view(ctx, &guard, only_host, 0, true)
         }
         "replay" | "replay_hint" => {
             let r = match ctx.app.replay(&gid, owner) {
@@ -2050,7 +2094,7 @@ fn handle_host_routes(
                 query_first(query, "k"),
                 query_first(query, "seat"),
                 query_first(query, "reveal") == Some("1"),
-                0,
+                since_raw,
             ) {
                 Ok(out) => send_json(&ctx.method, StatusCode::OK, &out, &[]),
                 Err(err) => send_route_error(&ctx.method, err),
@@ -2095,48 +2139,33 @@ async fn handle_api(
             let method = ctx.method.clone();
             let local = ctx.local();
             return run_blocking(&method, local, move || {
-                handle_host_routes(&ctx, &route_owned, &query, &body, &owner_str)
+                handle_host_routes(&ctx, &route_owned, &query, &body, &owner_str, since_raw)
             })
             .await;
         }
     }
 
     let post = ctx.method == Method::POST;
-    if route == "new" && post {
+    if route == "new" {
+        if !post {
+            return send_error(
+                &ctx.method,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "use POST to start a new game",
+                &[("Allow".to_string(), "POST".to_string())],
+            );
+        }
         let method = ctx.method.clone();
         let local = ctx.local();
         let owner_str = owner.clone().unwrap_or_default();
-        let forced_name = if !ctx.local() {
-            ctx.account.as_ref().map(|u| u.name.clone())
-        } else {
-            None
-        };
+        let forced_name = ctx.account.as_ref().map(|u| u.name.clone());
         return run_blocking(&method, local, move || {
             match ctx.app.new_game(&body, &owner_str, forced_name.as_deref()) {
                 Ok(g) => {
                     let guard = g.lock();
                     let only_host = guard.table.mode == "online";
-                    let mut out = match guard.open_view(only_host, since_raw) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            return send_error(
-                                &ctx.method,
-                                StatusCode::BAD_REQUEST,
-                                e.to_string(),
-                                &[],
-                            );
-                        }
-                    };
-                    if let Some(obj) = out.as_object_mut() {
-                        if let Some(lan) = ctx.app.lan() {
-                            obj.insert("lan".to_string(), Value::String(lan));
-                        }
-                        obj.insert(
-                            "own".to_string(),
-                            Value::Bool(owner.as_deref() == Some(g.owner.as_str())),
-                        );
-                    }
-                    send_json(&ctx.method, StatusCode::OK, &out, &[])
+                    let own = owner.as_deref() == Some(g.owner.as_str());
+                    send_open_view(&ctx, &guard, only_host, since_raw, own)
                 }
                 Err(e) => send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
             }
@@ -2226,19 +2255,12 @@ fn execute_game_route(
             Ok(ng) => ctx.app.add(ng),
             Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
         };
+        if !next.owner.is_empty() && ctx.app.persist {
+            let _ = store::prune_in(&ctx.app.home_dir, USER_GAMES, &next.owner);
+        }
         let guard = next.lock();
         let only_host = guard.table.mode == "online";
-        let mut out = match guard.open_view(only_host, 0) {
-            Ok(v) => v,
-            Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
-        };
-        if let Some(obj) = out.as_object_mut() {
-            if let Some(lan) = ctx.app.lan() {
-                obj.insert("lan".to_string(), Value::String(lan));
-            }
-            obj.insert("own".to_string(), Value::Bool(true));
-        }
-        return send_json(&ctx.method, StatusCode::OK, &out, &[]);
+        return send_open_view(ctx, &guard, only_host, 0, true);
     }
 
     let mut guard = g.lock();
@@ -2284,16 +2306,15 @@ fn execute_game_route(
     let seat: usize;
 
     if route == "join" && post {
-        let name = if ctx.app.accounts.is_some() && !ctx.local() {
-            let Some(ref acc_user) = ctx.account else {
-                return send_error(
-                    &ctx.method,
-                    StatusCode::FORBIDDEN,
-                    "sign in to join a game",
-                    &[],
-                );
-            };
+        let name = if let Some(ref acc_user) = ctx.account {
             Some(acc_user.name.clone())
+        } else if ctx.app.accounts.is_some() && !ctx.local() {
+            return send_error(
+                &ctx.method,
+                StatusCode::FORBIDDEN,
+                "sign in to join a game",
+                &[],
+            );
         } else {
             body.get_str("name")
         };

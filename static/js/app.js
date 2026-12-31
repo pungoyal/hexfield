@@ -2,7 +2,7 @@
 // This module drives the game: boot, applying server views, the bot loop, wiring.
 
 import { activateOffline, loadMe, openAccount, setOfflineHandler, wireAccount } from "./account.js";
-import { buildBoard, clearGlow, clearSpotlight, fitBoard, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, renderPieces, renderTargets, wireBoardCamera } from "./board.js";
+import { buildBoard, clearGlow, clearSpotlight, fitBoard, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, refreshPieceColors, renderPieces, renderTargets, wireBoardCamera } from "./board.js";
 import {
   clearPinnedReview, closeCoach, closeKidCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, pinReview, playHint, playKidHint,
   renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint, showKidHint,
@@ -68,11 +68,39 @@ export function syncSoundBtn() {
 }
 
 export function syncSpeedUI() {
-  const sp = $("#speed");
-  if (sp) sp.value = prefs.speed;
   const lbl = $("#speed-label");
   if (lbl) lbl.textContent = prefs.speed[0].toUpperCase() + prefs.speed.slice(1);
   if ($("#dlg-prefs")?.open) renderPrefs();
+}
+
+export function cycleSpeed() {
+  const order = ["fast", "normal", "slow"];
+  savePref("speed", order[(order.indexOf(prefs.speed) + 1) % order.length]);
+  syncSpeedUI();
+  toast(`Bot speed: ${prefs.speed}`, "", "var(--muted)", 1200);
+}
+
+export function toggleAutoroll() {
+  savePref("autoroll", !prefs.autoroll);
+  maybeAutoRoll();
+  if ($("#dlg-prefs")?.open) renderPrefs();
+  toast(`Auto-roll: ${prefs.autoroll ? "on" : "off"}`, "", "var(--muted)", 1400);
+}
+
+export function toggleMarks() {
+  savePref("marks", !prefs.marks);
+  document.body.classList.toggle("marks", !!prefs.marks);
+  if ($("#dlg-prefs")?.open) renderPrefs();
+  toast(`Colour-blind marks: ${prefs.marks ? "on" : "off"}`, "", "var(--muted)", 1400);
+}
+
+export async function toggleMuteOffers() {
+  savePref("mute", !prefs.mute);
+  if ($("#dlg-prefs")?.open) renderPrefs();
+  toast(`No bot offers: ${prefs.mute ? "on" : "off"}`, "", "var(--muted)", 1400);
+  if (!S || session.replay || S.spectator) return;
+  try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
+  pump();
 }
 
 export async function toggleNotify() {
@@ -224,16 +252,14 @@ export async function boot() {
   setPrefsHydratedHandler(() => {
     syncSoundBtn();
     syncSpeedUI();
-    $("#reason-on").checked = !!prefs.reasons;
-    $("#log").classList.toggle("no-why", !prefs.reasons);
-    $("#autoroll").checked = !!prefs.autoroll;
-    $("#mute-offers").checked = !!prefs.mute;
-    $("#marks").checked = !!prefs.marks;
+    const rs = $("#reason-on");
+    if (rs) rs.checked = !!prefs.reasons;
+    $("#log")?.classList.toggle("no-why", !prefs.reasons);
     document.body.classList.toggle("marks", !!prefs.marks);
     setPlayerLook(S && !S.spectator ? S.human : -1, prefs.color, prefs.emblem);
     syncExperienceUI(false);
     if ($("#dlg-prefs")?.open) renderPrefs();
-    if (S) render();
+    if (S) { render(); refreshPieceColors(); }
   });
   registerServiceWorker();
   setOfflineHandler(enterOfflineMode);
@@ -330,6 +356,10 @@ export async function newGame(opts) {
     humanSeats.forEach((seatIdx, i) => { map[seatIdx] = !!seatKids[i]; });
     const all = store("familySeats", {});
     all[st.gid] = map;
+    const keys = Object.keys(all);
+    if (keys.length > 30) {
+      for (const old of keys.slice(0, keys.length - 30)) delete all[old];
+    }
     save("familySeats", all);
   }
   enter(st);
@@ -344,7 +374,7 @@ export async function startGuidedGame() {
   syncExperienceUI(false);
   try {
     const st = await newGame({
-      mode: "solo", opponents: 3, level: "easy", name: "You",
+      mode: "solo", opponents: 3, level: "easy", name: G.me?.user?.name || "You",
       seed: "2026", styles: "mixed", dice: "balanced", layout: "beginner",
       win_fame: 10, friendly_bandit: true, discard_limit: 9, review: false,
     });
@@ -651,8 +681,13 @@ export function render() {
   }
   renderTutorial(S);
   if (prefs.voice && !session.replay && !S.spectator) {
-    const statusTxt = $("#status")?.textContent?.trim();
-    if (statusTxt && (myDecision() || S.pending_offer || S.phase === "game_over")) speak(statusTxt);
+    const statusEl = $("#status");
+    if (statusEl && (myDecision() || S.pending_offer || S.phase === "game_over")) {
+      const clone = statusEl.cloneNode(true);
+      for (const junk of clone.querySelectorAll("kbd, .muted, button")) junk.remove();
+      const statusTxt = clone.textContent?.trim();
+      if (statusTxt) speak(statusTxt, { key: decisionKey() });
+    }
   }
   const title = (S.mode === "online" && awaited().includes(S.human) ? "● Your move · " : "") + TITLE;
   if (document.title !== title) document.title = title;
@@ -989,25 +1024,8 @@ export function wireUI() {
   reasons.onchange = () => { savePref("reasons", reasons.checked); $("#log").classList.toggle("no-why", !prefs.reasons); };
 
   syncSpeedUI();
-  $("#speed").onchange = (e) => { savePref("speed", e.target.value); syncSpeedUI(); e.target.blur(); };
-  $("#btn-speed")?.addEventListener("click", () => {
-    const order = ["fast", "normal", "slow"];
-    savePref("speed", order[(order.indexOf(prefs.speed) + 1) % order.length]);
-    syncSpeedUI();
-    toast(`Bot speed: ${prefs.speed}`, "", "var(--muted)", 1200);
-  });
-  $("#autoroll").checked = prefs.autoroll;
-  $("#autoroll").onchange = (e) => { savePref("autoroll", e.target.checked); maybeAutoRoll(); if ($("#dlg-prefs")?.open) renderPrefs(); };
-
-  // no trade offers from bots: kept in this browser, and told to each game you play
-  $("#mute-offers").checked = prefs.mute;
-  $("#mute-offers").onchange = async (e) => {
-    savePref("mute", e.target.checked);
-    if ($("#dlg-prefs")?.open) renderPrefs();
-    if (!S || session.replay || S.spectator) return;
-    try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
-    pump();
-  };
+  $("#btn-speed")?.addEventListener("click", cycleSpeed);
+  document.body.classList.toggle("marks", !!prefs.marks);
 
   $("#dlg-trade").addEventListener("click", onTradeClick);
 
@@ -1071,9 +1089,16 @@ export function wireUI() {
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, harbormaster: !!S.harbormaster_on, turn_seconds: S.turn_seconds || 0, review: coachEnabled() };
+    const botStyles = new Set(S.players.filter((pl) => pl.bot && pl.style).map((pl) => pl.style));
+    const styles = botStyles.size === 1 && botStyles.has("balanced") ? "balanced" : "mixed";
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, styles, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, harbormaster: !!S.harbormaster_on, turn_seconds: S.turn_seconds || 0, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
-    else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
+    else {
+      const humanSeats = S.players.map((pl, i) => (!pl.bot ? i : -1)).filter((i) => i >= 0);
+      Object.assign(opts, { humans: humanSeats.length, names: humanSeats.map((i) => S.players[i].name) });
+      const fam = store("familySeats", {})?.[S.gid];
+      if (S.mode === "hotseat" && fam) opts._seatKids = humanSeats.map((i) => !!fam[i]);
+    }
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }
   };
 
@@ -1082,14 +1107,8 @@ export function wireUI() {
     $(id).addEventListener("cancel", (e) => e.preventDefault());
   }
 
-  // colour-blind friendly marks: a safer palette and seat numbers on the pieces
-  const marks = $("#marks");
-  marks.checked = prefs.marks;
-  document.body.classList.toggle("marks", prefs.marks);
-  marks.onchange = () => { savePref("marks", marks.checked); document.body.classList.toggle("marks", prefs.marks); if ($("#dlg-prefs")?.open) renderPrefs(); };
-
   // Mouse clicks on chrome buttons & switches should never trap focus (while preserving keyboard Tab + Space)
-  for (const sel of [".topbar", ".camera-hud", ".log-opts", ".coach-head"]) {
+  for (const sel of [".topbar", ".camera-hud", ".coach-head"]) {
     $(sel)?.addEventListener("click", (e) => {
       const ctrl = e.target.closest("button, input[type=checkbox]");
       if (ctrl && e.detail > 0) ctrl.blur();
@@ -1303,6 +1322,7 @@ export async function undo() {
     G.holdAutoRoll = true;
     const st = await api("undo", {});
     apply(st);
+    clearOffer();
     G.holdAutoRoll = S.phase === "pre_roll";
     G.reviewsSeen = S.reviews.length;
     G.overShown = null; // undoing out of a finished game: show the result again if it ends again

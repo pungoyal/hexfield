@@ -1,7 +1,7 @@
 // Opt-in 2-minute interactive guided first game ("Learn to Play").
 // Runs ONLY when explicitly launched by the user; never displays unsolicited hints during regular play.
 
-import { $, esc } from "./util.js";
+import { $, esc, setHTML } from "./util.js";
 
 const guide = { active: false, gid: null, step: 0, rolled: false, actedMain: false };
 
@@ -20,8 +20,6 @@ export function stopTutorial() {
   const el = $("#guide-card");
   if (el) el.hidden = true;
 }
-
-export function tutorialActive() { return guide.active; }
 
 const STEPS = [
   {
@@ -67,14 +65,18 @@ export function renderTutorial(S) {
     }
   }
   const st = STEPS[Math.min(guide.step, STEPS.length - 1)];
+  if (!el.dataset.wired) {
+    el.dataset.wired = "1";
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("#gc-close, #gc-done")) stopTutorial();
+    });
+  }
   el.hidden = false;
-  el.innerHTML = `<div class="gc-top">
+  setHTML(el, `<div class="gc-top">
       <span class="gc-badge">Guide · ${st.n} / ${st.total}</span>
       <button type="button" class="t-x" id="gc-close" aria-label="Close guide">✕</button>
     </div>
     <div class="gc-title">${esc(st.title)}</div>
     <p class="gc-body">${esc(st.body)}</p>
-    ${st.n === st.total ? `<div class="gc-foot"><button type="button" class="btn primary" id="gc-done">Got it, let's play!</button></div>` : ""}`;
-  el.querySelector("#gc-close")?.addEventListener("click", stopTutorial);
-  el.querySelector("#gc-done")?.addEventListener("click", stopTutorial);
+    ${st.n === st.total ? `<div class="gc-foot"><button type="button" class="btn primary" id="gc-done">Got it, let's play!</button></div>` : ""}`);
 }

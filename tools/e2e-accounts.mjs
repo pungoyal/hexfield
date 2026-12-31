@@ -37,14 +37,21 @@ try {
   await title(ada, "Hi, Ada");
   if (!(await ada.eval(`document.querySelector("#btn-new").hidden`))) throw new Error("Ada sees New game before she may host");
 
-  step = "the admin lets Ada host";
+  step = "the admin lets Ada host and creates their own player account";
   const admin = await browser();
   await admin.goto(URL + "#host=" + encodeURIComponent(KEY));
   await admin.waitFor(`document.querySelector("#btn-account span").textContent === "Admin"`, 10000, "the admin button");
   await admin.eval(`document.querySelector("#dlg-new").close(); document.querySelector("#btn-account").click()`);
-  await admin.waitFor(`document.querySelector('#acct-users input[type=checkbox]')`, 8000, "the accounts list");
-  await admin.eval(`document.querySelector('#acct-users input[type=checkbox]').click()`);
+  await admin.waitFor(`document.querySelector('#acct-users [data-approve]')`, 8000, "the pending approval list");
+  await admin.eval(`document.querySelector('#acct-users [data-approve]').click()`);
   await admin.waitFor(`document.querySelector('#acct-users input[type=checkbox]')?.checked`, 8000, "Ada may host");
+  // Admin can create their own passkey player account directly from the Admin modal and gets auto-approved to host
+  await admin.eval(`(() => { const f = document.querySelector("#acct-signup"); f.elements.name.value = "Owner"; f.requestSubmit(); })()`);
+  await admin.waitFor(`document.querySelector("#btn-account span").textContent === "Owner"`, 10000, "admin signed in as Owner");
+  const adminMe = await me(admin);
+  if (!adminMe.admin || !adminMe.host || adminMe.user?.name !== "Owner" || !adminMe.user?.host) {
+    throw new Error(`admin account state unexpected: ${JSON.stringify(adminMe)}`);
+  }
 
   step = "Ada hosts";
   await ada.goto(URL);

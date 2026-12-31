@@ -175,8 +175,14 @@ export function openBotOffer() {
   if (fresh) setObvious(dlg, coached ? $("#bo-no") : null); // safe default until the coach's verdict arrives
   if (!dlg.open) modal(dlg);
   if (fresh) {
-    if (coached || kidCoachEnabled()) askCoachOffer(); // the verdict is cheap: show it straight away
-    else { $("#bo-hint").textContent = ""; $("#bo-hint").className = "bo-coach"; }
+    $("#bo-hint").textContent = "";
+    $("#bo-hint").className = "bo-coach";
+    if (coached) askCoachOffer(); // the verdict is cheap: show it straight away when Coach is on
+  }
+  const boOwl = $("#bo-owl-btn");
+  if (boOwl) {
+    boOwl.hidden = !kidCoachEnabled();
+    boOwl.onclick = () => askCoachOffer();
   }
 }
 
@@ -248,8 +254,9 @@ function renderCounter() {
   if ($("#bo-note").textContent !== note) $("#bo-note").textContent = note;
 }
 
-// 20 bank cells, row by row; J K L are the reply buttons, digits the offer tiles
-export const BANK_KEYS = "ABCDEFGHIMNOPQRSTUVW";
+// 20 bank cells, row by row; J K L M N are the reply buttons (up to 5 opponents), U is Undo
+export const BANK_KEYS = "ABCDEFGHIOPQRSTVWXYZ";
+const REPLY_KEYS = "JKLMN";
 
 // Trade dialog: bank/docks and player offers side by side at a fixed size.
 // Give/want tiles add one card per click; the small minus takes one back.
@@ -259,6 +266,7 @@ export function clearOffer(note = "") {
   trade.give = [0, 0, 0, 0, 0];
   trade.want = [0, 0, 0, 0, 0];
   trade.replies = null;
+  trade.sent = null;
   trade.note = note;
   renderTrade();
 }
@@ -386,8 +394,9 @@ export function renderTrade() {
       const ans = r.ok === null ? `<span class="ans muted">thinking…</span>`
         : c ? `<span class="ans counter" title="Their counter-offer">wants ${fmtMini(c.give)} <span class="muted">→</span> ${fmtMini(c.get)}</span>`
         : `<span class="ans ${r.ok ? "yes" : "no"}">${r.ok ? (kid ? "Yes!" : "Accepts") : (kid ? "No thanks" : "Declines")}</span>`;
-      const btn = r.ok ? `<button class="btn primary r-swap" data-q="${r.p}" data-key="${"JKLMNO"[nth++]}" ${live ? "" : "disabled"}>Swap!</button>`
-        : c ? `<button class="btn r-take" data-q="${r.p}" data-counter="1" data-key="${"JKLMNO"[nth++]}" ${live && can2 ? "" : "disabled"} title="${can2 ? "Trade on their terms" : "You don't have those cards"}">Take it</button>` : "";
+      const rk = REPLY_KEYS[nth++] || "";
+      const btn = r.ok ? `<button class="btn primary r-swap" data-q="${r.p}" ${rk ? `data-key="${rk}"` : ""} ${live ? "" : "disabled"}>Swap!</button>`
+        : c ? `<button class="btn r-take" data-q="${r.p}" data-counter="1" ${rk ? `data-key="${rk}"` : ""} ${live && can2 ? "" : "disabled"} title="${can2 ? "Trade on their terms" : "You don't have those cards"}">Take it</button>` : "";
       return `<div class="reply ${stateCls}" style="--pc:${pc(r.p)}"><span class="r-avatar" aria-hidden="true">${esc(pInit)}</span><div class="r-info"><b>${esc(pName)}</b>${r.why && !c ? `<span class="why muted">${esc(r.why)}</span>` : ""}</div>${ans}${btn}</div>`;
     }).join(""));
   } else {
@@ -431,6 +440,8 @@ export async function onTradeClick(e) {
   }
   const bank = e.target.closest("[data-give]");
   if (bank) {
+    trade.replies = null;
+    trade.sent = null;
     await act(["bank", Number(bank.dataset.give), Number(bank.dataset.get)]);
     return;
   }
@@ -441,6 +452,7 @@ export async function onTradeClick(e) {
       trade.give = tpl.give;
       trade.want = tpl.want;
       trade.replies = null;
+      trade.sent = null;
       trade.note = "";
       renderTrade();
     }
@@ -451,6 +463,7 @@ export async function onTradeClick(e) {
     const side = pick.dataset.side;
     bumpSide(trade, side, side === "give" ? "want" : "give", Number(pick.dataset.r), pick.dataset.d === "-1" ? -1 : 1);
     trade.replies = null;
+    trade.sent = null;
     trade.note = "";
     return renderTrade();
   }
@@ -483,7 +496,7 @@ export function openPick(kind) {
   const haul = (r) => Math.round(S.tracker?.[r] ?? 0);
   const picks = [];
   const box = $("#pick-res");
-  const rec = coached ? (windfall ? windfallPicks(S.hand, S.bank, COSTS, BUILD_ORDER) : [RES.map((_, i) => i).sort((a, b) => (S.tracker?.[b] ?? 0) - (S.tracker?.[a] ?? 0))[0]]) : [];
+  const rec = coached ? (windfall ? windfallPicks(S.hand, S.bank, COSTS, availableBuildOrder()) : [RES.map((_, i) => i).sort((a, b) => (S.tracker?.[b] ?? 0) - (S.tracker?.[a] ?? 0))[0]]) : [];
   const draw = () => {
     box.innerHTML = RES.map((r, i) => {
       const n = picks.filter((x) => x === i).length;
@@ -530,8 +543,9 @@ export function openInfo(title, html, wide = false) {
   modal($("#dlg-info"));
 }
 
-export function dailyKey() {
+export function dailyKey(offsetDays = 0) {
   const d = new Date();
+  if (offsetDays) d.setDate(d.getDate() + offsetDays);
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 }
 export function isDailyGame(st = S) {
@@ -546,7 +560,7 @@ function recordDailyResult(st) {
   if (!data.done[k] || (won && !data.done[k].won)) {
     data.done[k] = { won, rounds: st.summary?.rounds || st.round || 0, acc: st.summary?.accuracy != null ? Math.round(st.summary.accuracy) : null };
     if (won && data.lastWin !== k) {
-      data.streak = (data.streak || 0) + 1;
+      data.streak = data.lastWin === dailyKey(-1) ? (data.streak || 0) + 1 : 1;
       data.lastWin = k;
     }
     save("daily", data);
@@ -601,7 +615,7 @@ export function showOpeningReport(st = S) {
   const gradeNote = grade === "S" ? "Grandmaster opening!" : grade === "A" ? "Strong, well-balanced draft." : grade === "B" ? "Solid start — one spot could be sharper." : "Room to grow — inspect the engine's picks below.";
   const prod = production(st.human);
   const pipsHtml = RES.map((r, i) => {
-    const p = prod.byRes[i] || 0;
+    const p = prod.pips[i] || 0;
     return `<div class="dp-col ${p === 0 ? "miss" : ""}">${resIcon(i)}<b>${p}</b><span>${r}</span></div>`;
   }).join("");
   const revHtml = revs.length
@@ -654,9 +668,9 @@ export function showHelp() {
   const k = (keys, what) => `<span>${keys.map((x) => `<kbd>${x}</kbd>`).join(" ")}</span><span>${what}</span>`;
   const cost = (c) => c.flatMap((n, r) => Array.from({ length: n }, () => resIcon(r))).join("");
   openInfo("How to play", `<div class="help">
-    <p>First to <b>10 fame</b> on their own turn wins. Villages are worth 1, towns 2, Great Trail (5+ trails) and Great Patrol (3+ rangers) 2 each, and hidden landmark 1.</p>
+    <p>First to the target fame (default <b>10</b>, configurable to <b>8</b> or <b>12</b>) on their own turn wins. Villages are worth 1, towns 2, Great Trail (5+ trails), Great Patrol (3+ rangers), and optional <b>Harbormaster</b> (3+ dock points) 2 each, and hidden landmarks 1.</p>
     <p><button class="btn primary" type="button" id="help-learn">Start 2-minute guided first game</button></p>
-    <p>Each roll pays every village next to a hex with that number 1 card (a town 2), unless the bandit sits on it. On a 7 everyone holding more than 7 cards discards half, then the bandit moves and steals a card. You can play one venture per turn, never on the turn you bought it — rangers may be played before rolling.</p>
+    <p>Each roll pays every village next to a hex with that number 1 card (a town 2), unless the bandit sits on it. On a 7 everyone holding more than the discard limit (default 7, or Safe Hands &gt;9 / Off) discards half, then the bandit moves and steals a card (optional <b>Friendly Bandit</b> protects players at ≤2 fame). You can play one venture per turn, never on the turn you bought it — rangers may be played before rolling.</p>
     <h3>Build costs</h3>
     <div class="help-costs">
       <span>Trail</span><span>${cost(COSTS.trail)}</span><span>Village <span class="muted">1 fame</span></span><span>${cost(COSTS.settle)}</span>
@@ -664,7 +678,7 @@ export function showHelp() {
     </div>
     <p>Trade 4 of a kind with the bank for any card — 3 with a 3:1 dock, 2 of that resource with a 2:1 dock — or offer cards to the other players. A player who says no may name a price, and you can answer any offer with a <b>counter-offer</b> of your own.</p>
     <p>With <b>5 or 6 players</b> the board is larger, and after every turn the other players may build (no trading, no ventures) in a special building phase: build, or pass.</p>
-    <p>Every game is <b>saved as you play</b>. <b>Games</b> lists them: resume one, step through a <b>replay</b> with the coach's verdict on each of your decisions, play on from any point, or see your <b>progress</b> across games. A new game can also be <b>pass and play</b> on one screen or <b>online</b> with a device each.</p>
+    <p>Every game is <b>saved as you play</b> (and works offline in your browser). Try today's <b>Daily Island</b> or the <b>Opening Drill</b> in Set the Table, or switch to <b>Kid Mode</b> / <b>Kid Profile</b> with optional <b>Helpful Owl</b> tips and read-aloud voice in <b>Preferences</b> (<kbd>⇧P</kbd>).</p>
     <p>You only see your own cards, exactly like at a real table. Opponents show card <i>counts</i>; the bots get the same information and track your hand from public events.</p>
     <p>The <b>coach</b> rates every decision by the fame it gives up against the engine's best line (1.00 is about one village): ✓ best &lt; 0.05 ≤ ✓ good &lt; 0.2 ≤ ?! inaccuracy &lt; 0.5 ≤ ? mistake &lt; 1.0 ≤ ?? blunder.</p>
     <details class="help-keys"><summary>Keyboard shortcuts</summary>
@@ -698,7 +712,7 @@ export function showHelp() {
     <div class="help-grid">
       ${k(["1", "…", "5"], "Timber, clay, wool, grain, stone: add one (discard, offer you give, Windfall, Hoard)")}
       ${k(["⇧1", "…", "⇧5"], "Discard: remove one · Offer: add one to what you want")}${k(["⌥1", "…"], "Offer: take one back (⌥⇧ for the want side)")}
-      ${k(["A", "…", "W"], "Trade: the bank or dock trade with that letter")}${k(["J", "K", "L"], "Trade: accept a bot's answer")}
+      ${k(["A", "…", "Z"], "Trade: the bank or dock trade with that letter")}${k(["J", "…", "N"], "Trade: accept a player's or bot's answer")}
       ${k(["Y", "N"], "An offer to you: accept, decline (Space follows the coach)")}${k(["C"], "An offer to you: make a counter-offer")}${k(["S"], "Discard: suggest")}${k(["↵"], "Confirm (discard, play, send offer, start game)")}${k(["⌫"], "Clear the offer")}${k(["Esc"], "Close")}
     </div>
     </details>
@@ -1041,22 +1055,16 @@ export function renderPrefs() {
   const pvName = $("#pv-name");
   if (pvName) pvName.textContent = previewName;
 
-  const profVal = prefs.kidProfile ? "kid" : "classic";
-  for (const card of $$("#pref-profile-cards [data-pref-profile]")) {
-    const on = card.dataset.prefProfile === profVal;
-    card.classList.toggle("on", on);
-    card.setAttribute("aria-checked", String(on));
-  }
-  const expCards = $("#pref-exp-cards");
-  if (expCards) expCards.hidden = !!prefs.kidProfile;
   const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   for (const card of $$("#pref-exp-cards [data-pref-exp]")) {
     const on = card.dataset.prefExp === expVal;
     card.classList.toggle("on", on);
     card.setAttribute("aria-checked", String(on));
   }
-  const kcRow = $("#pref-kid-coach-row");
-  if (kcRow) kcRow.hidden = !prefs.minimal;
+  const kidOpts = $("#pref-kid-opts");
+  if (kidOpts) kidOpts.hidden = !prefs.minimal;
+  const kpEl = $("#pref-kid-profile");
+  if (kpEl) kpEl.checked = !!prefs.kidProfile;
   const kcEl = $("#pref-kid-coach");
   if (kcEl) kcEl.checked = !!prefs.kidCoach;
 
@@ -1068,7 +1076,7 @@ export function renderPrefs() {
   const vEl = $("#pref-voice");
   if (vEl) vEl.checked = !!prefs.voice;
   const vStudio = $("#pref-voice-studio");
-  if (vStudio) vStudio.hidden = !hasSpeech;
+  if (vStudio) vStudio.hidden = !hasSpeech || !prefs.voice;
   const vsBox = $("#pref-voice-styles");
   if (vsBox && hasSpeech) {
     if (!vsBox.children.length) {
@@ -1133,33 +1141,30 @@ function wirePrefs() {
     renderPrefs();
   });
   $("#dlg-prefs")?.addEventListener("close", () => flushPrefsSync());
-  $("#pref-profile-cards")?.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-pref-profile]");
-    if (!b) return;
-    const isKid = b.dataset.prefProfile === "kid";
-    savePref("kidProfile", isKid);
-    savePref("minimal", isKid);
-    syncExperienceUI(true);
-    const nr = $(`#form-new [name="experience"][value="${isKid ? "minimal" : prefs.coach ? "full" : "nocoach"}"]`);
-    if (nr) { nr.checked = true; }
-    if (isKid) ensureKidNewGameValid();
-    syncNewGame();
-    renderPrefs();
-  });
   $("#pref-exp-cards")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pref-exp]");
     if (!b) return;
     const exp = b.dataset.prefExp;
-    savePref("kidProfile", false);
     if (exp === "minimal") {
       savePref("minimal", true);
     } else {
+      savePref("kidProfile", false);
       savePref("minimal", false);
       savePref("coach", exp === "full");
     }
     syncExperienceUI(true);
     const nr = $(`#form-new [name="experience"][value="${exp}"]`);
-    if (nr) { nr.checked = true; syncNewGame(); }
+    if (nr) { nr.checked = true; }
+    syncNewGame();
+    renderPrefs();
+  });
+  $("#pref-kid-profile")?.addEventListener("change", (e) => {
+    const isKid = e.target.checked;
+    savePref("kidProfile", isKid);
+    if (isKid) savePref("minimal", true);
+    syncExperienceUI(true);
+    if (isKid) ensureKidNewGameValid();
+    syncNewGame();
     renderPrefs();
   });
   $("#pref-kid-coach")?.addEventListener("change", (e) => {
@@ -1177,6 +1182,7 @@ function wirePrefs() {
     savePref("voice", e.target.checked);
     if (!prefs.voice) stopSpeech();
     else previewVoice();
+    renderPrefs();
     if (S) render();
   });
   $("#pref-voice-styles")?.addEventListener("click", (e) => {
@@ -1202,14 +1208,10 @@ function wirePrefs() {
   });
   $("#pref-autoroll")?.addEventListener("change", (e) => {
     savePref("autoroll", e.target.checked);
-    const ar = $("#autoroll");
-    if (ar) ar.checked = prefs.autoroll;
     maybeAutoRoll();
   });
   $("#pref-mute")?.addEventListener("change", async (e) => {
     savePref("mute", e.target.checked);
-    const mu = $("#mute-offers");
-    if (mu) mu.checked = prefs.mute;
     if (!S || session.replay || S.spectator) return;
     try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
     pump();
@@ -1220,8 +1222,6 @@ function wirePrefs() {
   });
   $("#pref-marks")?.addEventListener("change", (e) => {
     savePref("marks", e.target.checked);
-    const mk = $("#marks");
-    if (mk) mk.checked = prefs.marks;
     document.body.classList.toggle("marks", prefs.marks);
   });
 }
@@ -1248,7 +1248,9 @@ export function applyPreset(name) {
     "kid-family": { mode: "hotseat", humans: "2", opponents: "2", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
   }[name];
   if (!sets) return;
-  if (!name.startsWith("kid") && !prefs.kidProfile && f.elements.experience?.value === "minimal") sets.experience = "full";
+  if (!name.startsWith("kid") && !prefs.kidProfile && f.elements.experience?.value === "minimal") {
+    sets.experience = prefs.coach ? "full" : "nocoach";
+  }
   for (const [k, v] of Object.entries(sets)) {
     const r = f.querySelector(`[name="${k}"][value="${v}"]`);
     if (r) r.checked = true;

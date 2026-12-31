@@ -1272,3 +1272,59 @@ fn test_selfplay_and_tune_help_smoke() {
         );
     }
 }
+
+#[test]
+fn test_friendly_bandit_and_options_cli_parity() {
+    use hexfield::cli::CliArgs;
+    use hexfield::game::GameOptions;
+
+    // Invalid --discard-limit fails validation cleanly.
+    let bad_args = CliArgs {
+        discard_limit: 3,
+        ..CliArgs::default()
+    };
+    assert!(bad_args.validate().is_err());
+
+    // Friendly bandit rejects protected hex cleanly instead of panicking, and replay_cmd includes all options.
+    let mut game = make_game(7, Some(1));
+    game.s = hexfield::game::GameState::with_options(
+        GameOptions::new(3)
+            .seed(7u64)
+            .win_fame(8)
+            .friendly_bandit(true)
+            .discard_limit(9)
+            .harbormaster(true),
+    )
+    .unwrap();
+    game.rec.options.win_fame = 8;
+    game.rec.options.friendly_bandit = true;
+    game.rec.options.discard_limit = 9;
+    game.rec.options.harbormaster = true;
+    let cmd = game.replay_cmd();
+    assert!(cmd.contains("--target 8"));
+    assert!(cmd.contains("--friendly-bandit"));
+    assert!(cmd.contains("--discard-limit 9"));
+    assert!(cmd.contains("--harbormaster"));
+
+    // Setup one village for opponent 1 (2 fame or fewer -> protected by friendly bandit).
+    to_my_main(&mut game);
+    game.show_board = false;
+    let me = game.human;
+    game.s.phase = Phase::Bandit;
+    game.s.current = me;
+    let legal = game.s.legal_bandit_hexes(me);
+    let protected =
+        (0..game.s.board.hex_count()).find(|h| *h != game.s.bandit && !legal.contains(h));
+    if let (Some(prot), Some(&ok_hex)) = (protected, legal.first()) {
+        let prot_lbl = game.s.board.hex_label(prot);
+        let ok_lbl = game.s.board.hex_label(ok_hex);
+        let answers = [prot_lbl.as_str(), ok_lbl.as_str()];
+        let (mut q, mut pull) = scripted_answers(&answers);
+        let mut out = Vec::new();
+        game.human_bandit_scripted(&mut out, &mut |p, _| pull(&mut q, p))
+            .expect("protected hex rejected without panicking");
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("friendly bandit protects"));
+        assert_eq!(game.s.bandit, ok_hex);
+    }
+}

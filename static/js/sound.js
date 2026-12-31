@@ -230,24 +230,28 @@ function pickVoice(wantedName) {
 function stylizeLine(clean, styleId) {
   if (styleId === "classic" || styleId === "storyteller") return clean;
   const low = clean.toLowerCase();
+  const isIncomingOffer = /offers you a trade|wants to swap/.test(low);
   if (styleId === "captain") {
+    if (isIncomingOffer) return `Ahoy! ${clean}`;
     if (/roll/.test(low)) return "Ahoy! Spin them dice, captain!";
     if (/1st village|first village/.test(low)) return "Ahoy! Pick a fine harbor for yer first village!";
     if (/2nd village|second village/.test(low)) return "Now plant yer second village on rich shores!";
     if (/bandit/.test(low)) return "Arr! Move that sneaky bandit to another island!";
-    if (/swap|trade/.test(low)) return "Your turn, matey! Build, swap treasure, or tap Done!";
+    if (/your turn|build, swap|nothing to build/.test(low)) return "Your turn, matey! Build, swap treasure, or tap Done!";
     if (/win/.test(low)) return `Shiver me timbers! ${clean}`;
     return `Ahoy! ${clean}`;
   }
   if (styleId === "robot") {
+    if (isIncomingOffer) return `Incoming trade signal! ${clean}`;
     if (/roll/.test(low)) return "Beep boop! Dice launcher ready. Tap Roll!";
     if (/village/.test(low)) return "Beep! Select a glowing spot for your village!";
     if (/bandit/.test(low)) return "Alert! Beep! Relocate the bandit!";
-    if (/swap|trade/.test(low)) return "Systems online! Build, swap cards, or tap Done!";
+    if (/your turn|build, swap|nothing to build/.test(low)) return "Systems online! Build, swap cards, or tap Done!";
     if (/win/.test(low)) return `Victory detected! Beep boop! ${clean}`;
     return `Beep boop! ${clean}`;
   }
   // Cheerful Guide
+  if (isIncomingOffer) return clean;
   if (/roll/.test(low)) return "Yay, your turn! Tap Roll dice!";
   if (/1st village|first village/.test(low)) return "Let's go! Tap a glowing spot for your first village!";
   if (/2nd village|second village/.test(low)) return "Awesome! Pick one more glowing spot for your second village!";
@@ -258,9 +262,10 @@ function stylizeLine(clean, styleId) {
 }
 
 let lastSpoken = "";
+let lastSpokenKey = "";
 let lastSpokenAt = 0;
 let eventHoldUntil = 0;
-export function speak(text, { force = false, style = null, voiceName = null, raw = false, priority = false } = {}) {
+export function speak(text, { force = false, style = null, voiceName = null, raw = false, priority = false, key = null } = {}) {
   if ((!force && !prefs.voice) || document.hidden || !("speechSynthesis" in window)) return;
   const now = Date.now();
   // Don't let a synchronous status render() immediately cut off a build/award/win celebration cheer.
@@ -273,8 +278,12 @@ export function speak(text, { force = false, style = null, voiceName = null, raw
   if (!clean) return;
   const st = styleById(style ?? prefs.voiceStyle);
   const spoken = raw ? clean : stylizeLine(clean, st.id);
-  if (!force && spoken === lastSpoken && now - lastSpokenAt < 3500) return;
+  if (!force) {
+    if (key && key === lastSpokenKey && spoken === lastSpoken) return;
+    if (spoken === lastSpoken && now - lastSpokenAt < 3500) return;
+  }
   lastSpoken = spoken;
+  if (key) lastSpokenKey = key;
   lastSpokenAt = now;
   try {
     window.speechSynthesis.cancel();

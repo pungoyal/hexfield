@@ -437,6 +437,12 @@ export function syncDrawerState() {
   const dlg = openModal();
   const drawer = !!(dlg && dlg.matches(".trade, .botoffer"));
   const changed = document.body.classList.contains("drawer-open") !== drawer;
+  // On tablet/laptop (<1680px), close Deep Study before expanding Split-Stage Trading so CSS Grid tracks stay clean.
+  if (drawer && !WIDE_MQ.matches && document.body.classList.contains("study-open")) {
+    document.body.classList.remove("study-open", "study-log");
+    $("#btn-study")?.setAttribute("aria-pressed", "false");
+    $("#btn-log")?.setAttribute("aria-pressed", "false");
+  }
   document.body.classList.toggle("drawer-open", drawer);
   syncDrawerClearance();
   if (changed && DESKTOP_MQ.matches) fitBoard(true);

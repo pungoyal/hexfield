@@ -63,7 +63,7 @@ export function renderPlayers() {
         ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${clockChip}${awards ? `<span class="p-awards">${awards}</span>` : ""}
         <span class="p-fame" title="${pl.fame} of ${goal} ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : `<span class="p-star full-star" aria-hidden="true">★</span>${hid}`}<b>${pl.fame}</b><small>/ ${goal}</small></span>
       </div>
-      <div class="p-race" title="${pl.fame} of ${goal} fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
+      <div class="p-race" style="--goal:${goal}" title="${pl.fame} of ${goal} fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
         <span class="st-cards ${overLimit ? "warn" : ""}" title="Resource cards in hand${overLimit ? ` — over ${limit}, exposed to a 7` : ""}"><b>${pl.cards}</b><small>${kid && pl.cards === 1 ? "card" : "cards"}</small></span>
         <span title="Ventures held"><b>${pl.ventures}</b><small>vent</small></span>
@@ -243,9 +243,13 @@ export function renderActions() {
     }
   }
   if (!(main || special)) previewHandCost(null);
-  $("#btn-trade").disabled = !main || G.busy;
+  const tradeBtn = $("#btn-trade");
+  tradeBtn.disabled = !main || G.busy;
+  const tradeLbl = tradeBtn.querySelector("span");
+  const tradeTxt = kid ? "Swap" : "Trade";
+  if (tradeLbl && tradeLbl.textContent !== tradeTxt) tradeLbl.textContent = tradeTxt;
   $("#btn-hint-tray").disabled = !(mine || S.pending_offer) || !!session.replay;
-  go($("#btn-trade"), main);
+  go(tradeBtn, main);
   $("#btn-roll").title = can("roll") ? "Roll the dice (R)" : mine && S.phase === "main" ? "Already rolled" : "Roll the dice — not now";
   // Roll and End turn share one slot: the next step is always in the same place
   roll.hidden = !pre;

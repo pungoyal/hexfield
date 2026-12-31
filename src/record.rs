@@ -364,18 +364,35 @@ impl Record {
 
     /// Build a fresh initial `GameState` sharing this record's `SharedLuck` (if format 3).
     pub fn new_state(&self) -> Result<GameState, String> {
-        GameState::with_options(
-            GameOptions::new(self.seats.len())
-                .seed(self.seed.clone())
-                .names(self.names())
-                .dice(self.options.dice)
-                .layout(self.options.layout)
-                .win_fame(self.options.win_fame)
-                .friendly_bandit(self.options.friendly_bandit)
-                .discard_limit(self.options.discard_limit)
-                .harbormaster(self.options.harbormaster)
-                .maybe_luck(self.luck.clone()),
-        )
+        self.new_state_inner(None)
+    }
+
+    /// Build a fresh initial `GameState` reusing an already-generated `Board`.
+    pub fn new_state_with_board(
+        &self,
+        board: std::sync::Arc<crate::board::Board>,
+    ) -> Result<GameState, String> {
+        self.new_state_inner(Some(board))
+    }
+
+    fn new_state_inner(
+        &self,
+        board: Option<std::sync::Arc<crate::board::Board>>,
+    ) -> Result<GameState, String> {
+        let mut opts = GameOptions::new(self.seats.len())
+            .seed(self.seed.clone())
+            .names(self.names())
+            .dice(self.options.dice)
+            .layout(self.options.layout)
+            .win_fame(self.options.win_fame)
+            .friendly_bandit(self.options.friendly_bandit)
+            .discard_limit(self.options.discard_limit)
+            .harbormaster(self.options.harbormaster)
+            .maybe_luck(self.luck.clone());
+        if let Some(b) = board {
+            opts = opts.board(b);
+        }
+        GameState::with_options(opts)
     }
 
     /// Apply `action` to `s` and record it. Records nothing if `apply` fails.
@@ -518,6 +535,13 @@ impl Record {
         let mut rec = self.copy(Some(upto));
         rec.meta.remove("result");
         rec.meta.remove("coach");
+        if rec.meta.get("mode").and_then(Value::as_str) == Some("online") {
+            let humans = rec.seats.iter().filter(|s| s.kind == "human").count();
+            rec.meta.insert(
+                "mode".to_string(),
+                Value::String(if humans > 1 { "hotseat" } else { "solo" }.to_string()),
+            );
+        }
         rec.meta.insert(
             "branched_from".to_string(),
             Value::String(from_gid.to_string()),

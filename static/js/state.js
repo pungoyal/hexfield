@@ -71,16 +71,15 @@ export function snapshotAllPrefs() {
 }
 
 export function flushPrefsSync({ keepalive = false } = {}) {
-  if (!prefsSyncTimer) return;
+  if (!prefsSyncTimer) return Promise.resolve();
   clearTimeout(prefsSyncTimer);
   prefsSyncTimer = null;
-  if (offline.active || !G.me?.accounts || !G.me?.user) return;
+  if (offline.active || !G.me?.accounts || !G.me?.user) return Promise.resolve();
   const payload = JSON.stringify(snapshotAllPrefs());
   if (keepalive && typeof fetch === "function") {
-    fetch("/api/prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(() => {});
-  } else {
-    api("prefs", snapshotAllPrefs()).catch(() => {});
+    return fetch("/api/prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(() => {});
   }
+  return api("prefs", snapshotAllPrefs()).catch(() => {});
 }
 
 export function syncPrefsToAccount() {
@@ -115,10 +114,9 @@ export function resetLocalPrefs() {
     prefs[k] = DEFAULT_PREFS[k];
     try { localStorage.removeItem("hexfield." + k); } catch { /* ignore */ }
   }
-  try {
-    localStorage.removeItem("hexfield.newgame");
-    localStorage.removeItem("hexfield.prefsOwner");
-  } catch { /* ignore */ }
+  for (const k of ["newgame", "prefsOwner", "trophies", "daily", "dailyActiveGid", "familySeats"]) {
+    try { localStorage.removeItem("hexfield." + k); } catch { /* ignore */ }
+  }
 }
 
 export function hydrateAccountPrefs(serverPrefs, userName = null) {

@@ -82,7 +82,7 @@ export HEXFIELD_HOST_KEY="$(openssl rand -hex 32)"
 hexfield-web --lan --no-browser --allow-host play.example.com --accounts
 ```
 
-Open `https://play.example.com/#host=<key>` once to claim admin/host privileges (30-day cookie; fragment is stripped client-side). `--accounts` enables passwordless WebAuthn passkeys stored in `$HEXFIELD_HOME/accounts.db` (pass `--behind-proxy` only when all traffic comes from your trusted proxy).
+Open `https://play.example.com/#host=<key>` once to claim admin/host privileges (30-day cookie; fragment is stripped client-side). `--accounts` enables passwordless WebAuthn passkeys stored in `$HEXFIELD_HOME/accounts.db` (pass `--behind-proxy` only when all traffic comes from your trusted proxy); admins can also create or sign into their own auto-approved passkey account from **Accounts & Admin** to play and sync games/preferences across devices while approving or rejecting other users.
 
 <details>
 <summary>Deploying hex.vaari.dev &amp; backups</summary>
