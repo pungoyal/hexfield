@@ -10,11 +10,11 @@ use serde_json::Value;
 
 use crate::board::Board;
 use crate::constants::{
-    BADLANDS, BANK_START, COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DockKind,
-    FRIENDLY_BANDIT_MAX_FAME, HOARD, LANDMARK, LARGE_BANK_START, LARGE_FROM,
-    LARGE_VENTURE_DECK_COUNTS, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, MAX_WIN_FAME, MIN_WIN_FAME,
-    NUM_RESOURCES, PATHFINDER, RANGER, RES_NAMES, UNKNOWN_VENTURE, VENTURE_DECK_COUNTS,
-    VENTURE_NAMES, WIN_FAME, WINDFALL,
+    BADLANDS, BANK_START, COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DEFAULT_DISCARD_LIMIT,
+    DockKind, FRIENDLY_BANDIT_MAX_FAME, HOARD, LANDMARK, LARGE_BANK_START, LARGE_FROM,
+    LARGE_VENTURE_DECK_COUNTS, MAX_DISCARD_LIMIT, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES,
+    MAX_WIN_FAME, MIN_WIN_FAME, NUM_RESOURCES, PATHFINDER, RANGER, RES_NAMES, UNKNOWN_VENTURE,
+    VENTURE_DECK_COUNTS, VENTURE_NAMES, WIN_FAME, WINDFALL,
 };
 use crate::rng::{PyRandom, Seed, WIDE_SEED, rand_u64};
 
@@ -552,6 +552,8 @@ pub struct GameOptions {
     pub special_build: Option<bool>,
     pub win_fame: i32,
     pub friendly_bandit: bool,
+    /// Hand size above which rolling a 7 triggers a half-hand discard (0 disables 7-discards).
+    pub discard_limit: i32,
     pub luck: Option<SharedLuck>,
 }
 
@@ -567,6 +569,7 @@ impl GameOptions {
             special_build: None,
             win_fame: WIN_FAME,
             friendly_bandit: false,
+            discard_limit: DEFAULT_DISCARD_LIMIT,
             luck: None,
         }
     }
@@ -616,6 +619,11 @@ impl GameOptions {
         self
     }
 
+    pub fn discard_limit(mut self, discard_limit: i32) -> Self {
+        self.discard_limit = discard_limit;
+        self
+    }
+
     pub fn luck(mut self, luck: SharedLuck) -> Self {
         self.luck = Some(luck);
         self
@@ -637,6 +645,7 @@ pub struct GameState {
     pub special_build: bool,
     pub win_fame: i32,
     pub friendly_bandit: bool,
+    pub discard_limit: i32,
     pub special_queue: Vec<usize>,
     pub venture_counts: [usize; 5],
     pub bank_start: i32,
@@ -695,6 +704,11 @@ impl GameState {
         if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame) {
             return Err(format!(
                 "victory target must be {MIN_WIN_FAME} to {MAX_WIN_FAME} fame"
+            ));
+        }
+        if opts.discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&opts.discard_limit) {
+            return Err(format!(
+                "discard limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
             ));
         }
         let names = match opts.names {
@@ -767,6 +781,7 @@ impl GameState {
             special_build,
             win_fame: opts.win_fame,
             friendly_bandit: opts.friendly_bandit,
+            discard_limit: opts.discard_limit,
             special_queue: Vec::new(),
             venture_counts,
             bank_start,
@@ -831,6 +846,7 @@ impl GameState {
             special_build: self.special_build,
             win_fame: self.win_fame,
             friendly_bandit: self.friendly_bandit,
+            discard_limit: self.discard_limit,
             special_queue: self.special_queue.clone(),
             venture_counts: self.venture_counts,
             bank_start: self.bank_start,
@@ -1681,10 +1697,12 @@ impl GameState {
 
         if total == 7 {
             self.discards.clear();
-            for q in 0..self.n {
-                let hs = self.hand_size(q);
-                if hs > 7 {
-                    self.discards.insert(q, hs / 2);
+            if self.discard_limit > 0 {
+                for q in 0..self.n {
+                    let hs = self.hand_size(q);
+                    if hs > self.discard_limit {
+                        self.discards.insert(q, hs / 2);
+                    }
                 }
             }
             self.bandit_return = Phase::Main;

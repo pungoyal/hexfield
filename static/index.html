@@ -54,6 +54,7 @@
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
       <button class="btn ghost icon-only" id="btn-sound" aria-pressed="true" aria-label="Mute tabletop sound effects" title="Mute tabletop sound effects"><svg><use href="#i-sound-on"/></svg></button>
+      <button class="btn ghost icon-only" id="btn-voice" aria-pressed="false" aria-label="Read prompts aloud" title="Read Kid Mode prompts aloud" hidden>🗣️</button>
       <button class="btn ghost icon-only" id="btn-notify" aria-pressed="false" aria-label="Enable background turn alerts" title="Notify me when it's my turn in a background tab" hidden>🔔</button>
       <div class="emote-wrap" id="emote-wrap" hidden>
         <button class="btn ghost icon-only" id="btn-emote" aria-expanded="false" aria-label="Send a table reaction" title="Send a quick reaction">😊</button>
@@ -121,6 +122,7 @@
       <button class="cam-btn" id="cam-in" type="button" aria-label="Zoom in (+)" title="Zoom in (+)">+</button>
     </div>
     <div class="recap" id="recap" role="status" aria-live="polite"></div>
+    <div class="guide-card" id="guide-card" role="region" aria-label="Guided first game" hidden></div>
     <div class="victims" id="victims" popover></div>
     <div class="tip" id="tip" role="tooltip"></div>
   </main>
@@ -288,6 +290,21 @@
         <label title="Standard bandit rules"><input type="radio" name="friendly_bandit" value="false" checked>Classic</label>
         <label title="Players with 2 or fewer visible fame cannot be blocked or stolen from"><input type="radio" name="friendly_bandit" value="true">Friendly (≤2 ★ safe)</label>
       </fieldset>
+      <fieldset class="seg"><legend>7-roll discard</legend>
+        <label title="Standard rules: hands over 7 cards discard half on a 7"><input type="radio" name="discard_limit" value="7" checked>Classic (&gt;7)</label>
+        <label title="Safe Hands: hold up to 9 cards safely on a 7"><input type="radio" name="discard_limit" value="9">Safe Hands (&gt;9)</label>
+        <label title="No cards are discarded when a 7 is rolled"><input type="radio" name="discard_limit" value="0">Off</label>
+      </fieldset>
+      <div class="look-picker">
+        <div class="look-group">
+          <span class="look-lbl">Your piece color</span>
+          <div class="swatches" id="new-colors" role="radiogroup" aria-label="Piece color"></div>
+        </div>
+        <div class="look-group">
+          <span class="look-lbl">Explorer emblem</span>
+          <div class="emblems" id="new-emblems" role="radiogroup" aria-label="Explorer emblem"></div>
+        </div>
+      </div>
     </details>
     <div class="row2">
       <label class="field" id="new-name-field">Your name<input name="name" value="You" maxlength="14" autocomplete="nickname"></label>
@@ -295,6 +312,7 @@
     </div>
     <div class="dlg-actions">
       <button class="btn ghost" type="button" id="new-account" title="Your account" hidden></button>
+      <button class="btn ghost" type="button" id="new-learn" title="2-minute interactive guided first game">Learn to play</button>
       <button class="btn ghost" type="button" id="new-saved" data-key="G" title="Resume or replay a saved game">Saved games…</button>
       <button class="btn ghost" value="cancel" id="new-cancel" data-key="Esc" formnovalidate>Cancel</button>
       <button class="btn primary obvious" value="start" data-key="↵" autofocus>Start game</button>

@@ -35,7 +35,8 @@ export const G = {
 };
 export const prefs = { speed: store("speed", "normal"), autoroll: store("autoroll", true), reasons: store("reasons", true),
   marks: store("marks", false), mute: store("mute", false), sound: store("sound", true),
-  coach: store("coach", true), minimal: store("minimal", false), notify: store("notify", false) };
+  coach: store("coach", true), minimal: store("minimal", false), notify: store("notify", false),
+  color: store("color", -1), emblem: store("emblem", ""), voice: store("voice", false) };
 export const coachEnabled = () => prefs.coach && !prefs.minimal;
 
 // Which game this browser is in, and the seats it may act for. A solo game has one

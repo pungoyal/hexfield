@@ -24,6 +24,8 @@ const SHELL_ASSETS = [
   "/js/sound.js",
   "/js/state.js",
   "/js/text.js",
+  "/js/trophies.js",
+  "/js/tutorial.js",
   "/js/util.js",
   "/art/icon.svg",
   "/art/icon-192.png",

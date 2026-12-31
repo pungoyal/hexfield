@@ -3,7 +3,7 @@
 import { bestUnlockTrade, unlockTradeFor } from "./logic.js";
 import { B, G, S, TOUCH, awaited, can, coachEnabled, myDecision, prefs, roundName, session } from "./state.js";
 import { BUILD_NAMES, availableBuildOrder, canEverBuild, hexName, plain, production, tradesShort } from "./text.js";
-import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, playerInitial, resIcon, setHTML } from "./util.js";
+import { $, COSTS, VENTURES, LOG_ICONS, RES, STYLE_NOTES, cardArt, esc, icon, pc, playerAvatar, resIcon, setHTML } from "./util.js";
 
 export function renderPlayers() {
   const box = $("#players");
@@ -48,9 +48,11 @@ export function renderPlayers() {
     const perRoll = (inc / 36).toFixed(1);
     const leftTip = pl.left ? `Pieces left: ${pl.left.trail} trails · ${pl.left.village} villages · ${pl.left.town} towns` : "";
     const race = Array.from({ length: goal }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
-    const initial = playerInitial(pl.name, p);
+    const limit = S.discard_limit ?? 7;
+    const overLimit = limit > 0 && pl.cards > limit;
+    const avatar = playerAvatar(pl.name, p);
     const html = `
-      <span class="p-avatar" aria-hidden="true">${esc(initial)}</span>
+      <span class="p-avatar" aria-hidden="true">${esc(avatar)}</span>
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
         ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards ? `<span class="p-awards">${awards}</span>` : ""}
@@ -58,7 +60,7 @@ export function renderPlayers() {
       </div>
       <div class="p-race" title="${pl.fame} of ${goal} fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
-        <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b><small>${kid && pl.cards === 1 ? "card" : "cards"}</small></span>
+        <span class="st-cards ${overLimit ? "warn" : ""}" title="Resource cards in hand${overLimit ? ` — over ${limit}, exposed to a 7` : ""}"><b>${pl.cards}</b><small>${kid && pl.cards === 1 ? "card" : "cards"}</small></span>
         <span title="Ventures held"><b>${pl.ventures}</b><small>vent</small></span>
         <span title="Rangers played (3+ and the most wins Great Patrol)"><b>${pl.rangers}</b><small>rng</small></span>
         <span title="Longest continuous trail (5+ wins Great Trail)${pl.left ? ` · ${pl.left.trail} trails left` : ""}"><b>${pl.trail}</b><small>trail</small></span>
@@ -93,7 +95,9 @@ export function renderHand() {
   });
   const kid = prefs.minimal && !session.replay;
   const size = S.hand.reduce((a, b) => a + b, 0);
-  setHTML($("#hand-cap"), `<span>${kid ? "Your cards" : "Your hand"}</span><b>${size}</b>${size > 7 ? `<span class="cap-warn" title="Over 7 cards: a rolled 7 makes you discard half">${kid ? "Over 7 cards" : `a 7 costs you ${Math.floor(size / 2)}`}</span>` : ""}`);
+  const limit = S.discard_limit ?? 7;
+  const over = limit > 0 && size > limit;
+  setHTML($("#hand-cap"), `<span>${kid ? "Your cards" : "Your hand"}</span><b>${size}</b>${over ? `<span class="cap-warn" title="Over ${limit} cards: a rolled 7 makes you discard half">${kid ? `Over ${limit} cards` : `a 7 costs you ${Math.floor(size / 2)}`}</span>` : ""}`);
   const dh = $("#venturehand");
   const cards = [], ready = new Set();
   VENTURES.forEach((d, k) => {

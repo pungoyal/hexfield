@@ -2095,10 +2095,11 @@ fn test_do_bandit_rejects_victim_when_no_targets() {
 
 #[test]
 fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
-    // Default RecordOptions omit win_fame and friendly_bandit for rollback compatibility.
+    // Default RecordOptions omit win_fame, friendly_bandit, and discard_limit for rollback compatibility.
     let def_json = serde_json::to_value(RecordOptions::default()).unwrap();
     assert!(def_json.get("win_fame").is_none());
     assert!(def_json.get("friendly_bandit").is_none());
+    assert!(def_json.get("discard_limit").is_none());
 
     // Friendly bandit blocks placing on or stealing from any opponent with <= 2 public fame.
     let mut s = GameState::with_options(
@@ -2199,6 +2200,7 @@ fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
             layout: Layout::Random,
             win_fame: 8,
             friendly_bandit: true,
+            discard_limit: 9,
         },
         Map::new(),
         true,
@@ -2207,7 +2209,43 @@ fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
     let loaded = Record::loads(&saved).unwrap();
     assert_eq!(loaded.options.win_fame, 8);
     assert!(loaded.options.friendly_bandit);
+    assert_eq!(loaded.options.discard_limit, 9);
     let replayed = loaded.new_state().unwrap();
     assert_eq!(replayed.win_fame, 8);
     assert!(replayed.friendly_bandit);
+    assert_eq!(replayed.discard_limit, 9);
+
+    // Safe Hands (discard_limit = 9) lets an 8-card hand survive a 7 without discarding,
+    // while discard_limit = 0 skips discards for any hand size.
+    let mut safe = GameState::with_options(GameOptions::new(3).seed(42).discard_limit(9).luck(
+        SharedLuck::from_luck(Luck {
+            dice: vec![2, 3], // 3 + 4 = 7
+            steal: vec![],
+            deck: vec![],
+        }),
+    ))
+    .unwrap();
+    safe.phase = Phase::PreRoll;
+    safe.current = 0;
+    safe.hands[0] = [4, 4, 0, 0, 0]; // 8 cards <= 9
+    safe.hands[1] = [5, 5, 0, 0, 0]; // 10 cards > 9 -> must discard 5
+    safe.apply(&Action::Roll).unwrap();
+    assert_eq!(safe.phase, Phase::Discard);
+    assert_eq!(safe.discards.get(&0), None);
+    assert_eq!(safe.discards.get(&1), Some(&5));
+
+    let mut no_disc = GameState::with_options(GameOptions::new(3).seed(42).discard_limit(0).luck(
+        SharedLuck::from_luck(Luck {
+            dice: vec![1, 4], // 2 + 5 = 7
+            steal: vec![],
+            deck: vec![],
+        }),
+    ))
+    .unwrap();
+    no_disc.phase = Phase::PreRoll;
+    no_disc.current = 0;
+    no_disc.hands[0] = [6, 6, 0, 0, 0]; // 12 cards, but discard_limit = 0 -> no discard
+    no_disc.apply(&Action::Roll).unwrap();
+    assert_eq!(no_disc.phase, Phase::Bandit);
+    assert!(no_disc.discards.is_empty());
 }

@@ -13,7 +13,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use crate::constants::{MAX_WIN_FAME, MIN_WIN_FAME, WIN_FAME};
+use crate::constants::{
+    DEFAULT_DISCARD_LIMIT, MAX_DISCARD_LIMIT, MAX_WIN_FAME, MIN_WIN_FAME, WIN_FAME,
+};
 use crate::game::{
     Action, DiceMode, EventPlayer, GameOptions, GameState, IllegalAction, Layout, Luck, SharedLuck,
 };
@@ -91,6 +93,14 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+fn default_discard_limit() -> i32 {
+    DEFAULT_DISCARD_LIMIT
+}
+
+fn is_default_discard_limit(v: &i32) -> bool {
+    *v == DEFAULT_DISCARD_LIMIT
+}
+
 /// Game options stored in a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordOptions {
@@ -105,6 +115,11 @@ pub struct RecordOptions {
     pub win_fame: i32,
     #[serde(default, skip_serializing_if = "is_false")]
     pub friendly_bandit: bool,
+    #[serde(
+        default = "default_discard_limit",
+        skip_serializing_if = "is_default_discard_limit"
+    )]
+    pub discard_limit: i32,
 }
 
 impl Default for RecordOptions {
@@ -114,6 +129,7 @@ impl Default for RecordOptions {
             layout: Layout::default(),
             win_fame: WIN_FAME,
             friendly_bandit: false,
+            discard_limit: DEFAULT_DISCARD_LIMIT,
         }
     }
 }
@@ -353,6 +369,7 @@ impl Record {
                 .layout(self.options.layout)
                 .win_fame(self.options.win_fame)
                 .friendly_bandit(self.options.friendly_bandit)
+                .discard_limit(self.options.discard_limit)
                 .maybe_luck(self.luck.clone()),
         )
     }
@@ -763,11 +780,26 @@ impl RawRecordFile {
                     Some(Value::Bool(b)) => *b,
                     _ => return Err(RecordError::new("unknown game option")),
                 };
+                let discard_limit = match obj.get("discard_limit") {
+                    None | Some(Value::Null) => DEFAULT_DISCARD_LIMIT,
+                    Some(Value::Number(n)) => {
+                        let d = n
+                            .as_i64()
+                            .and_then(|x| i32::try_from(x).ok())
+                            .ok_or_else(|| RecordError::new("unknown game option"))?;
+                        if d != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&d) {
+                            return Err(RecordError::new("unknown game option"));
+                        }
+                        d
+                    }
+                    _ => return Err(RecordError::new("unknown game option")),
+                };
                 RecordOptions {
                     dice,
                     layout,
                     win_fame,
                     friendly_bandit,
+                    discard_limit,
                 }
             }
         };

@@ -27,8 +27,8 @@ use crate::ai::{
 };
 use crate::board::Board;
 use crate::constants::{
-    BADLANDS, DockKind, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, MAX_WIN_FAME, MIN_WIN_FAME, RES_NAMES,
-    WIN_FAME,
+    BADLANDS, DEFAULT_DISCARD_LIMIT, DockKind, MAX_DISCARD_LIMIT, MAX_TOWNS, MAX_TRAILS,
+    MAX_VILLAGES, MAX_WIN_FAME, MIN_WIN_FAME, RES_NAMES, WIN_FAME,
 };
 use crate::game::{
     Action, DiceMode, EventPlayer, GameState, IllegalAction, Layout, Phase, fmt_cards,
@@ -1076,6 +1076,7 @@ impl TableCore {
         out.insert("options".to_string(), json!(self.rec.options));
         out.insert("win_fame".to_string(), json!(s.win_fame));
         out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
+        out.insert("discard_limit".to_string(), json!(s.discard_limit));
         out.insert("large".to_string(), json!(s.board.large));
         out.insert("special_build".to_string(), json!(s.special_build));
         out.insert("version".to_string(), json!(self.version));
@@ -1236,6 +1237,7 @@ impl TableCore {
         out.insert("options".to_string(), json!(self.rec.options));
         out.insert("win_fame".to_string(), json!(s.win_fame));
         out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
+        out.insert("discard_limit".to_string(), json!(s.discard_limit));
         out.insert("large".to_string(), json!(s.board.large));
         out.insert("special_build".to_string(), json!(s.special_build));
         out.insert("version".to_string(), json!(self.version));
@@ -1659,6 +1661,7 @@ pub struct NewGameOptions {
     pub layout: String,
     pub win_fame: i32,
     pub friendly_bandit: bool,
+    pub discard_limit: i32,
     pub humans: Option<Vec<String>>,
     pub mode: String,
     pub persist: bool,
@@ -1681,6 +1684,7 @@ impl Default for NewGameOptions {
             layout: "random".to_string(),
             win_fame: WIN_FAME,
             friendly_bandit: false,
+            discard_limit: DEFAULT_DISCARD_LIMIT,
             humans: None,
             mode: "solo".to_string(),
             persist: true,
@@ -1796,6 +1800,14 @@ impl NewGameOptions {
             )));
         }
         let friendly_bandit = body.get_truthy("friendly_bandit");
+        let discard_limit = body
+            .get_num("discard_limit", Some(DEFAULT_DISCARD_LIMIT as i64))?
+            .unwrap_or(DEFAULT_DISCARD_LIMIT as i64) as i32;
+        if discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&discard_limit) {
+            return Err(IllegalAction::new(format!(
+                "discard limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
+            )));
+        }
 
         Ok(Self {
             opponents: opp as usize,
@@ -1809,6 +1821,7 @@ impl NewGameOptions {
             layout,
             win_fame,
             friendly_bandit,
+            discard_limit,
             humans,
             mode,
             ..Self::default()
@@ -1851,7 +1864,9 @@ pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalA
     rotate_bot_names(&mut seats);
     let mut meta = Map::new();
     meta.insert("mode".to_string(), Value::String(opts.mode.clone()));
-    if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame) {
+    if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame)
+        || (opts.discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&opts.discard_limit))
+    {
         return Err(IllegalAction::new("unknown game option"));
     }
     Ok(Record::new(
@@ -1862,6 +1877,7 @@ pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalA
             layout,
             win_fame: opts.win_fame,
             friendly_bandit: opts.friendly_bandit,
+            discard_limit: opts.discard_limit,
         },
         meta,
         true,

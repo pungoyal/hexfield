@@ -18,11 +18,12 @@ import {
   appendLog, pinLog, previewHandCost, renderActions, renderBank, renderDice, renderEcon, renderHand, renderPlayers,
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
-import { playSound, unlockAudio } from "./sound.js";
+import { playSound, speak, stopSpeech, unlockAudio } from "./sound.js";
 import { offline, setOfflineMode } from "./offline.js";
 import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, noteServerBuild, prefs, session, setB, setS, setSession, setUpdateHandler } from "./state.js";
 import { BUILD_NAMES, human } from "./text.js";
-import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, sleep } from "./util.js";
+import { renderTutorial, startTutorial, stopTutorial } from "./tutorial.js";
+import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, setPlayerLook, sleep, store } from "./util.js";
 
 const TITLE = document.title;
 
@@ -195,6 +196,14 @@ export function enter(st) {
     }
   }
   clearAutoRoll();
+  setPlayerLook(st.spectator ? -1 : st.human, prefs.color, prefs.emblem);
+  // Apply per-seat Kid Mode when resuming/switching seats in a Family Table pass-and-play game
+  const fam = !session.replay && st.mode === "hotseat" ? store("familySeats", {})?.[st.gid] : null;
+  if (fam && typeof fam[st.human] === "boolean" && prefs.minimal !== fam[st.human]) {
+    prefs.minimal = fam[st.human];
+    save("minimal", prefs.minimal);
+    syncExperienceUI(false);
+  }
   setS(null);
   setB(st.board);
   G.evCount = 0;
@@ -226,11 +235,42 @@ export function enter(st) {
 }
 
 export async function newGame(opts) {
+  const seatKids = opts._seatKids;
+  const cleanOpts = { ...opts };
+  delete cleanOpts._seatKids;
   leaveReplay();
-  const st = await api("new", opts);
+  stopTutorial();
+  const st = await api("new", cleanOpts);
+  if (cleanOpts.mode === "hotseat" && Array.isArray(seatKids) && seatKids.some(Boolean)) {
+    const humanSeats = st.players.map((pl, idx) => (!pl.bot ? idx : -1)).filter((idx) => idx >= 0);
+    const map = {};
+    humanSeats.forEach((seatIdx, i) => { map[seatIdx] = !!seatKids[i]; });
+    const all = store("familySeats", {});
+    all[st.gid] = map;
+    save("familySeats", all);
+  }
   enter(st);
   G.reviewsSeen = 0;
   pump();
+  return st;
+}
+
+export async function startGuidedGame() {
+  for (const d of $$("dialog[open]")) d.close();
+  prefs.minimal = true;
+  save("minimal", true);
+  syncExperienceUI(false);
+  try {
+    const st = await newGame({
+      mode: "solo", opponents: 3, level: "easy", name: "You",
+      seed: "2026", styles: "mixed", dice: "balanced", layout: "beginner",
+      win_fame: 10, friendly_bandit: true, discard_limit: 9, review: false,
+    });
+    startTutorial(st.gid);
+    renderTutorial(S);
+  } catch (e) {
+    toast("Couldn't start guide", e.message, "var(--worst)");
+  }
 }
 
 // ------------------------------------------------------------------ apply
@@ -474,6 +514,18 @@ export function render() {
     notifyBtn.setAttribute("aria-pressed", String(on));
     notifyBtn.title = on ? "Turn notifications on — click to disable" : "Notify me when it's my turn in a background tab";
   }
+  const voiceBtn = $("#btn-voice");
+  if (voiceBtn) {
+    const showVoice = prefs.minimal && !session.replay && "speechSynthesis" in window;
+    voiceBtn.hidden = !showVoice;
+    voiceBtn.setAttribute("aria-pressed", String(!!prefs.voice));
+    voiceBtn.title = prefs.voice ? "Read-aloud voice on — click to mute" : "Read Kid Mode prompts aloud";
+  }
+  renderTutorial(S);
+  if (prefs.minimal && prefs.voice && !session.replay && !S.spectator) {
+    const statusTxt = $("#status")?.textContent?.trim();
+    if (statusTxt && (myDecision() || S.pending_offer || S.phase === "game_over")) speak(statusTxt);
+  }
   const title = (S.mode === "online" && awaited().includes(S.human) ? "● Your move · " : "") + TITLE;
   if (document.title !== title) document.title = title;
   $("#btn-undo").disabled = !S.can_undo;
@@ -521,6 +573,17 @@ export function wireUI() {
   };
   $("#btn-study-close").onclick = () => setStudy(false);
   $("#btn-minimal")?.addEventListener("click", () => toggleMinimal());
+  $("#btn-voice")?.addEventListener("click", () => {
+    prefs.voice = !prefs.voice;
+    save("voice", prefs.voice);
+    if (!prefs.voice) stopSpeech();
+    else speak("Voice helper is on! Have fun playing!");
+    render();
+  });
+  $("#new-learn")?.addEventListener("click", () => startGuidedGame());
+  $("#info-body")?.addEventListener("click", (e) => {
+    if (e.target.id === "help-learn") startGuidedGame();
+  });
   $("#btn-coach-off")?.addEventListener("click", () => toggleCoach(false));
   $("#btn-fullscreen")?.addEventListener("click", () => toggleFullscreen());
   syncExperienceUI(false);
@@ -880,7 +943,7 @@ export function wireUI() {
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, review: coachEnabled() };
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
     else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }
