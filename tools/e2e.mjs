@@ -303,6 +303,24 @@ try {
   check(await page.eval(`document.querySelector("#info-title").textContent === "Opening Drill Report" && document.querySelectorAll(".drill-pips .dp-col").length === 5`), "opening drill report rendered cleanly");
   await page.eval(`document.querySelector("#dlg-info").close()`);
 
+  step = "manual review toggle and guided mode restore";
+  await page.eval(`document.querySelector("#review-on").click()`);
+  await until(page, `S.review_on === false`, "manual #review-on uncheck reaches server");
+  await page.eval(`document.querySelector("#btn-prefs").click()`);
+  await page.waitFor(`document.querySelector("#dlg-prefs").open`, 5000, "prefs open while review unchecked");
+  await page.eval(`document.querySelector('#pref-emblems [data-emblem="🦊"]').click(); document.querySelector('#pref-emblems [data-emblem=""]').click(); document.querySelector("#dlg-prefs").close()`);
+  await wait(200);
+  check(await page.eval(`!document.querySelector("#review-on").checked`), "manual #review-on uncheck was overwritten by preferences");
+  await page.eval(`document.querySelector("#review-on").click()`);
+  await until(page, `S.review_on === true`, "re-enabling #review-on reaches server");
+  // Launching 2-minute guide temporarily enters Kid Mode and restores Classic mode when closed
+  await page.eval(`document.querySelector("#btn-new").click()`);
+  await page.waitFor(`document.querySelector("#dlg-new").open`, 5000, "new game dialog for guide");
+  await page.eval(`document.querySelector("#new-learn").click()`);
+  await page.waitFor(`document.body.classList.contains("minimal") && !document.querySelector("#guide-card").hidden`, 8000, "guided game opened in temporary Kid Mode");
+  await page.eval(`document.querySelector("#gc-close").click()`);
+  await page.waitFor(`document.querySelector("#guide-card").hidden && !document.body.classList.contains("minimal")`, 5000, "closing guide restored Classic mode");
+
   step = "six players";
   await newGame(page, { mode: "solo", opponents: "5", level: "easy", seed: "7" });
   // the dialog closes before the new board replaces the old one: wait for it, don't sample it
@@ -333,8 +351,11 @@ try {
   check(new Set(lay.chips.map(Math.round)).size === 1, "the players are not one strip");
   check(await phone.eval(`(() => { const d = document.querySelector("#dice"); return !d.children.length || d.getBoundingClientRect().left < 40; })()`), "mobile dice pill is not in the top-left corner");
   if (SHOTS) await phone.screenshot(`${SHOTS}/phone.png`);
+  check(await phone.eval(`document.querySelector("#players").getAttribute("role") === "button" && document.querySelector("#players").getAttribute("aria-expanded") === "false"`), "mobile #players strip missing disclosure ARIA");
   await phone.eval(`document.querySelector("#players").click()`);
-  check(await phone.eval(`getComputedStyle(document.querySelector("#players .p-race")).display !== "none"`), "a tap does not open the player cards");
+  check(await phone.eval(`getComputedStyle(document.querySelector("#players .p-race")).display !== "none" && document.querySelector("#players").getAttribute("aria-expanded") === "true"`), "a tap does not open the player cards");
+  await phone.eval(`document.querySelector("#players").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+  check(await phone.eval(`!document.querySelector("#players").classList.contains("open") && document.querySelector("#players").getAttribute("aria-expanded") === "false"`), "Enter key does not collapse mobile player cards");
   // Phone trade bottom sheet: tapping cards and re-rendering must keep all card <img> nodes intact
   // and must not toggle an empty #toasts popover in the top layer.
   step = "phone trade";

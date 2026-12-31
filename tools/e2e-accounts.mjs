@@ -70,21 +70,45 @@ try {
   await bob.waitFor(`document.querySelectorAll("#board .hex-tile").length === 19`, 8000, "Bob's board");
   await ada.waitFor(`document.querySelector("#lobby").hidden && document.querySelector("#players").innerText.includes("Bob")`, 8000, "Ada sees Bob arrive");
 
-  step = "Bob signs out and back in";
+  step = "Bob saves preferences, signs out and back in, and preferences hydrate";
+  await bob.eval(`document.querySelector("#btn-prefs").click()`);
+  await bob.waitFor(`document.querySelector("#dlg-prefs").open`, 5000, "Bob opens preferences");
+  await bob.eval(`document.querySelector('#pref-emblems [data-emblem="🦊"]').click(); document.querySelector('#pref-colors [data-color="2"]').click(); document.querySelector("#dlg-prefs").close()`);
+  await bob.waitFor(`fetch("/api/me").then((r) => r.json()).then((m) => m.prefs?.emblem === "🦊" && m.prefs?.color === 2)`, 8000, "Bob's preferences saved on server");
   await bob.eval(`document.querySelector("#btn-account").click()`);
   await bob.waitFor(`document.querySelector("#acct-signout")`, 8000, "the sign out button");
   await bob.eval(`document.querySelector("#acct-signout").click()`);
   await bob.waitFor(`document.querySelector("#btn-account span").textContent === "Sign in"`, 10000, "signed out");
+  if (await bob.eval(`localStorage.getItem("hexfield.emblem")`) !== null) {
+    throw new Error("sign-out did not clear user-scoped localStorage prefs");
+  }
   await bob.waitFor(`document.querySelectorAll("#board .hex-tile").length === 19`, 8000, "still in the game, by its seat key");
   await bob.eval(`document.querySelector("#btn-account").click()`);
   await bob.waitFor(`document.querySelector("#acct-signin")`, 8000, "the sign in button");
   await bob.eval(`document.querySelector("#acct-signin").click()`);
   await bob.waitFor(`document.querySelector("#btn-account span").textContent === "Bob"`, 10000, "signed in again");
   if ((await me(bob)).user?.name !== "Bob") throw new Error("the server doesn't know Bob");
+  await bob.waitFor(`JSON.parse(localStorage.getItem("hexfield.emblem") || '""') === "🦊" && JSON.parse(localStorage.getItem("hexfield.color") || "-1") === 2`, 8000, "Bob's account preferences hydrated on sign-in");
+
+  step = "Ada syncs an offline save into her account without duplicating";
+  const adaGamesBefore = await ada.eval(`fetch("/api/games").then((r) => r.json()).then((d) => d.games)`);
+  await ada.eval(`(async () => {
+    const { offlineApi } = await import("/js/offline.js");
+    await offlineApi("new", { mode: "solo", opponents: 2, level: "easy", seed: "55" });
+  })()`);
+  await ada.eval(`document.querySelector("#btn-games").click()`);
+  await ada.waitFor(`document.querySelector("#dlg-games").open && !!document.querySelector('#games-body [data-do="sync-offline"]')`, 8000, "sync offline button");
+  await ada.eval(`document.querySelector('#games-body [data-do="sync-offline"]').click()`);
+  await ada.waitFor(`!document.querySelector('#games-body [data-do="sync-offline"]')`, 10000, "offline save synced and button cleared");
+  const adaGamesAfter = await ada.eval(`fetch("/api/games").then((r) => r.json()).then((d) => d.games)`);
+  if (adaGamesAfter.length !== adaGamesBefore.length + 1) {
+    throw new Error(`expected ${adaGamesBefore.length + 1} server games after offline sync, got ${adaGamesAfter.length}`);
+  }
+  await ada.eval(`document.querySelector("#dlg-games").close()`);
 
   step = "page errors";
   for (const p of pages) if (p.errors.length) throw new Error(p.errors.join(" | "));
-  console.log("ok: sign up, approval, hosting, joining by invite, sign out and in");
+  console.log("ok: sign up, approval, admin player account, hosting, joining by invite, prefs sync, offline save sync, sign out and in");
 } catch (e) {
   console.error(`FAILED ${step}: ${e.message}`);
   for (const p of pages) {

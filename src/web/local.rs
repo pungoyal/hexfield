@@ -717,4 +717,92 @@ mod tests {
         );
         assert_eq!(imp["ok"], true);
     }
+
+    #[test]
+    fn offline_hotseat_and_eviction_flushes_latest_state() {
+        let mut sess = LocalSession::new();
+        let created = rpc(
+            &mut sess,
+            json!({
+                "route": "new",
+                "body": { "mode": "hotseat", "humans": 2, "opponents": 1, "names": ["Ava", "Ben"], "level": "easy", "seed": 31 }
+            }),
+        );
+        assert_eq!(created["ok"], true);
+        let gid0 = created["data"]["gid"].as_str().unwrap().to_string();
+        let tok0 = created["data"]["tokens"]["0"].as_str().unwrap().to_string();
+        let tok1 = created["data"]["tokens"]["1"].as_str().unwrap().to_string();
+        assert_eq!(created["data"]["phase"], "setup_village");
+        assert_eq!(created["data"]["actor"], 0);
+
+        let v0 = created["data"]["legal"]["settle"][0].as_u64().unwrap();
+        let a1 = rpc(
+            &mut sess,
+            json!({ "route": "act", "query": { "g": gid0 }, "token": tok0, "body": { "action": ["settle", v0] } }),
+        );
+        assert_eq!(a1["ok"], true);
+        let e0 = a1["data"]["legal"]["trail"][0].as_u64().unwrap();
+        let a2 = rpc(
+            &mut sess,
+            json!({ "route": "act", "query": { "g": gid0 }, "token": tok0, "body": { "action": ["trail", e0] } }),
+        );
+        assert_eq!(a2["ok"], true);
+        assert_eq!(a2["data"]["actor"], 1);
+
+        // Seat 1 can act on the same local hotseat game.
+        let b1 = rpc(
+            &mut sess,
+            json!({ "route": "board", "query": { "g": gid0 }, "token": tok1 }),
+        );
+        assert_eq!(b1["ok"], true);
+        assert_eq!(b1["data"]["human"], 1);
+        assert_eq!(b1["data"]["phase"], "setup_village");
+        let v1 = b1["data"]["legal"]["settle"][0].as_u64().unwrap();
+        let a3 = rpc(
+            &mut sess,
+            json!({ "route": "act", "query": { "g": gid0 }, "token": tok1, "body": { "action": ["settle", v1] } }),
+        );
+        assert_eq!(a3["ok"], true);
+        let saved_ev_total = a3["data"]["ev_total"].as_u64().unwrap();
+
+        // Fill past MAX_LOCAL_LIVE so at least one live game is evicted and flushed to `saves`.
+        let mut created_ids = vec![gid0.clone()];
+        for seed in 100..(100 + MAX_LOCAL_LIVE + 2) {
+            let r = rpc(
+                &mut sess,
+                json!({ "route": "new", "body": { "mode": "solo", "opponents": 2, "level": "easy", "seed": seed } }),
+            );
+            assert_eq!(r["ok"], true);
+            created_ids.push(r["data"]["gid"].as_str().unwrap().to_string());
+        }
+        assert!(sess.games.len() <= MAX_LOCAL_LIVE);
+        let evicted = created_ids
+            .iter()
+            .find(|id| !sess.games.contains_key(*id))
+            .expect("at least one game must be evicted past MAX_LOCAL_LIVE")
+            .clone();
+        assert!(sess.saves.contains_key(&evicted));
+        let resumed_evicted = rpc(
+            &mut sess,
+            json!({ "route": "resume", "body": { "id": evicted } }),
+        );
+        assert_eq!(resumed_evicted["ok"], true);
+        assert_eq!(resumed_evicted["data"]["gid"], evicted);
+
+        // Ensure gid0 resumes cleanly from saves even after removing from live map.
+        sess.flush_live(&gid0);
+        sess.games.remove(&gid0);
+        let resumed = rpc(
+            &mut sess,
+            json!({ "route": "resume", "body": { "id": gid0 } }),
+        );
+        assert_eq!(resumed["ok"], true);
+        assert_eq!(resumed["data"]["gid"], gid0);
+        assert_eq!(resumed["data"]["actor"], 1);
+        assert_eq!(resumed["data"]["phase"], "setup_trail");
+        assert_eq!(
+            resumed["data"]["ev_total"].as_u64().unwrap(),
+            saved_ev_total
+        );
+    }
 }

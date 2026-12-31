@@ -333,6 +333,7 @@ export function enter(st) {
   for (const el of $$("#toasts .toast:not(.toast-update)")) el.remove(); // verdicts and news of the game you just left
   for (const f of $$(".fly")) f.remove();
   $("#players").classList.remove("open");
+  syncPlayersDisclosure();
   $("#recap").classList.remove("show");
   for (const id of ["#dlg-discard", "#dlg-botoffer", "#dlg-pick"]) { const d = $(id); if (d?.open) d.close(); }
   buildBoard();
@@ -370,7 +371,15 @@ export async function newGame(opts) {
 
 export async function startGuidedGame() {
   for (const d of $$("dialog[open]")) d.close();
-  savePref("minimal", true);
+  stopTutorial();
+  const restoreMinimal = () => {
+    const savedMinimal = !!(prefs.kidProfile || store("minimal", false));
+    if (prefs.minimal !== savedMinimal) {
+      prefs.minimal = savedMinimal;
+      syncExperienceUI(false);
+    }
+  };
+  prefs.minimal = true;
   syncExperienceUI(false);
   try {
     const st = await newGame({
@@ -378,9 +387,10 @@ export async function startGuidedGame() {
       seed: "2026", styles: "mixed", dice: "balanced", layout: "beginner",
       win_fame: 10, friendly_bandit: true, discard_limit: 9, review: false,
     });
-    startTutorial(st.gid);
+    startTutorial(st.gid, restoreMinimal);
     renderTutorial(S);
   } catch (e) {
+    restoreMinimal();
     toast("Couldn't start guide", e.message, "var(--worst)");
   }
 }
@@ -922,11 +932,27 @@ export function wireUI() {
       }
       return;
     }
-    if (innerWidth < 900) $("#players").classList.toggle("open");
+    if (MOBILE_PLAYERS_MQ.matches) {
+      $("#players").classList.toggle("open");
+      syncPlayersDisclosure();
+    }
   });
+  $("#players").addEventListener("keydown", (e) => {
+    if (!MOBILE_PLAYERS_MQ.matches) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target !== e.currentTarget && e.target.closest("button, a, input")) return;
+    e.preventDefault();
+    $("#players").classList.toggle("open");
+    syncPlayersDisclosure();
+  });
+  MOBILE_PLAYERS_MQ.addEventListener("change", syncPlayersDisclosure);
+  syncPlayersDisclosure();
   document.addEventListener("pointerdown", (e) => {
     const pl = $("#players");
-    if (pl?.classList.contains("open") && !e.target.closest("#players")) pl.classList.remove("open");
+    if (pl?.classList.contains("open") && !e.target.closest("#players")) {
+      pl.classList.remove("open");
+      syncPlayersDisclosure();
+    }
   }, { passive: true });
   $("#tb-yes").onclick = () => closeTakeback(true);
   $("#tb-no").onclick = () => closeTakeback(false);
@@ -1172,8 +1198,27 @@ export function toggleFullscreen(force) {
   }
 }
 
+const MOBILE_PLAYERS_MQ = matchMedia("(max-width: 899px)");
+function syncPlayersDisclosure() {
+  const pl = $("#players");
+  if (!pl) return;
+  if (MOBILE_PLAYERS_MQ.matches) {
+    pl.setAttribute("role", "button");
+    pl.tabIndex = 0;
+    const open = pl.classList.contains("open");
+    pl.setAttribute("aria-expanded", String(open));
+    pl.setAttribute("aria-label", open ? "Players — tap to collapse" : "Players — tap to expand details");
+  } else {
+    pl.classList.remove("open");
+    pl.removeAttribute("role");
+    pl.removeAttribute("tabindex");
+    pl.removeAttribute("aria-expanded");
+    pl.setAttribute("aria-label", "Players");
+  }
+}
+
 // ------------------------------------------------------------------ coach & minimal no-distraction UI
-export function syncExperienceUI(animate = false) {
+export function syncExperienceUI(animate = false, { syncReview = false } = {}) {
   if (prefs.kidProfile && !prefs.minimal) {
     savePref("minimal", true);
   }
@@ -1200,8 +1245,14 @@ export function syncExperienceUI(animate = false) {
   }
   syncCockpit(() => { if (S && B) render(); }, animate);
   if ($("#dlg-prefs")?.open) renderPrefs();
-  if (S && !session.replay && !S.lobby && !S.spectator && S.review_on !== coached) {
-    api("settings", { review: coached }).then((st) => apply(st), () => {});
+  if (S && !session.replay && !S.lobby && !S.spectator) {
+    // Always disable server-side move reviews when Coach is off; only re-enable on explicit Coach activation
+    // so manually unchecking #review-on sticks across Preferences edits and reloads.
+    if (!coached && S.review_on) {
+      api("settings", { review: false }).then((st) => apply(st), () => {});
+    } else if (coached && syncReview && !S.review_on) {
+      api("settings", { review: true }).then((st) => apply(st), () => {});
+    }
   }
 }
 
@@ -1211,7 +1262,7 @@ export function toggleMinimal(force) {
     return;
   }
   savePref("minimal", force === undefined ? !prefs.minimal : !!force);
-  syncExperienceUI(true);
+  syncExperienceUI(true, { syncReview: !prefs.minimal && coachEnabled() });
   toast(
     prefs.minimal ? "★ Kid Mode on!" : "Full table UI",
     prefs.minimal ? "Simple board, big buttons, and stars to 10! (Shift+X to exit)" : coachEnabled() ? "Telemetry and coaching restored." : "Telemetry restored (coach is off · Shift+K to enable).",
@@ -1239,7 +1290,7 @@ export function toggleCoach(force) {
   } else {
     savePref("coach", force === undefined ? !prefs.coach : !!force);
   }
-  syncExperienceUI(true);
+  syncExperienceUI(true, { syncReview: coachEnabled() });
   toast(
     coachEnabled() ? "Coach on" : "Coach off",
     coachEnabled() ? "Move reviews, hints, and trade advice enabled." : "No hints, reviews, or trade spoilers · Shift+K to turn back on.",

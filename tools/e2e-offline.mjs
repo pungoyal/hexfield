@@ -52,8 +52,9 @@ try {
   await page.waitFor(`document.querySelectorAll("#board .e-target").length > 0`, 10000, "undone back to setup trail");
   await page.eval(`document.querySelector("#board .e-target").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
   await page.waitFor(`document.querySelectorAll("#log li").length >= 4`, 15000, "bots stepped again after undo");
+  const logsBeforeReload = await page.eval(`document.querySelectorAll("#log li").length`);
 
-  step = "true airplane mode reload from service worker and IndexedDB resume";
+  step = "true airplane mode reload immediately (< 3s) after bot turns from service worker and IndexedDB resume";
   await page.cdp("Network.enable");
   await page.cdp("Network.emulateNetworkConditions", {
     offline: true,
@@ -63,6 +64,7 @@ try {
   });
   await page.goto(URL);
   await page.waitFor(`!document.querySelector("#btn-offline").hidden && document.querySelectorAll("#board .hex-tile").length === 19`, 15000, "resumed board while completely offline");
+  await page.waitFor(`document.querySelectorAll("#log li").length >= ${logsBeforeReload}`, 10000, "bot turns persisted across immediate offline reload");
 
   step = "saved games and replay work completely offline";
   await page.eval(`document.querySelector("#btn-games").click()`);
