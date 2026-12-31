@@ -592,6 +592,37 @@ export function showHelp() {
   </div>`);
 }
 
+const AWARD_ICONS = { builder: "🏗️", trader: "🤝", producer: "🎲", bandit: "🏴‍☠️" };
+
+function renderFameChart(history, goal) {
+  if (!Array.isArray(history) || history.length < 2) return "";
+  const n = S.n;
+  const W = 520, H = 132, padL = 26, padR = 12, padT = 12, padB = 20;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const maxY = Math.max(goal, ...history.flat());
+  const xAt = (i) => padL + (i / (history.length - 1)) * iw;
+  const yAt = (v) => padT + ih - (v / maxY) * ih;
+  const grid = [0, Math.round(maxY / 2), goal].map((v) => {
+    const y = yAt(v).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="${v === goal ? "fc-goal" : "fc-grid"}"/><text x="${padL - 5}" y="${Number(y) + 3.5}" class="fc-lbl">${v}</text>`;
+  }).join("");
+  const lines = Array.from({ length: n }, (_, p) => {
+    const pts = history.map((row, i) => `${xAt(i).toFixed(1)},${yAt(row[p] ?? 0).toFixed(1)}`).join(" ");
+    const last = history[history.length - 1][p] ?? 0;
+    return `<polyline points="${pts}" fill="none" stroke="${pc(p)}" stroke-width="${p === S.winner ? 2.8 : 2}" stroke-linecap="round" stroke-linejoin="round" opacity="${p === S.winner || p === S.human ? 1 : 0.78}"/><circle cx="${xAt(history.length - 1).toFixed(1)}" cy="${yAt(last).toFixed(1)}" r="${p === S.winner ? 4 : 3}" fill="${pc(p)}"/>`;
+  }).join("");
+  const legend = S.players.map((pl, p) => `<span class="fc-leg"><i style="background:${pc(p)}"></i>${esc(pl.name)}</span>`).join("");
+  return `<div class="fame-chart"><div class="fc-head"><span>Fame over rounds</span><span class="fc-legs">${legend}</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Fame over rounds">${grid}${lines}</svg></div>`;
+}
+
+function renderAwards(awards) {
+  if (!Array.isArray(awards) || !awards.length) return "";
+  return `<div class="over-awards">${awards.map((a) => {
+    const who = (a.players || []).map((p) => `<span style="color:${pc(p)};font-weight:700">${esc(S.players[p]?.name || "")}</span>`).join(", ");
+    return `<div class="oa-pill"><span class="oa-ico" aria-hidden="true">${AWARD_ICONS[a.id] || "★"}</span><div><div class="oa-title">${esc(a.title)}</div><div class="oa-who">${who} <span class="muted">(${a.value} ${esc(a.unit)})</span></div></div></div>`;
+  }).join("")}</div>`;
+}
+
 export function showGameOver() {
   const sm = S.summary;
   if (!sm) return;
@@ -602,6 +633,8 @@ export function showGameOver() {
   const goal = S.win_fame || 10;
   $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? `🏆 You win! ${goal} ★` : "♛ You win!") : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
   $("#toasts").replaceChildren(); // news of the last moves would sit on the result
+  const chartHtml = renderFameChart(sm.fame_history, goal);
+  const awardsHtml = renderAwards(sm.awards);
   if (kid) {
     const myRow = sm.rows.find((r) => r.p === S.human);
     const sorted = [...sm.rows].sort((a, b) => b.fame - a.fame);
@@ -621,7 +654,7 @@ export function showGameOver() {
         <span class="kr-score">${r.fame} <small>★</small></span>
       </div>`;
     }).join("");
-    $("#over-body").innerHTML = `<p class="kid-cheer">${cheer}</p><div class="kid-over">${list}</div>`;
+    $("#over-body").innerHTML = `<p class="kid-cheer">${cheer}</p><div class="kid-over">${list}</div>${awardsHtml}${chartHtml}`;
     modal($("#dlg-over"));
     return;
   }
@@ -633,13 +666,14 @@ export function showGameOver() {
     <td class="num"><b>${r.fame}</b></td></tr>`).join("");
   let rev = "";
   if (coachEnabled() && sm.accuracy !== null) {
+    const canPractice = S.own !== false && sm.worst.length > 0 && Number.isInteger(sm.worst[0].at);
     rev = `<h3 style="margin-top:18px">Your decisions</h3>
       <div class="vcounts">${Object.entries(sm.counts).map(([k, n]) => `<span class="vd vd-${k}">${symbol(k)} ${k} ${n}</span>`).join("")}</div>
-      <p>Accuracy <b>${Math.round(sm.accuracy)}%</b> · <span class="term" title="${FAME_LOST}">fame given up</span> <b>${sm.lost.toFixed(2)}</b> · ${sm.rounds} round${sm.rounds === 1 ? "" : "s"} · <button class="btn ghost" id="over-all" data-key="A" style="padding:2px 8px">every move…</button></p>
+      <p>Accuracy <b>${Math.round(sm.accuracy)}%</b> · <span class="term" title="${FAME_LOST}">fame given up</span> <b>${sm.lost.toFixed(2)}</b> · ${sm.rounds} round${sm.rounds === 1 ? "" : "s"} · <button class="btn ghost" id="over-all" data-key="A" style="padding:2px 8px">every move…</button>${canPractice ? ` <button class="btn ghost miss-practice" data-branch-at="${sm.worst[0].at}" title="Play on from right before your biggest miss with the same board and dice">Practice biggest miss</button>` : ""}</p>
       <p class="fame-note muted">${ACCURACY_NOTE}</p>
-      ${sm.worst.length ? `<h3>Biggest misses</h3><ul class="misses">${sm.worst.map((w) => `<li><span class="vd vd-${w.verdict}">−${w.delta.toFixed(2)}</span> ${w.turn ? `turn ${w.turn}` : "setup"}: ${esc(plain(w.label))}<br><span class="eng">better: ${esc(human(w.best))}</span></li>`).join("")}</ul>` : ""}`;
+      ${sm.worst.length ? `<h3>Biggest misses</h3><ul class="misses">${sm.worst.map((w) => `<li><span class="vd vd-${w.verdict}">−${w.delta.toFixed(2)}</span> ${w.turn ? `turn ${w.turn}` : "setup"}: ${esc(plain(w.label))}${S.own !== false && Number.isInteger(w.at) ? ` <button class="btn ghost miss-practice" data-branch-at="${w.at}">Retry here</button>` : ""}<br><span class="eng">better: ${esc(human(w.best))}</span></li>`).join("")}</ul>` : ""}`;
   }
-  $("#over-body").innerHTML = `<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${rev}`;
+  $("#over-body").innerHTML = `<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${awardsHtml}${chartHtml}${rev}`;
   modal($("#dlg-over"));
 }
 

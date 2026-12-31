@@ -93,8 +93,27 @@ function startUpdateWatch() {
     if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
   });
   checkForUpdate();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkForUpdate();
+    syncWakeLock();
+  });
   updateTimer = setInterval(checkForUpdate, 60000);
+}
+
+// Keep mobile screens awake during active live games; release cleanly when hidden or finished.
+let wakeLock = null;
+async function syncWakeLock() {
+  const want = !document.hidden && !!S && S.phase !== "game_over" && !session.replay;
+  if (!navigator.wakeLock) return;
+  if (!want) {
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    return;
+  }
+  if (wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch { /* unsupported or blocked by power-saver */ }
 }
 
 export function enterLive(st) {
@@ -197,6 +216,7 @@ export function enter(st) {
   for (const id of ["#dlg-discard", "#dlg-botoffer", "#dlg-pick"]) { const d = $(id); if (d?.open) d.close(); }
   buildBoard();
   apply(st, true);
+  syncWakeLock();
 }
 
 export async function newGame(opts) {
@@ -248,6 +268,7 @@ export function apply(st, initial = false) {
   syncTakeback();
   if (S.phase === "game_over" && G.overShown !== S.gid && !session.replay) {
     G.overShown = S.gid;
+    syncWakeLock();
     setTimeout(showGameOver, initial ? 0 : 900);
   }
 }
@@ -722,7 +743,20 @@ export function wireUI() {
     try { await newGame(newGameOptions()); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); openNewGame(!!S); }
   });
   $("#over-new").onclick = () => { $("#dlg-over").close(); openNewGame(true); };
-  $("#over-body").addEventListener("click", (e) => { if (e.target.id === "over-all") { $("#dlg-over").close(); showFullReview(); } });
+  $("#over-body").addEventListener("click", async (e) => {
+    if (e.target.id === "over-all") { $("#dlg-over").close(); showFullReview(); return; }
+    const retry = e.target.closest("[data-branch-at]");
+    if (retry) {
+      const entry = Number(retry.dataset.branchAt);
+      $("#dlg-over").close();
+      try {
+        const st = await api("branch", { id: S.gid, entry });
+        enter(st);
+        toast("Practicing from your miss", "Same board and dice — try a different line!", "var(--good)", 5000);
+        pump();
+      } catch (err) { toast("Couldn't branch here", err.message, "var(--worst)"); }
+    }
+  });
   $("#over-watch").onclick = () => { $("#dlg-over").close(); openReplay(S.gid); };
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();

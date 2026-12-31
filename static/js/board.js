@@ -197,7 +197,7 @@ export function fitBoard(animate = false, fromObserver = false) {
   if (!board || !els.box) return;
   const rect = board.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
-  const pads = measureStagePads();
+  const pads = DESKTOP_MQ.matches ? measureStagePads() : { top: 0, right: 0, bottom: 0, left: 0, trayBottom: 0 };
   const prev = cam.lastPads;
   const sameStage = prev
     && Math.abs(pads.top - prev.top) < 2 && Math.abs(pads.right - prev.right) < 2
@@ -209,11 +209,6 @@ export function fitBoard(animate = false, fromObserver = false) {
   applyStageVars(pads);
   syncDrawerClearance();
   placeToasts();
-  if (!DESKTOP_MQ.matches) {
-    cam.zoom = 1;
-    cam.panX = 0;
-    cam.panY = 0;
-  }
   const next = stageViewBox(els.box, { w: rect.width, h: rect.height }, pads, cam);
   cam.zoom = next.zoom;
   cam.panX = next.panX;
@@ -241,7 +236,7 @@ export function fitBoard(animate = false, fromObserver = false) {
 }
 
 export function zoomBoard(delta, clientX = null, clientY = null, animate = true) {
-  if (!DESKTOP_MQ.matches || !els.box) return;
+  if (!els.box) return;
   const board = $("#board");
   const rect = board?.getBoundingClientRect();
   if (!rect || !rect.width) return;
@@ -308,12 +303,13 @@ export function wireBoardCamera() {
   // Drag-to-pan only when zoomed in (>1.01x), with a 6px deadzone so spot clicks never misfire
   let drag = null;
   board.addEventListener("pointerdown", (e) => {
-    if (!DESKTOP_MQ.matches || e.button !== 0 || e.pointerType !== "mouse" || cam.zoom <= 1.01) return;
+    if (e.button !== 0 || (e.pointerType !== "mouse" && e.pointerType !== "touch") || cam.zoom <= 1.01) return;
+    if (e.pointerType === "touch" && pinch) return;
     drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, panX: cam.panX, panY: cam.panY, active: false };
     cam.dragged = false;
   });
   board.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag || e.pointerId !== drag.id || pinch) return;
     const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
     if (!drag.active) {
       if (Math.hypot(dx, dy) < 6) return;
@@ -340,6 +336,54 @@ export function wireBoardCamera() {
   };
   board.addEventListener("pointerup", endDrag);
   board.addEventListener("pointercancel", endDrag);
+
+  // Two-finger pinch-to-zoom & pan on touchscreens (leaves single-finger spot taps untouched)
+  let pinch = null;
+  const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const touchMid = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+  board.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 2 || !els.box) return;
+    drag = null;
+    const rect = board.getBoundingClientRect();
+    const mid = touchMid(e.touches);
+    const cur = stageViewBox(els.box, { w: rect.width, h: rect.height }, cam.lastPads, cam);
+    pinch = {
+      dist0: Math.max(12, touchDist(e.touches)),
+      zoom0: cam.zoom,
+      svgX: cur.x + (mid.x - rect.left) / cur.scale,
+      svgY: cur.y + (mid.y - rect.top) / cur.scale,
+      baseScale: cur.baseScale,
+      cxPx: cur.cxPx,
+      cyPx: cur.cyPx,
+    };
+    cam.dragged = true;
+    e.preventDefault();
+  }, { passive: false });
+  board.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2 || !els.box) return;
+    e.preventDefault();
+    const rect = board.getBoundingClientRect();
+    const mid = touchMid(e.touches);
+    const scaleRatio = touchDist(e.touches) / pinch.dist0;
+    const nextZoom = Math.max(1, Math.min(2.4, Math.round(pinch.zoom0 * scaleRatio * 100) / 100));
+    cam.zoom = nextZoom;
+    if (nextZoom <= 1.01) {
+      cam.panX = 0;
+      cam.panY = 0;
+    } else {
+      const nextScale = pinch.baseScale * nextZoom;
+      cam.panX = pinch.svgX - els.box.cx + (pinch.cxPx - (mid.x - rect.left)) / nextScale;
+      cam.panY = pinch.svgY - els.box.cy + (pinch.cyPx - (mid.y - rect.top)) / nextScale;
+    }
+    fitBoard(false);
+  }, { passive: false });
+  const endPinch = (e) => {
+    if (!pinch || e.touches.length >= 2) return;
+    pinch = null;
+    setTimeout(() => { cam.dragged = false; }, 60);
+  };
+  board.addEventListener("touchend", endPinch, { passive: true });
+  board.addEventListener("touchcancel", endPinch, { passive: true });
 }
 
 // who a bandit on hex h would block: {player: pips lost}

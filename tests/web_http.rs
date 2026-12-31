@@ -1576,7 +1576,14 @@ async fn play_full_game_http(srv: &TestServer, seed: u64, opponents: usize) {
     }
 
     assert_eq!(st["phase"], "game_over");
-    assert!(st.get("summary").is_some());
+    let sm = st.get("summary").expect("summary on game_over");
+    let hist = sm["fame_history"].as_array().expect("fame_history array");
+    assert!(hist.len() >= 2, "expected multi-point fame_history");
+    assert_eq!(
+        hist[0].as_array().unwrap().len(),
+        st["n"].as_u64().unwrap() as usize
+    );
+    assert!(sm["awards"].is_array());
     assert!(st.get("hands").is_none());
 
     let game_clone = Arc::clone(&game);
