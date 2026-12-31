@@ -554,6 +554,8 @@ pub struct GameOptions {
     pub friendly_bandit: bool,
     /// Hand size above which rolling a 7 triggers a half-hand discard (0 disables 7-discards).
     pub discard_limit: i32,
+    /// Optional Harbormaster award (+2 fame for 3+ dock points: 1 per village, 2 per town on a dock).
+    pub harbormaster: bool,
     pub luck: Option<SharedLuck>,
 }
 
@@ -570,6 +572,7 @@ impl GameOptions {
             win_fame: WIN_FAME,
             friendly_bandit: false,
             discard_limit: DEFAULT_DISCARD_LIMIT,
+            harbormaster: false,
             luck: None,
         }
     }
@@ -624,6 +627,11 @@ impl GameOptions {
         self
     }
 
+    pub fn harbormaster(mut self, harbormaster: bool) -> Self {
+        self.harbormaster = harbormaster;
+        self
+    }
+
     pub fn luck(mut self, luck: SharedLuck) -> Self {
         self.luck = Some(luck);
         self
@@ -646,6 +654,7 @@ pub struct GameState {
     pub win_fame: i32,
     pub friendly_bandit: bool,
     pub discard_limit: i32,
+    pub harbormaster_on: bool,
     pub special_queue: Vec<usize>,
     pub venture_counts: [usize; 5],
     pub bank_start: i32,
@@ -673,6 +682,7 @@ pub struct GameState {
     pub bandit: usize,
     pub longest: Option<usize>,
     pub patrol: Option<usize>,
+    pub harbormaster: Option<usize>,
     pub setup_order: Vec<usize>,
     pub setup_idx: usize,
     pub last_village: Option<usize>,
@@ -782,6 +792,7 @@ impl GameState {
             win_fame: opts.win_fame,
             friendly_bandit: opts.friendly_bandit,
             discard_limit: opts.discard_limit,
+            harbormaster_on: opts.harbormaster,
             special_queue: Vec::new(),
             venture_counts,
             bank_start,
@@ -808,6 +819,7 @@ impl GameState {
             bandit: badlands,
             longest: None,
             patrol: None,
+            harbormaster: None,
             setup_order,
             setup_idx: 0,
             last_village: None,
@@ -847,6 +859,7 @@ impl GameState {
             win_fame: self.win_fame,
             friendly_bandit: self.friendly_bandit,
             discard_limit: self.discard_limit,
+            harbormaster_on: self.harbormaster_on,
             special_queue: self.special_queue.clone(),
             venture_counts: self.venture_counts,
             bank_start: self.bank_start,
@@ -873,6 +886,7 @@ impl GameState {
             bandit: self.bandit,
             longest: self.longest,
             patrol: self.patrol,
+            harbormaster: self.harbormaster,
             setup_order: self.setup_order.clone(),
             setup_idx: self.setup_idx,
             last_village: self.last_village,
@@ -1026,12 +1040,42 @@ impl GameState {
         self.ventures[p][LANDMARK] + self.new_ventures[p][LANDMARK]
     }
 
+    pub fn dock_points(&self, p: usize) -> usize {
+        self.villages[p]
+            .iter()
+            .filter(|&&v| self.board.vertex_dock[v].is_some())
+            .count()
+            + 2 * self.towns[p]
+                .iter()
+                .filter(|&&v| self.board.vertex_dock[v].is_some())
+                .count()
+    }
+
+    pub fn update_harbormaster(&mut self, p: usize) {
+        if !self.harbormaster_on {
+            return;
+        }
+        let dp = self.dock_points(p);
+        if dp < 3 {
+            return;
+        }
+        let cur_best = self.harbormaster.map_or(0, |h| self.dock_points(h));
+        if self.harbormaster != Some(p) && dp > cur_best {
+            self.harbormaster = Some(p);
+            let msg = format!("{} takes Harbormaster ({dp} dock pts)", self.names[p]);
+            self.log(msg, "award", Some(EventPlayer::Single(p)));
+        }
+    }
+
     pub fn public_fame(&self, p: usize) -> i32 {
         let mut fame = (self.villages[p].len() + 2 * self.towns[p].len()) as i32;
         if self.longest == Some(p) {
             fame += 2;
         }
         if self.patrol == Some(p) {
+            fame += 2;
+        }
+        if self.harbormaster == Some(p) {
             fame += 2;
         }
         fame
@@ -1520,6 +1564,7 @@ impl GameState {
         } else {
             self.update_longest();
         }
+        self.update_harbormaster(p);
         Ok(())
     }
 
@@ -1603,6 +1648,7 @@ impl GameState {
         self.v_level[v] = 2;
         let msg = format!("{} upgrades {v} to a town", self.names[p]);
         self.log(msg, "build", Some(EventPlayer::Single(p)));
+        self.update_harbormaster(p);
         Ok(())
     }
 

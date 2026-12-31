@@ -35,7 +35,8 @@ export function renderPlayers() {
     // the two awards ride in the header as icon chips (2 fame each); in Kid Mode they sit on the
     // footer row beside card count with full labels so names and scores never crowd or truncate
     const awards = (S.longest === p ? `<span class="badge award" title="Great Trail: 2 fame">${icon("i-longest")}${kid ? `<span>Great Trail</span>` : ""}</span>` : "") +
-      (S.patrol === p ? `<span class="badge award" title="Great Patrol: 2 fame">${icon("i-patrol")}${kid ? `<span>Great Patrol</span>` : ""}</span>` : "");
+      (S.patrol === p ? `<span class="badge award" title="Great Patrol: 2 fame">${icon("i-patrol")}${kid ? `<span>Great Patrol</span>` : ""}</span>` : "") +
+      (S.harbormaster === p ? `<span class="badge award" title="Harbormaster: 2 fame (3+ dock points)">⚓${kid ? `<span>Harbormaster</span>` : ""}</span>` : "");
     // a player within two points of winning is the one to stop (bots may also hold hidden Landmarks)
     const goal = S.win_fame || 10;
     const close = S.phase !== "game_over" && pl.fame >= goal - 2;

@@ -215,6 +215,10 @@
         <span class="pr-title">6P Grand Island</span>
         <span class="pr-meta">5 Hard bots · 30 hexes</span>
       </button>
+      <button class="preset preset-daily" type="button" data-preset="daily">
+        <span class="pr-title">🗓️ Daily Island</span>
+        <span class="pr-meta" id="daily-meta">Today's global board</span>
+      </button>
       <button class="preset preset-kid" type="button" data-preset="kid">
         <span class="pr-title">★ Kid Mode</span>
         <span class="pr-meta">3 Easy bots · Simple UI</span>
@@ -295,6 +299,10 @@
         <label title="Safe Hands: hold up to 9 cards safely on a 7"><input type="radio" name="discard_limit" value="9">Safe Hands (&gt;9)</label>
         <label title="No cards are discarded when a 7 is rolled"><input type="radio" name="discard_limit" value="0">Off</label>
       </fieldset>
+      <fieldset class="seg"><legend>Harbormaster</legend>
+        <label title="Standard awards: Great Trail &amp; Great Patrol"><input type="radio" name="harbormaster" value="false" checked>Off</label>
+        <label title="Adds Harbormaster (+2 fame for 3+ dock points: 1 per village, 2 per town on a dock)"><input type="radio" name="harbormaster" value="true">On (⚓ +2 ★)</label>
+      </fieldset>
       <div class="look-picker">
         <div class="look-group">
           <span class="look-lbl">Your piece color</span>
@@ -313,6 +321,7 @@
     <div class="dlg-actions">
       <button class="btn ghost" type="button" id="new-account" title="Your account" hidden></button>
       <button class="btn ghost" type="button" id="new-learn" title="2-minute interactive guided first game">Learn to play</button>
+      <button class="btn ghost" type="button" id="new-drill" title="Practice opening placements and get an instant coach report card">Opening drill</button>
       <button class="btn ghost" type="button" id="new-saved" data-key="G" title="Resume or replay a saved game">Saved games…</button>
       <button class="btn ghost" value="cancel" id="new-cancel" data-key="Esc" formnovalidate>Cancel</button>
       <button class="btn primary obvious" value="start" data-key="↵" autofocus>Start game</button>
@@ -440,6 +449,7 @@
     <button class="btn ghost dlg-undo" data-key="U" title="Undo your last decision"><svg><use href="#i-undo"/></svg>Undo</button>
     <form method="dialog"><button class="btn ghost" data-key="Esc">See board</button></form>
     <button class="btn" id="over-watch" data-key="W" title="Step through this game move by move, with the coach's verdicts">Watch the replay</button>
+    <button class="btn" id="over-share" title="Copy a crisp match summary to share">Copy result</button>
     <button class="btn" id="over-replay" data-key="R" title="A new game on the same board, with new dice">Play this board again</button>
     <button class="btn primary" id="over-rematch" title="Deal a fresh board with the exact same seated players" hidden>Rematch</button>
     <button class="btn primary obvious" id="over-new" data-key="N">New game</button>

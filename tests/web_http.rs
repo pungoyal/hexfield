@@ -1584,6 +1584,16 @@ async fn play_full_game_http(srv: &TestServer, seed: u64, opponents: usize) {
         st["n"].as_u64().unwrap() as usize
     );
     assert!(sm["awards"].is_array());
+    assert_eq!(
+        sm["dice_luck"].as_array().unwrap().len(),
+        st["n"].as_u64().unwrap() as usize
+    );
+    let (dc, dst) = api_call(srv.port, "dice", None, None, &[]).await;
+    assert_eq!(dc, 200);
+    assert_eq!(
+        dst["dice_luck"].as_array().unwrap().len(),
+        st["n"].as_u64().unwrap() as usize
+    );
     assert!(st.get("hands").is_none());
 
     let game_clone = Arc::clone(&game);
@@ -3769,7 +3779,7 @@ async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
     let (code, st) = api_call(
         srv.port,
         "new",
-        Some(json!({ "opponents": 3, "win_fame": 8, "friendly_bandit": true, "discard_limit": 9 })),
+        Some(json!({ "opponents": 3, "win_fame": 8, "friendly_bandit": true, "discard_limit": 9, "harbormaster": true })),
         None,
         &[],
     )
@@ -3778,9 +3788,11 @@ async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
     assert_eq!(st["win_fame"], 8);
     assert_eq!(st["friendly_bandit"], true);
     assert_eq!(st["discard_limit"], 9);
+    assert_eq!(st["harbormaster_on"], true);
     assert_eq!(st["options"]["win_fame"], 8);
     assert_eq!(st["options"]["friendly_bandit"], true);
     assert_eq!(st["options"]["discard_limit"], 9);
+    assert_eq!(st["options"]["harbormaster"], true);
 }
 
 #[tokio::test]

@@ -69,7 +69,7 @@ Best at 132×40 (`--no-color` or `NO_COLOR=1` disables 256-colour ANSI).
 
 ## Rules & AI
 
-Standard 3–4p (19 hexes, 9 docks) and 5–6p (30 hexes, 11 docks, special building phase) hex-island rules: snake-draft setup, 25/34-card venture deck, bandit on `7`, Great Trail (5+) & Great Patrol (3+) awards, first to 10 fame on their own turn wins. Optional balanced dice, beginner map, configurable victory target (`8`/`10`/`12`, `--target`), friendly bandit (`--friendly-bandit`), and counter-offers are off by default to preserve seed compatibility.
+Standard 3–4p (19 hexes, 9 docks) and 5–6p (30 hexes, 11 docks, special building phase) hex-island rules: snake-draft setup, 25/34-card venture deck, bandit on `7`, Great Trail (5+) & Great Patrol (3+) awards, first to 10 fame on their own turn wins. Optional balanced dice, beginner map, configurable victory target (`8`/`10`/`12`, `--target`), friendly bandit (`--friendly-bandit`), safe-hands discard limit (`--discard-limit`), Harbormaster (+2 fame at 3+ dock points, `--harbormaster`), and counter-offers are off by default to preserve seed compatibility.
 
 All bot and coach logic lives in [`src/ai.rs`](src/ai.rs) (38 evaluation weights in `EvalParams`). Over 180 seat-rotated games (`cargo run --release --bin selfplay -- --levels hard,medium,easy --games 180`), `hard` wins **73.9%** (95% CI 67–80%, baseline 33.3%).
 

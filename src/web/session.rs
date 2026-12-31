@@ -795,6 +795,7 @@ impl TableCore {
                     "towns": s.towns[p].len(),
                     "longest": s.longest == Some(p),
                     "patrol": s.patrol == Some(p),
+                    "harbormaster": s.harbormaster == Some(p),
                     "landmarks": s.landmarks(p),
                 })
             })
@@ -840,7 +841,7 @@ impl TableCore {
             .cloned()
             .collect();
 
-        let (fame_history, awards) = self.game_story();
+        let (fame_history, awards, dice_luck) = self.game_story();
 
         json!({
             "rows": rows,
@@ -852,14 +853,21 @@ impl TableCore {
             "rounds": self.round(),
             "fame_history": fame_history,
             "awards": awards,
+            "dice_luck": dice_luck,
         })
     }
 
-    /// Compute per-round fame snapshots and lighthearted table awards for the finish screen.
-    fn game_story(&self) -> (Vec<Vec<i32>>, Vec<Value>) {
+    /// Compute actual vs. mathematically expected cards produced per player across all rolls so far.
+    pub fn dice_luck(&self) -> Vec<Value> {
+        let (_, _, luck) = self.game_story();
+        luck
+    }
+
+    /// Compute per-round fame snapshots, lighthearted table awards, and actual-vs-expected dice luck.
+    fn game_story(&self) -> (Vec<Vec<i32>>, Vec<Value>, Vec<Value>) {
         let n = self.s.n;
         let Ok(mut sim) = self.rec.new_state() else {
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), Vec::new());
         };
         let mut history: Vec<Vec<i32>> = Vec::new();
         let mut setup_done = false;
@@ -867,6 +875,7 @@ impl TableCore {
         let mut builds = vec![0u32; n];
         let mut trades = vec![0u32; n];
         let mut produced = vec![0u32; n];
+        let mut expected = vec![0.0f64; n];
         let mut robbed = vec![0u32; n];
 
         for entry in &self.rec.entries {
@@ -897,6 +906,23 @@ impl TableCore {
             }
             let prev_hands = sim.hands.clone();
             let was_pre_roll = sim.phase == Phase::PreRoll;
+            let pre_roll_pips: Vec<f64> = if was_pre_roll {
+                let mut pips = vec![0.0f64; n];
+                for h in 0..sim.board.hex_count() {
+                    if h == sim.bandit || sim.board.hex_resource[h] == BADLANDS {
+                        continue;
+                    }
+                    let hp = sim.board.hex_pips[h] as f64;
+                    for &v in &sim.board.hex_vertices[h] {
+                        if let Some(o) = sim.v_owner[v] {
+                            pips[o] += hp * f64::from(sim.v_level[v]);
+                        }
+                    }
+                }
+                pips
+            } else {
+                Vec::new()
+            };
             if Record::play(&mut sim, entry).is_err() {
                 break;
             }
@@ -910,6 +936,7 @@ impl TableCore {
                 )
             {
                 for p in 0..n {
+                    expected[p] += pre_roll_pips[p] / 36.0;
                     let gain: i32 = (0..5)
                         .map(|r| (sim.hands[p][r] - prev_hands[p][r]).max(0))
                         .sum();
@@ -958,7 +985,20 @@ impl TableCore {
         push_top("producer", "Resource Magnet", &produced, 10, "cards");
         push_top("bandit", "Bandit Magnet", &robbed, 2, "times robbed");
 
-        (history, awards)
+        let luck: Vec<Value> = (0..n)
+            .map(|p| {
+                let act = produced[p] as f64;
+                let exp = expected[p];
+                json!({
+                    "p": p,
+                    "actual": produced[p],
+                    "expected": round1(exp),
+                    "delta": round1(act - exp),
+                })
+            })
+            .collect();
+
+        (history, awards, luck)
     }
 
     pub fn view(&self, seat: Option<usize>, since: usize, reveal: bool, reviewing: usize) -> Value {
@@ -1077,6 +1117,7 @@ impl TableCore {
         out.insert("win_fame".to_string(), json!(s.win_fame));
         out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
         out.insert("discard_limit".to_string(), json!(s.discard_limit));
+        out.insert("harbormaster_on".to_string(), json!(s.harbormaster_on));
         out.insert("large".to_string(), json!(s.board.large));
         out.insert("special_build".to_string(), json!(s.special_build));
         out.insert("version".to_string(), json!(self.version));
@@ -1115,6 +1156,10 @@ impl TableCore {
         out.insert(
             "patrol".to_string(),
             json!(s.patrol.map_or(-1, |p| p as i64)),
+        );
+        out.insert(
+            "harbormaster".to_string(),
+            json!(s.harbormaster.map_or(-1, |p| p as i64)),
         );
         out.insert("hand".to_string(), json!(s.hands[h]));
         out.insert("ventures".to_string(), json!(&s.ventures[h][..5]));
@@ -1238,6 +1283,7 @@ impl TableCore {
         out.insert("win_fame".to_string(), json!(s.win_fame));
         out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
         out.insert("discard_limit".to_string(), json!(s.discard_limit));
+        out.insert("harbormaster_on".to_string(), json!(s.harbormaster_on));
         out.insert("large".to_string(), json!(s.board.large));
         out.insert("special_build".to_string(), json!(s.special_build));
         out.insert("version".to_string(), json!(self.version));
@@ -1272,6 +1318,10 @@ impl TableCore {
         out.insert(
             "patrol".to_string(),
             json!(s.patrol.map_or(-1, |p| p as i64)),
+        );
+        out.insert(
+            "harbormaster".to_string(),
+            json!(s.harbormaster.map_or(-1, |p| p as i64)),
         );
         out.insert("hand".to_string(), json!([0, 0, 0, 0, 0]));
         out.insert("ventures".to_string(), json!([0, 0, 0, 0, 0]));
@@ -1662,6 +1712,7 @@ pub struct NewGameOptions {
     pub win_fame: i32,
     pub friendly_bandit: bool,
     pub discard_limit: i32,
+    pub harbormaster: bool,
     pub humans: Option<Vec<String>>,
     pub mode: String,
     pub persist: bool,
@@ -1685,6 +1736,7 @@ impl Default for NewGameOptions {
             win_fame: WIN_FAME,
             friendly_bandit: false,
             discard_limit: DEFAULT_DISCARD_LIMIT,
+            harbormaster: false,
             humans: None,
             mode: "solo".to_string(),
             persist: true,
@@ -1808,6 +1860,7 @@ impl NewGameOptions {
                 "discard limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
             )));
         }
+        let harbormaster = body.get_truthy("harbormaster");
 
         Ok(Self {
             opponents: opp as usize,
@@ -1822,6 +1875,7 @@ impl NewGameOptions {
             win_fame,
             friendly_bandit,
             discard_limit,
+            harbormaster,
             humans,
             mode,
             ..Self::default()
@@ -1878,6 +1932,7 @@ pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalA
             win_fame: opts.win_fame,
             friendly_bandit: opts.friendly_bandit,
             discard_limit: opts.discard_limit,
+            harbormaster: opts.harbormaster,
         },
         meta,
         true,
@@ -2175,6 +2230,9 @@ impl WebGameInner {
             }
             "eval" => {
                 extra.insert("eval".to_string(), self.table.evaluate(Some(seat)));
+            }
+            "dice" => {
+                extra.insert("dice_luck".to_string(), json!(self.table.dice_luck()));
             }
             "settings" if post => {
                 if body.contains_key("review") {

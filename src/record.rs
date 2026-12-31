@@ -120,6 +120,8 @@ pub struct RecordOptions {
         skip_serializing_if = "is_default_discard_limit"
     )]
     pub discard_limit: i32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub harbormaster: bool,
 }
 
 impl Default for RecordOptions {
@@ -130,6 +132,7 @@ impl Default for RecordOptions {
             win_fame: WIN_FAME,
             friendly_bandit: false,
             discard_limit: DEFAULT_DISCARD_LIMIT,
+            harbormaster: false,
         }
     }
 }
@@ -370,6 +373,7 @@ impl Record {
                 .win_fame(self.options.win_fame)
                 .friendly_bandit(self.options.friendly_bandit)
                 .discard_limit(self.options.discard_limit)
+                .harbormaster(self.options.harbormaster)
                 .maybe_luck(self.luck.clone()),
         )
     }
@@ -794,12 +798,18 @@ impl RawRecordFile {
                     }
                     _ => return Err(RecordError::new("unknown game option")),
                 };
+                let harbormaster = match obj.get("harbormaster") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(b)) => *b,
+                    _ => return Err(RecordError::new("unknown game option")),
+                };
                 RecordOptions {
                     dice,
                     layout,
                     win_fame,
                     friendly_bandit,
                     discard_limit,
+                    harbormaster,
                 }
             }
         };

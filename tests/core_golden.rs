@@ -2095,11 +2095,12 @@ fn test_do_bandit_rejects_victim_when_no_targets() {
 
 #[test]
 fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
-    // Default RecordOptions omit win_fame, friendly_bandit, and discard_limit for rollback compatibility.
+    // Default RecordOptions omit optional rules for rollback compatibility.
     let def_json = serde_json::to_value(RecordOptions::default()).unwrap();
     assert!(def_json.get("win_fame").is_none());
     assert!(def_json.get("friendly_bandit").is_none());
     assert!(def_json.get("discard_limit").is_none());
+    assert!(def_json.get("harbormaster").is_none());
 
     // Friendly bandit blocks placing on or stealing from any opponent with <= 2 public fame.
     let mut s = GameState::with_options(
@@ -2201,6 +2202,7 @@ fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
             win_fame: 8,
             friendly_bandit: true,
             discard_limit: 9,
+            harbormaster: true,
         },
         Map::new(),
         true,
@@ -2210,10 +2212,40 @@ fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
     assert_eq!(loaded.options.win_fame, 8);
     assert!(loaded.options.friendly_bandit);
     assert_eq!(loaded.options.discard_limit, 9);
+    assert!(loaded.options.harbormaster);
     let replayed = loaded.new_state().unwrap();
     assert_eq!(replayed.win_fame, 8);
     assert!(replayed.friendly_bandit);
     assert_eq!(replayed.discard_limit, 9);
+    assert!(replayed.harbormaster_on);
+
+    // Harbormaster awards +2 fame at 3+ dock points (1 per village, 2 per town) and transfers strictly above.
+    let mut hm = GameState::with_options(GameOptions::new(3).seed(42).harbormaster(true)).unwrap();
+    let dock_verts: Vec<usize> = (0..hm.board.vertex_count())
+        .filter(|&v| hm.board.vertex_dock[v].is_some())
+        .collect();
+    // Pick two non-adjacent dock vertices for player 0 (1 village + 1 town = 3 dock points).
+    let d0 = dock_verts[0];
+    hm.v_owner[d0] = Some(0);
+    hm.v_level[d0] = 1;
+    hm.villages[0].push(d0);
+    let d1 = dock_verts
+        .iter()
+        .copied()
+        .find(|&v| hm.vertex_free(v))
+        .expect("second non-adjacent dock vertex");
+    hm.v_owner[d1] = Some(0);
+    hm.v_level[d1] = 1;
+    hm.villages[0].push(d1);
+    hm.update_harbormaster(0);
+    assert_eq!(hm.harbormaster, None); // 2 dock pts not enough
+    hm.phase = Phase::Main;
+    hm.current = 0;
+    hm.hands[0] = [0, 0, 0, 2, 3];
+    hm.apply(&Action::Town(d0)).unwrap(); // now 2 + 1 = 3 dock pts
+    assert_eq!(hm.dock_points(0), 3);
+    assert_eq!(hm.harbormaster, Some(0));
+    assert_eq!(hm.public_fame(0), 5); // 1 village + 1 town (2) + Harbormaster (2)
 
     // Safe Hands (discard_limit = 9) lets an 8-card hand survive a 7 without discarding,
     // while discard_limit = 0 skips discards for any hand size.

@@ -210,6 +210,10 @@ pub struct CliArgs {
     #[arg(long = "discard-limit", default_value_t = 7)]
     pub discard_limit: i32,
 
+    /// harbormaster variant: +2 fame for the first player to reach 3+ dock points
+    #[arg(long)]
+    pub harbormaster: bool,
+
     /// deals the same board and table again (the dice are always new)
     #[arg(long, allow_hyphen_values = true, value_parser = parse_seed)]
     pub seed: Option<Seed>,
@@ -278,6 +282,7 @@ impl Default for CliArgs {
             target: 10,
             friendly_bandit: false,
             discard_limit: 7,
+            harbormaster: false,
             seed: None,
             seat: None,
             resume: None,
@@ -573,6 +578,7 @@ impl Game {
                         win_fame: args.target,
                         friendly_bandit: args.friendly_bandit,
                         discard_limit: args.discard_limit,
+                        harbormaster: args.harbormaster,
                     },
                     meta,
                     true,

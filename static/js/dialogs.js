@@ -8,7 +8,7 @@ import { setObvious } from "./keys.js";
 import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
 import { offline } from "./offline.js";
 import { G, S, api, coachEnabled, myDecision, prefs } from "./state.js";
-import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
+import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, production, symbol } from "./text.js";
 import { recordGameTrophies } from "./trophies.js";
 import { $, $$, COSTS, EMBLEMS, RES, cardArt, esc, onThisComputer, pc, playerAvatar, resIcon, save, setHTML, sleep, store } from "./util.js";
 
@@ -527,7 +527,49 @@ export function openInfo(title, html, wide = false) {
   modal($("#dlg-info"));
 }
 
-export function showStats() {
+export function dailyKey() {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+}
+export function isDailyGame(st = S) {
+  const k = dailyKey();
+  return !!st && (String(st.seed || "") === k || store("dailyActiveGid", null) === st.gid);
+}
+function recordDailyResult(st) {
+  if (!st || st.phase !== "game_over" || !isDailyGame(st)) return null;
+  const k = dailyKey();
+  const data = store("daily", { done: {}, streak: 0, lastWin: "" });
+  const won = st.winner === st.human;
+  if (!data.done[k] || (won && !data.done[k].won)) {
+    data.done[k] = { won, rounds: st.summary?.rounds || st.round || 0, acc: st.summary?.accuracy != null ? Math.round(st.summary.accuracy) : null };
+    if (won && data.lastWin !== k) {
+      data.streak = (data.streak || 0) + 1;
+      data.lastWin = k;
+    }
+    save("daily", data);
+  }
+  return { key: k, ...data.done[k], streak: data.streak || 0 };
+}
+
+function renderDiceLuck(luck) {
+  if (!Array.isArray(luck) || !luck.length || !luck.some((r) => r.expected > 0 || r.actual > 0)) return "";
+  const maxAbs = Math.max(3, ...luck.map((r) => Math.abs(r.delta || 0)));
+  const rows = luck.map((r) => {
+    const d = Number(r.delta || 0);
+    const pct = Math.min(100, Math.round((Math.abs(d) / maxAbs) * 100));
+    const cls = d > 0.4 ? "hot" : d < -0.4 ? "cold" : "even";
+    const sign = d > 0 ? "+" : "";
+    return `<div class="luck-row">
+      <span class="lr-name"><i style="background:${pc(r.p)}"></i>${esc(S.players[r.p]?.name || "")}</span>
+      <span class="lr-nums">${r.actual} <small class="muted">vs ${r.expected.toFixed(1)} exp</small></span>
+      <div class="lr-bar"><span class="lr-fill ${cls}" style="width:${pct}%"></span></div>
+      <span class="lr-delta ${cls}">${sign}${d.toFixed(1)}</span>
+    </div>`;
+  }).join("");
+  return `<div class="luck-box"><div class="lb-head"><span>Dice luck · actual vs. expected cards</span></div>${rows}</div>`;
+}
+
+export async function showStats() {
   if (!S) return;
   const hist = S.roll_hist;
   const total = hist.reduce((a, b) => a + b, 0);
@@ -538,7 +580,71 @@ export function showStats() {
   for (let t = 2; t <= 12; t++) {
     cols.push(`<div class="col"><span class="num">${hist[t]}</span><div class="bars"><div class="bar ${t === 7 ? "seven" : ""}" style="height:${(100 * hist[t]) / top}%"></div><div class="exp" style="bottom:${(100 * exp(t)) / top}%"></div></div><span>${t}</span></div>`);
   }
-  openInfo("Dice", `<p class="muted">${total} rolls so far. Bars are actual counts; dashed lines are what fair dice would give on average.</p><div class="hist">${cols.join("")}</div>`);
+  const render = (luckHtml) => openInfo("Dice", `<p class="muted">${total} rolls so far. Bars are actual counts; dashed lines are what fair dice would give on average.</p><div class="hist">${cols.join("")}</div>${luckHtml}`);
+  render("");
+  if (total > 0 && !S.spectator) {
+    try {
+      const res = await api("dice");
+      if (res?.dice_luck && $("#dlg-info").open) render(renderDiceLuck(res.dice_luck));
+    } catch { /* keep histogram cleanly */ }
+  }
+}
+
+export function showOpeningReport(st = S) {
+  if (!st) return;
+  const revs = (st.reviews || []).filter((r) => r.phase === "setup_village" && !r.forced);
+  const lost = revs.reduce((a, r) => a + (r.delta || 0), 0);
+  const grade = lost < 0.15 ? "S" : lost < 0.45 ? "A" : lost < 0.9 ? "B" : "C";
+  const gradeNote = grade === "S" ? "Grandmaster opening!" : grade === "A" ? "Strong, well-balanced draft." : grade === "B" ? "Solid start — one spot could be sharper." : "Room to grow — inspect the engine's picks below.";
+  const prod = production(st.human);
+  const pipsHtml = RES.map((r, i) => {
+    const p = prod.byRes[i] || 0;
+    return `<div class="dp-col ${p === 0 ? "miss" : ""}">${resIcon(i)}<b>${p}</b><span>${r}</span></div>`;
+  }).join("");
+  const revHtml = revs.length
+    ? `<ul class="misses">${revs.map((r, idx) => `<li><span class="vd vd-${r.verdict}">${symbol(r.verdict)} ${r.delta < 0.05 ? "best" : `−${r.delta.toFixed(2)}`}</span> Village #${idx + 1}: ${esc(plain(r.label))}${r.delta >= 0.05 ? `<br><span class="eng">engine top: ${esc(human(r.best))}</span>` : ""}</li>`).join("")}</ul>`
+    : `<p class="muted">Coach reviews are still finishing or switched off.</p>`;
+  openInfo("Opening Drill Report", `<div class="drill-report">
+    <div class="drill-hero">
+      <div class="drill-grade g-${grade}">${grade}</div>
+      <div>
+        <div class="dg-title">${gradeNote}</div>
+        <div class="muted">Total starting income: <b>${prod.total} pips</b> (${(prod.total / 36).toFixed(2)} cards/roll) · Fame given up: <b>${lost.toFixed(2)}</b></div>
+      </div>
+    </div>
+    <h3>Starting resource spread</h3>
+    <div class="drill-pips">${pipsHtml}</div>
+    <h3>Your two village picks</h3>
+    ${revHtml}
+    <div class="dlg-actions" style="margin-top:16px">
+      <button class="btn ghost" type="button" id="drill-play">Play this game out</button>
+      <button class="btn primary obvious" type="button" id="drill-next">Next board →</button>
+    </div>
+  </div>`, true);
+}
+
+export async function copyMatchSummary() {
+  if (!S?.summary) return;
+  const sm = S.summary;
+  const goal = S.win_fame || 10;
+  const daily = isDailyGame(S);
+  const head = daily ? `🗓️ Hexfield Daily Island (${dailyKey()})` : `Hexfield · ${S.n}P${S.large ? " Grand Island" : ""}`;
+  const won = S.winner === S.human;
+  const lines = [
+    head,
+    `${won ? "🏆" : "🎲"} ${S.players[S.winner]?.name || "Winner"} won (${goal} ★) in ${sm.rounds} round${sm.rounds === 1 ? "" : "s"}`,
+    sm.rows.map((r) => `${r.p === S.winner ? "👑" : "•"} ${S.players[r.p]?.name}: ${r.fame}/${goal}`).join("  "),
+  ];
+  if (coachEnabled() && sm.accuracy != null) lines.push(`Coach: ${Math.round(sm.accuracy)}% accuracy · ${sm.lost.toFixed(2)} fame given up`);
+  if (sm.awards?.length) lines.push(`Awards: ${sm.awards.map((a) => `${AWARD_ICONS[a.id] || "★"} ${a.title} (${a.players.map((p) => S.players[p]?.name).join("/")})`).join(" · ")}`);
+  if (S.seed) lines.push(`Seed: ${S.seed} · https://hex.vaari.dev`);
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Match summary copied", "Ready to paste in chat!", "var(--good)", 2200);
+  } catch {
+    toast("Couldn't copy", "Clipboard access was blocked by the browser.", "var(--muted)", 2400);
+  }
 }
 
 export function showHelp() {
@@ -638,14 +744,16 @@ export function showGameOver() {
   const won = S.winner === S.human;
   const goal = S.win_fame || 10;
   const newlyUnlocked = recordGameTrophies(S);
+  const dailyRes = recordDailyResult(S);
   const myEmblem = won && prefs.emblem ? `${prefs.emblem} ` : "";
-  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? `🏆 ${myEmblem}You win! ${goal} ★` : `♛ ${myEmblem}You win!`) : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
+  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${dailyRes ? `<span class="daily-pill">🗓️ Daily Island ${dailyRes.streak ? `· ${dailyRes.streak} day streak` : ""}</span>` : ""}${won ? (kid ? `🏆 ${myEmblem}You win! ${goal} ★` : `♛ ${myEmblem}You win!`) : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
   $("#toasts").replaceChildren(); // news of the last moves would sit on the result
   const unlockHtml = newlyUnlocked.length
     ? `<div class="trophy-unlock"><span class="tu-lbl">★ New sticker${newlyUnlocked.length > 1 ? "s" : ""} unlocked!</span><div class="tu-list">${newlyUnlocked.map((t) => `<span class="tu-chip"><span>${t.ico}</span><b>${esc(t.name)}</b></span>`).join("")}</div></div>`
     : "";
   const chartHtml = renderFameChart(sm.fame_history, goal);
   const awardsHtml = renderAwards(sm.awards);
+  const luckHtml = renderDiceLuck(sm.dice_luck);
   if (kid) {
     const myRow = sm.rows.find((r) => r.p === S.human);
     const sorted = [...sm.rows].sort((a, b) => b.fame - a.fame);
@@ -654,7 +762,7 @@ export function showGameOver() {
       : `Great game! You earned ${myRow?.fame ?? 0} ★ — want to play again?`;
     const list = sorted.map((r) => {
       const stars = Array.from({ length: goal }, (_, k) => `<i class="${k < r.fame ? "on" : ""}">★</i>`).join("");
-      const awards = [r.longest ? "Great Trail" : "", r.patrol ? "Great Patrol" : ""].filter(Boolean)
+      const awards = [r.longest ? "Great Trail" : "", r.patrol ? "Great Patrol" : "", r.harbormaster ? "⚓ Harbormaster" : ""].filter(Boolean)
         .map((a) => `<span class="badge">${a}</span>`).join("");
       return `<div class="kid-row ${r.p === S.winner ? "winner" : ""} ${r.p === S.human ? "me" : ""}" style="--pc:${pc(r.p)}">
         <span class="dot"></span>
@@ -671,9 +779,10 @@ export function showGameOver() {
   }
   // where every point came from
   const pts = (fame, note) => (fame ? `${fame}${note ? `<small class="muted"> ${note}</small>` : ""}` : `<span class="muted">–</span>`);
+  const hmCol = !!S.harbormaster_on;
   const rows = sm.rows.map((r) => `<tr><td><span style="color:${pc(r.p)};font-weight:700">${esc(S.players[r.p].name)}</span></td>
     <td class="num">${pts(r.villages, "")}</td><td class="num">${pts(2 * r.towns, r.towns ? `(${r.towns})` : "")}</td>
-    <td class="num">${pts(r.longest ? 2 : 0)}</td><td class="num">${pts(r.patrol ? 2 : 0)}</td><td class="num">${pts(r.landmarks)}</td>
+    <td class="num">${pts(r.longest ? 2 : 0)}</td><td class="num">${pts(r.patrol ? 2 : 0)}</td>${hmCol ? `<td class="num">${pts(r.harbormaster ? 2 : 0)}</td>` : ""}<td class="num">${pts(r.landmarks)}</td>
     <td class="num"><b>${r.fame}</b></td></tr>`).join("");
   let rev = "";
   if (coachEnabled() && sm.accuracy !== null) {
@@ -684,7 +793,7 @@ export function showGameOver() {
       <p class="fame-note muted">${ACCURACY_NOTE}</p>
       ${sm.worst.length ? `<h3>Biggest misses</h3><ul class="misses">${sm.worst.map((w) => `<li><span class="vd vd-${w.verdict}">−${w.delta.toFixed(2)}</span> ${w.turn ? `turn ${w.turn}` : "setup"}: ${esc(plain(w.label))}${S.own !== false && Number.isInteger(w.at) ? ` <button class="btn ghost miss-practice" data-branch-at="${w.at}">Retry here</button>` : ""}<br><span class="eng">better: ${esc(human(w.best))}</span></li>`).join("")}</ul>` : ""}`;
   }
-  $("#over-body").innerHTML = `${unlockHtml}<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${awardsHtml}${chartHtml}${rev}`;
+  $("#over-body").innerHTML = `${unlockHtml}<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th>${hmCol ? `<th title="2 fame (3+ dock points)">Harbormaster</th>` : ""}<th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${awardsHtml}${chartHtml}${luckHtml}${rev}`;
   modal($("#dlg-over"));
 }
 
@@ -791,6 +900,9 @@ export function syncNewGame(e) {
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."
     : "You get a link to send the others.";
   // Keep preset cards synced with current form choices
+  const dailyDone = store("daily", { done: {} })?.done?.[dailyKey()];
+  const dm = $("#daily-meta");
+  if (dm) dm.textContent = dailyDone?.won ? `✓ Won in ${dailyDone.rounds}r` : `Seed ${dailyKey()} · Balanced`;
   const cur = {
     mode,
     opp: f.elements.opponents.value,
@@ -800,14 +912,17 @@ export function syncNewGame(e) {
     win: f.elements.win_fame?.value || "10",
     fb: f.elements.friendly_bandit?.value || "false",
     dl: f.elements.discard_limit?.value || "7",
+    hm: f.elements.harbormaster?.value || "false",
+    seed: (f.elements.seed?.value || "").trim(),
     exp: f.elements.experience?.value || "full",
   };
   for (const b of $$("#new-presets .preset")) {
     const p = b.dataset.preset;
-    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
-      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
-      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
-      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.dl === "9" && cur.exp === "minimal");
+    const match = (p === "classic" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
+      || (p === "practice" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
+      || (p === "grand" && !cur.seed && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
+      || (p === "daily" && cur.seed === dailyKey() && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "balanced")
+      || (p === "kid" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.dl === "9" && cur.hm === "false" && cur.exp === "minimal");
     b.classList.toggle("on", match);
     b.setAttribute("aria-pressed", String(match));
   }
@@ -843,10 +958,11 @@ function renderLookPickers() {
 export function applyPreset(name) {
   const f = $("#form-new");
   const sets = {
-    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
-    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
-    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
-    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", experience: "minimal" },
+    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
+    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
+    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
+    daily: { mode: "solo", opponents: "3", level: "hard", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
+    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
   }[name];
   if (!sets) return;
   if (name !== "kid" && f.elements.experience?.value === "minimal") sets.experience = "full";
@@ -854,6 +970,7 @@ export function applyPreset(name) {
     const r = f.querySelector(`[name="${k}"][value="${v}"]`);
     if (r) r.checked = true;
   }
+  f.elements.seed.value = name === "daily" ? dailyKey() : "";
   f.dataset.bots = "chosen";
   syncNewGame();
 }
@@ -874,9 +991,10 @@ export function newGameOptions() {
   const winFame = Number(f.elements.win_fame?.value || 10);
   const friendlyBandit = f.elements.friendly_bandit?.value === "true";
   const discardLimit = Number(f.elements.discard_limit?.value ?? 7);
+  const harbormaster = f.elements.harbormaster?.value === "true";
   const opts = { mode, opponents: Number(f.elements.opponents.value), level: f.elements.level.value, name: f.elements.name.value,
     seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value,
-    win_fame: winFame, friendly_bandit: friendlyBandit, discard_limit: discardLimit, review: coachEnabled() };
+    win_fame: winFame, friendly_bandit: friendlyBandit, discard_limit: discardLimit, harbormaster, review: coachEnabled() };
   // on other people's screens "You" would be somebody else: the default name becomes "Host"
   const typed = opts.name; // (what is remembered for next time is what you typed)
   if (mode === "online" && /^you$/i.test(typed.trim())) opts.name = "Host";
@@ -893,6 +1011,6 @@ export function newGameOptions() {
   const name = G.me?.user ? store("newgame", {})?.name : typed; // remember the name you typed, not your account's
   save("newgame", { mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
     styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit),
-    discard_limit: String(discardLimit), names: opts.names ?? [], seatKids });
+    discard_limit: String(discardLimit), harbormaster: String(harbormaster), names: opts.names ?? [], seatKids });
   return opts;
 }

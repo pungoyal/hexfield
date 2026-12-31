@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Strategy & Replayability (Daily Island, Opening Drill, Dice Luck Stats, Harbormaster & Match Share):**
+  * **Daily Island (`YYYYMMDD` global seed):** One-tap **🗓️ Daily Island** preset in **Set the Table** (works identically online and offline via WASM) with local streak tracking and completion status.
+  * **Opening Setup Drill ("Draft Trainer"):** One-click **Opening drill** button in **Set the Table** that grades your 2 opening village placements (`S`/`A`/`B`/`C`) against the engine's top choices, breaks down your starting resource pip spread, and lets you deal the next board in one click or play the game out.
+  * **Dice Luck vs. Expected Production (`GET /api/dice` & finish summary):** Shows actual cards received vs. exact mathematical expectation from board pips across rolls in both **Dice statistics (`Shift+S`)** and the finish screen.
+  * **Harbormaster variant (`--harbormaster` / `harbormaster`):** Off-by-default award (+2 fame for 3+ dock points: 1 per village, 2 per town on a dock) with AI awareness, anchor medallion badge, and backward-compatible saves.
+  * **One-click Shareable Match Card:** **Copy result** button on the finish screen formatting a crisp text/emoji match summary for chat.
 * **Kids & Family Magic:**
   * **Piece color & explorer emblem picker:** Choose your favorite seat color (auto-swapping cleanly without duplicate colors on the board) and an explorer emblem (`🦊`, `🦁`, `🐢`, `🦉`, `🐘`, `🐬`, `🚀`, `👑`) in **Set the Table**.
   * **Kid Trophy & Sticker Shelf (`static/js/trophies.js`):** 8 local collectible milestone stickers (*First Victory*, *3-Win Streak*, *Town Builder*, *Trailblazer*, *Island Guardian*, *Master Swapper*, *Star Collector*, *Grand Explorer*) with golden unlock celebrations on the finish screen and a dedicated **Sticker Shelf** in **Games → Your progress**.

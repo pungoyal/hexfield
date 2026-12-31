@@ -957,6 +957,13 @@ impl Evaluator {
             if s.discard_limit > 0 && hs > s.discard_limit as f64 {
                 hv -= p7 * (hs / 2.0).floor() * p.seven_risk;
             }
+            if s.harbormaster_on && s.harbormaster != Some(q) {
+                let dp = s.dock_points(q);
+                let cur = s.harbormaster.map_or(2, |h| s.dock_points(h));
+                if dp >= cur && dp >= 2 {
+                    hv += 0.45 * horizon;
+                }
+            }
 
             // --- ventures
             let mut dv = 0.0;
