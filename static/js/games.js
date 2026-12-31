@@ -138,12 +138,16 @@ async function onGamesClick(e) {
       b.disabled = true;
       b.textContent = "Syncing…";
       const key = syncedOfflineKey();
-      const local = await listOfflineRecords();
+      const [local, serverRes] = await Promise.all([listOfflineRecords(), api("games").catch(() => ({ games: [] }))]);
       const synced = new Set(store(key, []));
+      const onServer = new Set((serverRes?.games || []).map((g) => g.id));
       let ok = 0, failed = 0;
       try {
         for (const rec of local) {
-          if (synced.has(rec.id)) continue;
+          if (synced.has(rec.id) || onServer.has(rec.id)) {
+            if (onServer.has(rec.id)) synced.add(rec.id);
+            continue;
+          }
           if (typeof rec?.text !== "string" || !rec.text.trim().startsWith("{")) { failed++; continue; }
           try {
             const res = await fetch("/api/import", {

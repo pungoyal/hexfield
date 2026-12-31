@@ -280,12 +280,18 @@ impl LocalSession {
     }
 
     fn handle_import(&mut self, body: &JsonBody) -> Result<RpcOutcome, RouteError> {
-        let Some(raw) = body.get_str("raw_record") else {
+        let raw_owned;
+        let raw: &str = if let Some(s) = body.get_str("raw_record") {
+            raw_owned = s;
+            &raw_owned
+        } else if let Some(r) = body.get_raw("record") {
+            r.get()
+        } else {
             return Err(RouteError::bad(
                 "can't open that game: not a Hexfield game file",
             ));
         };
-        let mut rec = Record::loads(&raw)
+        let mut rec = Record::loads(raw)
             .map_err(|e| RouteError::bad(format!("can't open that game: {e}")))?;
         rec.replay(None)
             .map_err(|e| RouteError::bad(e.to_string()))?;
@@ -359,16 +365,7 @@ impl LocalSession {
             .ok_or_else(|| RouteError::bad("can't open that game: no such saved game"))?;
         let (orig, _) = Record::loads_with_live(text)
             .map_err(|e| RouteError::bad(format!("can't open that game: {e}")))?;
-        let mut rec = orig.branch(&gid, entry as usize);
-        if rec.meta.get("mode").and_then(Value::as_str) == Some("online") {
-            let mode = if rec.humans().len() > 1 {
-                "hotseat"
-            } else {
-                "solo"
-            };
-            rec.meta
-                .insert("mode".to_string(), Value::String(mode.to_string()));
-        }
+        let rec = orig.branch(&gid, entry as usize);
         let inner = WebGameInner::from_local_record(rec, Some(Map::new()), None, true)?;
         self.open_and_persist(inner)
     }
@@ -379,15 +376,15 @@ impl LocalSession {
         query: &HashMap<String, String>,
     ) -> Result<RpcOutcome, RouteError> {
         let gid = query.get("id").cloned().unwrap_or_default();
-        let live_entries_len = self.games.get_mut(&gid).map(|lg| {
+        let live_key = self.games.get_mut(&gid).map(|lg| {
             let payload = lg.inner.prepare_save_payload();
             self.saves.insert(gid.clone(), payload);
-            lg.inner.table.rec.entries.len()
+            lg.inner.table.cache_key()
         });
         let stale = self
             .replays
             .get(&gid)
-            .is_some_and(|r| live_entries_len.is_some_and(|n| r.table.rec.entries.len() != n));
+            .is_some_and(|r| live_key.is_some_and(|k| r.table.cache_key() != k));
         if stale || !self.replays.contains_key(&gid) {
             let text = self
                 .saves
@@ -533,6 +530,7 @@ impl LocalSession {
         if self.games.len() > MAX_LOCAL_LIVE
             && let Some(evict) = self.games.keys().find(|k| *k != &gid).cloned()
         {
+            self.flush_live(&evict);
             self.games.remove(&evict);
         }
     }
@@ -680,5 +678,43 @@ mod tests {
         let board = rpc(&mut sess2, json!({ "route": "board" }));
         assert_eq!(board["ok"], true);
         assert_eq!(board["data"]["gid"], gid);
+    }
+
+    #[test]
+    fn offline_step_persists_immediately_and_import_accepts_object() {
+        let mut sess = LocalSession::new();
+        let created = rpc(
+            &mut sess,
+            json!({
+                "route": "new",
+                "body": { "opponents": 2, "level": "easy", "seed": 19, "seat": 2 }
+            }),
+        );
+        assert_eq!(created["ok"], true);
+        let gid = created["data"]["gid"].as_str().unwrap().to_string();
+        let token = created["data"]["tokens"]["1"].as_str().unwrap().to_string();
+        let ver = created["data"]["version"].as_u64().unwrap();
+
+        // Bot takes seat 0 opening move immediately (< 3s after new): save must NOT be throttled.
+        let stepped = rpc(
+            &mut sess,
+            json!({ "route": "step", "query": { "g": gid }, "token": token, "body": { "v": ver } }),
+        );
+        assert_eq!(stepped["ok"], true);
+        assert!(
+            stepped.get("save").is_some(),
+            "offline bot step must persist immediately for reload resilience"
+        );
+
+        let exp = rpc(
+            &mut sess,
+            json!({ "route": "export", "query": { "id": gid } }),
+        );
+        let parsed: Value = serde_json::from_str(exp["data"]["text"].as_str().unwrap()).unwrap();
+        let imp = rpc(
+            &mut sess,
+            json!({ "route": "import", "body": { "record": parsed } }),
+        );
+        assert_eq!(imp["ok"], true);
     }
 }

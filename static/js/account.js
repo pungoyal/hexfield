@@ -42,7 +42,10 @@ export function syncAccountUI() {
   $("#new-account").title = me.user ? `Signed in as ${me.user.name}` : "Approve who may host";
   // what only a host (or offline player) can use (the server refuses the rest anyway)
   const canHost = offline.active || !!me.host;
-  for (const id of ["#btn-new", "#btn-games", "#over-replay"]) $(id).hidden = !canHost;
+  for (const id of ["#btn-new", "#btn-games", "#over-replay", "#over-new"]) {
+    const el = $(id);
+    if (el) el.hidden = !canHost;
+  }
 }
 
 // who this browser is: { accounts, admin, host, lan, user: { name, host } | null }.
@@ -105,7 +108,7 @@ async function checkAgain() {
 }
 
 async function signOut() {
-  flushPrefsSync({ keepalive: true });
+  await flushPrefsSync({ keepalive: true });
   resetLocalPrefs();
   try { await api("signout", {}); } catch { /* the cookie goes either way on reload */ }
   location.reload();
@@ -137,10 +140,33 @@ export function openAccount() {
       <p class="muted">Starting your own games needs the admin's approval. Ask them to let <b>${esc(me.user.name)}</b> host.</p>
       <div class="dlg-actions"><button class="btn ghost" id="acct-signout">Sign out</button><button class="btn primary obvious" id="acct-check" autofocus>Check again</button></div>${offlineBlock}`;
   } else {
-    $("#account-title").textContent = me.admin ? "Accounts" : `Signed in as ${me.user.name}`;
-    body.innerHTML = `${me.admin ? `<p class="muted">Anyone can make an account and join the games they're invited to. Tick the ones that may host games of their own.</p><div id="acct-users" class="table-x"><p class="muted">Loading…</p></div>`
-      : `<p>You can host games. They're saved to your account, and only you see them under Games.</p>`}
-      ${me.user ? `<div class="dlg-actions">${me.admin ? `<span class="muted acct-as">Signed in as ${esc(me.user.name)}</span>` : ""}<button class="btn ghost" id="acct-signout">Sign out</button></div>` : ""}`;
+    $("#account-title").textContent = me.admin ? "Accounts & Admin" : `Signed in as ${me.user.name}`;
+    const myAccountBlock = me.user
+      ? `<div class="acct-self">
+          <div>
+            <b>${esc(me.user.name)}</b>
+            <span class="muted">${me.admin ? " · Admin & Host" : " · Host"} · Games and preferences sync across your devices.</span>
+          </div>
+          <button class="btn ghost" id="acct-signout">Sign out</button>
+        </div>`
+      : `<div class="acct-self acct-self-prompt">
+          <div>
+            <b>Play as your own player account</b>
+            <p class="muted" style="margin:3px 0 0">Sign in or create a passkey so your games, progress, and preferences sync across all your devices while you also approve other players.</p>
+          </div>
+          <div class="dlg-actions" style="margin-top:10px"><button class="btn primary" id="acct-signin" type="button">Sign in with passkey</button></div>
+          <form id="acct-signup" class="acct-new"><h3>Create your admin player account</h3>
+            <label class="field">Your name<input name="name" maxlength="14" autocomplete="nickname" required></label>
+            <div class="dlg-actions"><button class="btn">Create &amp; auto-approve</button></div></form>
+        </div>`;
+    const adminBlock = me.admin
+      ? `<div class="acct-admin">
+          <h3>Manage users</h3>
+          <p class="muted">Anyone can sign up to join invited games. Approve players who may host their own tables, or reject/remove accounts.</p>
+          <div id="acct-users" class="table-x"><p class="muted">Loading…</p></div>
+        </div>`
+      : "";
+    body.innerHTML = myAccountBlock + adminBlock;
     if (me.admin) loadUsers();
   }
   modal(dlg);
@@ -149,11 +175,35 @@ export function openAccount() {
 async function loadUsers(data) {
   try {
     const { users } = data || await api("accounts");
-    $("#acct-users").innerHTML = users.length ? `<table class="info-table"><thead><tr><th>Name</th><th>Joined</th><th>Last sign-in</th><th>May host</th><th></th></tr></thead><tbody>${
-      users.map((u) => `<tr><td>${esc(u.name)}</td><td>${new Date(u.created * 1000).toLocaleDateString()}</td><td>${u.seen ? new Date(u.seen * 1000).toLocaleDateString() : "—"}</td>
-        <td><input type="checkbox" data-user="${esc(u.id)}" ${u.host ? "checked" : ""} aria-label="${esc(u.name)} may host"></td>
-        <td><button class="btn ghost" data-delete="${esc(u.id)}" data-name="${esc(u.name)}">Delete</button></td></tr>`).join("")}</tbody></table>`
+    const myName = (G.me?.user?.name || "").toLowerCase();
+    const pending = users.filter((u) => !u.host);
+    const approved = users.filter((u) => u.host);
+    const pendingHtml = pending.length
+      ? `<div class="acct-pending">
+          <div class="sec-kicker" style="margin-top:0">Pending approval (${pending.length})</div>
+          <div class="acct-req-list">${pending.map((u) => `<div class="acct-req">
+            <div><b>${esc(u.name)}</b> <span class="muted">joined ${new Date(u.created * 1000).toLocaleDateString()}</span></div>
+            <div class="acct-req-acts">
+              <button class="btn primary" type="button" data-approve="${esc(u.id)}">Approve</button>
+              <button class="btn ghost danger" type="button" data-delete="${esc(u.id)}" data-name="${esc(u.name)}" data-reject="1">Reject</button>
+            </div>
+          </div>`).join("")}</div>
+        </div>`
+      : "";
+    const tableHtml = users.length
+      ? `<table class="info-table"><thead><tr><th>Name</th><th>Joined</th><th>Last sign-in</th><th>May host</th><th></th></tr></thead><tbody>${
+        [...pending, ...approved].map((u) => {
+          const isMe = !!myName && u.name.toLowerCase() === myName;
+          return `<tr>
+            <td>${esc(u.name)}${isMe ? ` <span class="p-tag">you</span>` : ""}</td>
+            <td>${new Date(u.created * 1000).toLocaleDateString()}</td>
+            <td>${u.seen ? new Date(u.seen * 1000).toLocaleDateString() : "—"}</td>
+            <td><input type="checkbox" data-user="${esc(u.id)}" ${u.host ? "checked" : ""} aria-label="${esc(u.name)} may host"></td>
+            <td>${isMe ? `<span class="muted" style="font-size:12px">—</span>` : `<button class="btn ghost danger" type="button" data-delete="${esc(u.id)}" data-name="${esc(u.name)}">Delete</button>`}</td>
+          </tr>`;
+        }).join("")}</tbody></table>`
       : `<p class="muted">No accounts yet.</p>`;
+    $("#acct-users").innerHTML = pendingHtml + tableHtml;
   } catch (e) {
     $("#acct-users").innerHTML = `<p class="muted">Couldn't load the accounts: ${esc(e.message)}</p>`;
   }
@@ -168,8 +218,15 @@ export function wireAccount() {
     else if (e.target.id === "acct-signout") signOut();
     else if (e.target.id === "acct-check") checkAgain();
     else if (e.target.id === "acct-offline") onPlayOffline?.();
-    else if (e.target.dataset.delete && confirm(`Delete ${e.target.dataset.name}'s account and saved games?`)) {
-      api("accounts", { id: e.target.dataset.delete, delete: true }).then(loadUsers, (err) => toast("Couldn't delete", err.message, "var(--worst)"));
+    else if (e.target.dataset.approve) {
+      api("accounts", { id: e.target.dataset.approve, host: true })
+        .then((d) => { loadUsers(d); toast("Player approved to host", "", "var(--good)", 2200); },
+          (err) => toast("Couldn't approve", err.message, "var(--worst)"));
+    } else if (e.target.dataset.delete) {
+      const verb = e.target.dataset.reject ? "Reject and delete" : "Delete";
+      if (confirm(`${verb} ${e.target.dataset.name}'s account and saved games?`)) {
+        api("accounts", { id: e.target.dataset.delete, delete: true }).then(loadUsers, (err) => toast("Couldn't delete", err.message, "var(--worst)"));
+      }
     }
   });
   body.addEventListener("submit", (e) => {

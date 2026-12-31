@@ -1,13 +1,13 @@
 // Keyboard: one handler presses the visible control whose badge matches the key.
 
-import { act, render, toggleCoach, toggleFullscreen, toggleMinimal, undo } from "./app.js";
+import { act, cycleSpeed, render, toggleAutoroll, toggleCoach, toggleFullscreen, toggleMarks, toggleMinimal, toggleMuteOffers, undo } from "./app.js";
 import { moveBandit, banditHits, resetBoardCamera, targetsNow, zoomBoard } from "./board.js";
 import { clearPinnedReview, closeCoach, closeKidCoach, setStudy, showKidHint } from "./coach.js";
 import { openNewGame, openPrefs, showHelp, showStats } from "./dialogs.js";
 import { activeDialog, passivateTrade, toast } from "./effects.js";
 import { openGames, replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
-import { B, G, S, coachEnabled, els, kidCoachEnabled, myDecision, session } from "./state.js";
+import { B, G, S, coachEnabled, els, kidCoachEnabled, myDecision, prefs, session } from "./state.js";
 import { $, $$, svg } from "./util.js";
 
 // ---- keyboard: every control that has a key carries data-key="<label>" and shows it
@@ -172,33 +172,46 @@ export function press(el) {
   el.click();
 }
 
-// badges: every [data-key] gets a <kbd> showing its key (kept in sync as the UI re-renders)
-export function decorateKeys() {
-  for (const el of document.querySelectorAll("[data-key]")) {
-    let k = el.querySelector(":scope > .kb");
-    if (!k) { k = document.createElement("kbd"); k.className = "kb"; k.setAttribute("aria-hidden", "true"); el.append(k); }
-    if (k.textContent !== el.dataset.key) k.textContent = el.dataset.key;
-  }
+function decorateEl(el) {
+  let k = el.querySelector(":scope > .kb");
+  if (!k) { k = document.createElement("kbd"); k.className = "kb"; k.setAttribute("aria-hidden", "true"); el.append(k); }
+  if (k.textContent !== el.dataset.key) k.textContent = el.dataset.key;
 }
-new MutationObserver(decorateKeys).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-key"] });
+// badges: every [data-key] gets a <kbd> showing its key (kept in sync as the UI re-renders)
+export function decorateKeys(root = document) {
+  if (root instanceof Element && root.hasAttribute("data-key")) decorateEl(root);
+  for (const el of root.querySelectorAll("[data-key]")) decorateEl(el);
+}
+new MutationObserver((records) => {
+  for (const r of records) {
+    if (r.type === "attributes" && r.target instanceof Element && r.target.hasAttribute("data-key")) {
+      decorateEl(r.target);
+    } else if (r.type === "childList") {
+      for (const n of r.addedNodes) {
+        if (n instanceof Element) decorateKeys(n);
+      }
+    }
+  }
+}).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-key"] });
 
 // Global toggle/utility shortcuts that work from anywhere (including over dialogs and replays)
 // whenever the active dialog does not claim that key itself.
-const GLOBAL_TUCKED = new Set(["⇧R", "⇧B", "⇧F", "⇧O", "⇧C", "⇧M"]);
+const GLOBAL_TUCKED = new Set(["⇧R", "⇧B"]);
 const FORCED_DLGS = new Set(["dlg-discard", "dlg-botoffer", "dlg-pass", "dlg-join", "dlg-account", "dlg-takeback"]);
 const hasForcedDialog = () => $$("dialog[open]").some((d) => FORCED_DLGS.has(d.id));
 const closeSwitchable = (dlg, val) => { if (dlg?.open && !dlg.closest("#desk-slot")) dlg.close(val); };
 
 function runTucked(label) {
   if (label === "⇧R" && (!S || !coachEnabled())) return false;
+  if (label === "⇧B" && prefs.minimal) return false;
   const el = $$(".coach [data-key], .log-card [data-key]").find(
     (x) => x.dataset.key === label && !x.disabled && !x.hidden && !x.closest("#coach-out, dialog, [hidden]"),
   );
   if (!el) return false;
   const cb = el.querySelector("input[type=checkbox]");
   press(el);
-  if (cb && ["review-on", "reason-on", "autoroll", "mute-offers"].includes(cb.id)) {
-    const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning", autoroll: "Auto-roll", "mute-offers": "No bot offers" }[cb.id];
+  if (cb && ["review-on", "reason-on"].includes(cb.id)) {
+    const name = { "review-on": "Move reviews", "reason-on": "Bot reasoning" }[cb.id];
     toast(`${name}: ${cb.checked ? "on" : "off"}`, "", "var(--muted)", 1400);
   }
   return true;
@@ -209,7 +222,12 @@ function runGlobalShortcut(e, label, dlg) {
   if (label === "⇧Z" && innerWidth >= 900) { e.preventDefault(); toggleFullscreen(); return true; }
   if (label === "⇧X") { e.preventDefault(); toggleMinimal(); return true; }
   if (label === "⇧K") { e.preventDefault(); toggleCoach(); return true; }
-  // Tabletop settings work everywhere (main screen, replays, dialogs)
+  // Direct preference shortcuts (single source of truth, no hidden Log checkboxes needed)
+  if (label === "⇧F") { e.preventDefault(); cycleSpeed(); return true; }
+  if (label === "⇧O" && !prefs.minimal) { e.preventDefault(); toggleAutoroll(); return true; }
+  if (label === "⇧C") { e.preventDefault(); toggleMarks(); return true; }
+  if (label === "⇧M") { e.preventDefault(); toggleMuteOffers(); return true; }
+  // Coach toggles work everywhere
   if (GLOBAL_TUCKED.has(label) && runTucked(label)) { e.preventDefault(); return true; }
   // Board zoom works on desktop even over board-visible trade/offer drawers (never over dlg-new which uses 0 for bots)
   if (!keyBuf && innerWidth >= 900 && (!dlg || ["dlg-trade", "dlg-botoffer"].includes(dlg.id))) {
@@ -247,7 +265,12 @@ function runGlobalShortcut(e, label, dlg) {
   if (label === "⇧G" && !$("#btn-games")?.hidden) {
     e.preventDefault();
     if (dlg.id === "dlg-games") dlg.close();
-    else { closeSwitchable(dlg, dlg.id === "dlg-new" ? "saved" : undefined); openGames(); }
+    else {
+      closeSwitchable(dlg, dlg.id === "dlg-new" ? "saved" : undefined);
+      const newDlg = $("#dlg-new");
+      if (newDlg?.open) newDlg.close("saved");
+      openGames();
+    }
     return true;
   }
   if (label === "⇧N" && !$("#btn-new")?.hidden) {
@@ -321,7 +344,9 @@ export function onKey(e) {
   // halfway through a two-letter spot code, any other key just cancels the code
   if (keyBuf && label !== "Esc") { e.preventDefault(); keyBuf = ""; renderKeys(); return; }
   if (label === "Esc") {
-    if (keyBuf) { keyBuf = ""; renderKeys(); }
+    const emPop = $("#emote-pop");
+    if (emPop && !emPop.hidden) { emPop.hidden = true; $("#btn-emote")?.setAttribute("aria-expanded", "false"); }
+    else if (keyBuf) { keyBuf = ""; renderKeys(); }
     else if (G.mode) { G.mode = null; render(); }
     else if (!$("#kid-coach-card")?.hidden) { closeKidCoach(); }
     else if ($("#coach-out").children.length) closeCoach();

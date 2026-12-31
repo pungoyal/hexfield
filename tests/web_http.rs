@@ -4248,3 +4248,86 @@ async fn account_prefs_roundtrip_over_http() {
     .await;
     assert_eq!(c_big, 400);
 }
+
+#[tokio::test]
+async fn admin_plays_as_regular_account_and_spectator_summary_privacy() {
+    let srv = TestServer::start(ServerConfig {
+        accounts: true,
+        host_key: Some(HOST_KEY.to_string()),
+        ..ServerConfig::default()
+    })
+    .await;
+
+    // Admin authenticates with host key AND signs up for their own passkey account:
+    // auto-approved to host, games live in their passkey account across all devices!
+    let mut admin = TestBrowser::new(srv.port);
+    assert_eq!(
+        admin
+            .call("host", Some(json!({ "key": HOST_KEY })), &[])
+            .await
+            .status,
+        200
+    );
+    let mut admin_auth = TestAuthenticator::new("localhost");
+    assert_eq!(admin.sign_up("Puneet", &mut admin_auth).await.status, 200);
+    let me = admin.call("me", None, &[]).await.json();
+    assert_eq!(me["admin"], true);
+    assert_eq!(me["host"], true);
+    assert_eq!(me["user"]["name"], "Puneet");
+    assert_eq!(me["user"]["host"], true);
+
+    // GET /api/new returns 405 Method Not Allowed.
+    let get_new = admin.call("new", None, &[]).await;
+    assert_eq!(get_new.status, 405);
+
+    // Admin creates a game -> uses account name ("Puneet") and account bucket.
+    let created = admin
+        .call(
+            "new",
+            Some(json!({ "opponents": 2, "seed": 11, "name": "Ignored" })),
+            &[],
+        )
+        .await
+        .json();
+    let gid = created["gid"].as_str().unwrap().to_string();
+    assert_eq!(
+        created["players"][created["human"].as_u64().unwrap() as usize]["name"],
+        "Puneet"
+    );
+    srv.app.live_game(&gid).unwrap().lock().save(true);
+
+    // A second device signed in ONLY with the same passkey (no host cookie!) sees the exact same game!
+    let mut ipad = TestBrowser::new(srv.port);
+    assert_eq!(ipad.sign_in(&mut admin_auth).await.status, 200);
+    let ipad_games = ipad.call("games", None, &[]).await.json()["games"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(ipad_games.len(), 1);
+    assert_eq!(ipad_games[0]["id"], gid);
+
+    // Resume returns own=true.
+    let resumed = ipad
+        .call("resume", Some(json!({ "id": gid })), &[])
+        .await
+        .json();
+    assert_eq!(resumed["own"], true);
+
+    // Spectator view emits tracker=null and never leaks seat-0 reviews at game over.
+    let g = srv.app.live_game(&gid).unwrap();
+    {
+        let mut guard = g.lock();
+        guard.table.rec.reviews.push(json!({
+            "seat": 0, "at": 0, "delta": 1.2, "verdict": "blunder", "forced": false, "label": "settle 0", "best": "settle 1"
+        }));
+        guard.table.s.phase = hexfield::game::Phase::Over;
+        guard.table.s.winner = Some(0);
+    }
+    let spec = g.lock().table.spectator_view(0);
+    assert!(spec["tracker"].is_null(), "spectator tracker must be null");
+    assert!(
+        spec["summary"]["accuracy"].is_null(),
+        "spectator summary must not leak seat-0 review accuracy"
+    );
+    assert_eq!(spec["summary"]["worst"], json!([]));
+}

@@ -542,6 +542,8 @@ pub struct UndoPoint {
 
 // ------------------------------------------------------------------ Shared Table core
 
+type GameStory = (Vec<Vec<i32>>, Vec<Value>, Vec<Value>, Vec<u32>);
+
 pub struct TableCore {
     pub live: bool,
     pub rec: Record,
@@ -563,6 +565,7 @@ pub struct TableCore {
     pub takeback: Option<TakebackState>,
     pub takeback_result: Option<TakebackResult>,
     pub epoch: usize,
+    story_cache: Mutex<Option<(usize, GameStory)>>,
 }
 
 impl TableCore {
@@ -601,7 +604,12 @@ impl TableCore {
             takeback: None,
             takeback_result: None,
             epoch: 0,
+            story_cache: Mutex::new(None),
         })
+    }
+
+    pub fn cache_key(&self) -> (usize, usize, usize) {
+        (self.rec.entries.len(), self.rec.reviews.len(), self.epoch)
     }
 
     pub fn level(&self) -> &str {
@@ -781,8 +789,9 @@ impl TableCore {
         })
     }
 
-    pub fn summary(&self, h: usize) -> Value {
+    pub fn summary(&self, seat: Option<usize>) -> Value {
         let s = &self.s;
+        let (fame_history, awards, dice_luck, trades) = self.game_story();
         let mut order: Vec<usize> = (0..s.n).collect();
         order.sort_by_key(|&q| -s.fame(q));
         let rows: Vec<Value> = order
@@ -797,19 +806,23 @@ impl TableCore {
                     "patrol": s.patrol == Some(p),
                     "harbormaster": s.harbormaster == Some(p),
                     "landmarks": s.landmarks(p),
+                    "trades": trades.get(p).copied().unwrap_or(0),
                 })
             })
             .collect();
 
-        let revs: Vec<&Value> = self
-            .rec
-            .reviews
-            .iter()
-            .filter(|r| {
-                r.get("seat").and_then(Value::as_u64) == Some(h as u64)
-                    && !r.get("forced").and_then(Value::as_bool).unwrap_or(false)
-            })
-            .collect();
+        let revs: Vec<&Value> = match seat {
+            Some(h) => self
+                .rec
+                .reviews
+                .iter()
+                .filter(|r| {
+                    r.get("seat").and_then(Value::as_u64) == Some(h as u64)
+                        && !r.get("forced").and_then(Value::as_bool).unwrap_or(false)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let mut counts = Map::new();
         for &(_, v) in &VERDICTS {
             counts.insert(v.name.to_string(), json!(0));
@@ -841,8 +854,6 @@ impl TableCore {
             .cloned()
             .collect();
 
-        let (fame_history, awards, dice_luck) = self.game_story();
-
         json!({
             "rows": rows,
             "counts": counts,
@@ -859,15 +870,22 @@ impl TableCore {
 
     /// Compute actual vs. mathematically expected cards produced per player across all rolls so far.
     pub fn dice_luck(&self) -> Vec<Value> {
-        let (_, _, luck) = self.game_story();
+        let (_, _, luck, _) = self.game_story();
         luck
     }
 
     /// Compute per-round fame snapshots, lighthearted table awards, and actual-vs-expected dice luck.
-    fn game_story(&self) -> (Vec<Vec<i32>>, Vec<Value>, Vec<Value>) {
+    /// Cached per `(entries.len(), epoch)` and reuses the existing `Board` without re-running MT19937.
+    fn game_story(&self) -> GameStory {
+        let cache_key = self.rec.entries.len().wrapping_mul(31) ^ self.epoch;
+        if let Some((k, ref cached)) = *self.story_cache.lock().unwrap_or_else(|e| e.into_inner())
+            && k == cache_key
+        {
+            return cached.clone();
+        }
         let n = self.s.n;
-        let Ok(mut sim) = self.rec.new_state() else {
-            return (Vec::new(), Vec::new(), Vec::new());
+        let Ok(mut sim) = self.rec.new_state_with_board(Arc::clone(&self.s.board)) else {
+            return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         };
         let mut history: Vec<Vec<i32>> = Vec::new();
         let mut setup_done = false;
@@ -930,7 +948,7 @@ impl TableCore {
                 && matches!(
                     entry,
                     Entry::Action {
-                        action: Action::Roll,
+                        action: Action::Roll | Action::RollForced(_),
                         ..
                     }
                 )
@@ -947,7 +965,7 @@ impl TableCore {
                 setup_done = true;
                 history.push((0..n).map(|p| sim.fame(p)).collect());
             } else if setup_done {
-                let round = sim.turn / n.max(1);
+                let round = sim.round();
                 if round > last_round {
                     last_round = round;
                     history.push((0..n).map(|p| sim.fame(p)).collect());
@@ -998,16 +1016,29 @@ impl TableCore {
             })
             .collect();
 
-        (history, awards, luck)
+        let result = (history, awards, luck, trades);
+        *self.story_cache.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((cache_key, result.clone()));
+        result
     }
 
     pub fn view(&self, seat: Option<usize>, since: usize, reveal: bool, reviewing: usize) -> Value {
+        self.view_for(Some(seat.unwrap_or(self.human)), since, reveal, reviewing)
+    }
+
+    /// Read-only spectator view: exposes only public board state and public events
+    /// (never private hands, hidden landmarks, or player coach reviews).
+    pub fn spectator_view(&self, since: usize) -> Value {
+        self.view_for(None, since, false, 0)
+    }
+
+    fn view_for(&self, seat: Option<usize>, since: usize, reveal: bool, reviewing: usize) -> Value {
         let s = &self.s;
-        let h = seat.unwrap_or(self.human);
+        let reveal_end = s.phase == Phase::Over;
 
         let mut players = Vec::with_capacity(s.n);
         for p in 0..s.n {
-            let shown = p == h || s.phase == Phase::Over || reveal;
+            let shown = seat == Some(p) || reveal_end || reveal;
             let info = &self.rec.seats[p];
             let mut pl = json!({
                 "name": s.names[p],
@@ -1027,7 +1058,10 @@ impl TableCore {
                 "style": info.style,
                 "open": self.open.contains(&p),
             });
-            if reveal && let Some(obj) = pl.as_object_mut() {
+            if reveal
+                && seat.is_some()
+                && let Some(obj) = pl.as_object_mut()
+            {
                 obj.insert("hand".to_string(), json!(s.hands[p]));
                 let vc: [i32; 5] = std::array::from_fn(|k| s.ventures[p][k] + s.new_ventures[p][k]);
                 obj.insert("venture_cards".to_string(), json!(vc));
@@ -1038,27 +1072,36 @@ impl TableCore {
         let events_slice = s.events.as_deref().unwrap_or(&[]);
         let mut evs = Vec::new();
         for (i, ev) in events_slice.iter().enumerate().skip(since) {
-            if ev.kind == "private" && ev.player != Some(EventPlayer::Single(h)) && !reveal {
-                continue;
-            }
-            if ev.kind == "private_steal"
-                && !reveal
-                && !matches!(ev.player, Some(EventPlayer::Pair(t, v)) if t == h || v == h)
-            {
+            if let Some(h) = seat {
+                if ev.kind == "private" && ev.player != Some(EventPlayer::Single(h)) && !reveal {
+                    continue;
+                }
+                if ev.kind == "private_steal"
+                    && !reveal
+                    && !matches!(ev.player, Some(EventPlayer::Pair(t, v)) if t == h || v == h)
+                {
+                    continue;
+                }
+            } else if ev.kind == "private" || ev.kind == "private_steal" {
                 continue;
             }
             let p_val = match ev.player {
                 Some(EventPlayer::Single(q)) => json!(q),
                 _ => Value::Null,
             };
+            let msg = match seat {
+                Some(h) => self.you(&ev.msg, Some(h)),
+                None => ev.msg.clone(),
+            };
             let mut item = json!({
                 "i": i,
                 "turn": ev.turn,
                 "p": p_val,
                 "kind": ev.kind,
-                "msg": self.you(&ev.msg, Some(h)),
+                "msg": msg,
             });
-            if ev.kind == "private_steal"
+            if seat.is_some()
+                && ev.kind == "private_steal"
                 && let Some(EventPlayer::Pair(thief, victim)) = ev.player
                 && let Some(obj) = item.as_object_mut()
             {
@@ -1068,19 +1111,25 @@ impl TableCore {
             if let Some(why) = self.reasons.get(&i)
                 && let Some(obj) = item.as_object_mut()
             {
-                obj.insert("why".to_string(), Value::String(self.you(why, Some(h))));
+                let text = match seat {
+                    Some(h) => self.you(why, Some(h)),
+                    None => why.clone(),
+                };
+                obj.insert("why".to_string(), Value::String(text));
             }
             evs.push(item);
         }
 
-        let po = self.pending_for(h);
-        let mut revs: Vec<Value> = self
-            .rec
-            .reviews
-            .iter()
-            .filter(|r| r.get("seat").and_then(Value::as_u64) == Some(h as u64))
-            .cloned()
-            .collect();
+        let mut revs: Vec<Value> = match seat {
+            Some(h) => self
+                .rec
+                .reviews
+                .iter()
+                .filter(|r| r.get("seat").and_then(Value::as_u64) == Some(h as u64))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
         revs.sort_by_key(|r| r.get("token").and_then(Value::as_u64).unwrap_or(0));
 
         let discards_pending: BTreeMap<String, i32> = s
@@ -1089,180 +1138,17 @@ impl TableCore {
             .map(|(&q, &k)| (q.to_string(), k))
             .collect();
 
-        let takeback_result = self.takeback_result.as_ref().map(|tr| {
-            json!({
-                "n": tr.n,
-                "ok": tr.ok,
-                "from": tr.from,
-                "by": tr.by,
-                "label": self.you(&tr.label, Some(h)),
+        let takeback_result = seat.and_then(|h| {
+            self.takeback_result.as_ref().map(|tr| {
+                json!({
+                    "n": tr.n,
+                    "ok": tr.ok,
+                    "from": tr.from,
+                    "by": tr.by,
+                    "label": self.you(&tr.label, Some(h)),
+                })
             })
         });
-
-        let mut out = Map::with_capacity(48);
-        out.insert("gid".to_string(), json!(self.gid));
-        out.insert(
-            "seed".to_string(),
-            json!(if s.phase == Phase::Over {
-                Some(self.seed.to_decimal_string())
-            } else {
-                None
-            }),
-        );
-        out.insert("level".to_string(), json!(self.level()));
-        out.insert("human".to_string(), json!(h));
-        out.insert("n".to_string(), json!(s.n));
-        out.insert("mode".to_string(), json!(self.mode));
-        out.insert("options".to_string(), json!(self.rec.options));
-        out.insert("win_fame".to_string(), json!(s.win_fame));
-        out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
-        out.insert("discard_limit".to_string(), json!(s.discard_limit));
-        out.insert("harbormaster_on".to_string(), json!(s.harbormaster_on));
-        out.insert("large".to_string(), json!(s.board.large));
-        out.insert("special_build".to_string(), json!(s.special_build));
-        out.insert("version".to_string(), json!(self.version));
-        out.insert("phase".to_string(), json!(s.phase));
-        out.insert(
-            "actor".to_string(),
-            json!(if s.phase != Phase::Over {
-                s.actor()
-            } else {
-                s.current
-            }),
-        );
-        out.insert("current".to_string(), json!(s.current));
-        out.insert("turn".to_string(), json!(s.turn));
-        out.insert("round".to_string(), json!(self.round()));
-        out.insert("last_roll".to_string(), json!(s.last_roll));
-        out.insert("bandit".to_string(), json!(s.bandit));
-        let v_owner: Vec<i64> = s
-            .v_owner
-            .iter()
-            .map(|o| o.map_or(-1, |p| p as i64))
-            .collect();
-        let e_owner: Vec<i64> = s
-            .e_owner
-            .iter()
-            .map(|o| o.map_or(-1, |p| p as i64))
-            .collect();
-        out.insert("v_owner".to_string(), json!(v_owner));
-        out.insert("v_level".to_string(), json!(s.v_level));
-        out.insert("e_owner".to_string(), json!(e_owner));
-        out.insert("players".to_string(), Value::Array(players));
-        out.insert(
-            "longest".to_string(),
-            json!(s.longest.map_or(-1, |p| p as i64)),
-        );
-        out.insert(
-            "patrol".to_string(),
-            json!(s.patrol.map_or(-1, |p| p as i64)),
-        );
-        out.insert(
-            "harbormaster".to_string(),
-            json!(s.harbormaster.map_or(-1, |p| p as i64)),
-        );
-        out.insert("hand".to_string(), json!(s.hands[h]));
-        out.insert("ventures".to_string(), json!(&s.ventures[h][..5]));
-        out.insert("new_ventures".to_string(), json!(&s.new_ventures[h][..5]));
-        out.insert("bank".to_string(), json!(s.bank));
-        out.insert("deck".to_string(), json!(s.deck_size()));
-        out.insert("venture_played".to_string(), json!(s.venture_played));
-        out.insert("free_trails".to_string(), json!(s.free_trails));
-        out.insert(
-            "discard_owed".to_string(),
-            json!(s.discards.get(&h).copied().unwrap_or(0)),
-        );
-        out.insert("discards_pending".to_string(), json!(discards_pending));
-        out.insert("ratios".to_string(), json!(s.ratios(h)));
-        out.insert("roll_hist".to_string(), json!(s.roll_hist));
-        out.insert("setup_idx".to_string(), json!(s.setup_idx));
-        out.insert("tracker".to_string(), json!(self.tracker(h)));
-        out.insert("legal".to_string(), self.legal_for(h));
-        out.insert("events".to_string(), Value::Array(evs));
-        out.insert("ev_total".to_string(), json!(events_slice.len()));
-        out.insert("reviews".to_string(), Value::Array(revs));
-        out.insert(
-            "review_on".to_string(),
-            json!(self.review_on.get(&h).copied().unwrap_or(false)),
-        );
-        out.insert("mute_offers".to_string(), json!(self.muted.contains(&h)));
-        out.insert("pending_offer".to_string(), json!(po));
-        out.insert("my_offer".to_string(), json!(self.my_offer_for(h)));
-        out.insert("waiting_on".to_string(), json!(self.waiting_on()));
-        out.insert("lobby".to_string(), json!(!self.open.is_empty()));
-        out.insert("can_undo".to_string(), json!(self.can_undo(h)));
-        out.insert(
-            "winner".to_string(),
-            json!(s.winner.map_or(-1, |p| p as i64)),
-        );
-        out.insert("epoch".to_string(), json!(self.epoch));
-        out.insert("takeback".to_string(), json!(self.takeback_for(h)));
-        out.insert("takeback_result".to_string(), json!(takeback_result));
-        out.insert("reviewing".to_string(), json!(reviewing));
-        if s.phase == Phase::Over {
-            out.insert("summary".to_string(), self.summary(h));
-        }
-        Value::Object(out)
-    }
-
-    /// Read-only spectator view: exposes only public board state and public events (never private hands or hidden landmarks until game over).
-    pub fn spectator_view(&self, since: usize) -> Value {
-        let s = &self.s;
-        let reveal_end = s.phase == Phase::Over;
-
-        let mut players = Vec::with_capacity(s.n);
-        for p in 0..s.n {
-            let info = &self.rec.seats[p];
-            players.push(json!({
-                "name": s.names[p],
-                "fame": if reveal_end { s.fame(p) } else { s.public_fame(p) },
-                "hidden_fame": if reveal_end { s.landmarks(p) } else { 0 },
-                "cards": s.hand_size(p),
-                "ventures": s.venture_count(p),
-                "rangers": s.rangers[p],
-                "trail": s.trail_len[p],
-                "left": {
-                    "trail": MAX_TRAILS - s.trails[p].len(),
-                    "village": MAX_VILLAGES - s.villages[p].len(),
-                    "town": MAX_TOWNS - s.towns[p].len(),
-                },
-                "bot": !info.is_human(),
-                "level": info.level,
-                "style": info.style,
-                "open": self.open.contains(&p),
-            }));
-        }
-
-        let events_slice = s.events.as_deref().unwrap_or(&[]);
-        let mut evs = Vec::new();
-        for (i, ev) in events_slice.iter().enumerate().skip(since) {
-            if ev.kind == "private" || ev.kind == "private_steal" {
-                continue;
-            }
-            let p_val = match ev.player {
-                Some(EventPlayer::Single(q)) => json!(q),
-                _ => Value::Null,
-            };
-            let mut item = json!({
-                "i": i,
-                "turn": ev.turn,
-                "p": p_val,
-                "kind": ev.kind,
-                "msg": ev.msg,
-            });
-            if let Some(why) = self.reasons.get(&i)
-                && let Some(obj) = item.as_object_mut()
-            {
-                obj.insert("why".to_string(), Value::String(why.clone()));
-            }
-            evs.push(item);
-        }
-
-        let discards_pending: BTreeMap<String, i32> = s
-            .discards
-            .iter()
-            .map(|(&q, &k)| (q.to_string(), k))
-            .collect();
 
         let mut out = Map::with_capacity(48);
         out.insert("gid".to_string(), json!(self.gid));
@@ -1275,8 +1161,10 @@ impl TableCore {
             }),
         );
         out.insert("level".to_string(), json!(self.level()));
-        out.insert("human".to_string(), json!(-1));
-        out.insert("spectator".to_string(), json!(true));
+        out.insert("human".to_string(), json!(seat.map_or(-1, |h| h as i64)));
+        if seat.is_none() {
+            out.insert("spectator".to_string(), json!(true));
+        }
         out.insert("n".to_string(), json!(s.n));
         out.insert("mode".to_string(), json!(self.mode));
         out.insert("options".to_string(), json!(self.rec.options));
@@ -1323,40 +1211,79 @@ impl TableCore {
             "harbormaster".to_string(),
             json!(s.harbormaster.map_or(-1, |p| p as i64)),
         );
-        out.insert("hand".to_string(), json!([0, 0, 0, 0, 0]));
-        out.insert("ventures".to_string(), json!([0, 0, 0, 0, 0]));
-        out.insert("new_ventures".to_string(), json!([0, 0, 0, 0, 0]));
+        out.insert(
+            "hand".to_string(),
+            json!(seat.map_or([0; 5], |h| s.hands[h])),
+        );
+        out.insert(
+            "ventures".to_string(),
+            json!(seat.map_or(&[0i32; 5][..], |h| &s.ventures[h][..5])),
+        );
+        out.insert(
+            "new_ventures".to_string(),
+            json!(seat.map_or(&[0i32; 5][..], |h| &s.new_ventures[h][..5])),
+        );
         out.insert("bank".to_string(), json!(s.bank));
         out.insert("deck".to_string(), json!(s.deck_size()));
         out.insert("venture_played".to_string(), json!(s.venture_played));
         out.insert("free_trails".to_string(), json!(s.free_trails));
-        out.insert("discard_owed".to_string(), json!(0));
+        out.insert(
+            "discard_owed".to_string(),
+            json!(seat.map_or(0, |h| s.discards.get(&h).copied().unwrap_or(0))),
+        );
         out.insert("discards_pending".to_string(), json!(discards_pending));
-        out.insert("ratios".to_string(), json!([4, 4, 4, 4, 4]));
+        out.insert(
+            "ratios".to_string(),
+            json!(seat.map_or([4; 5], |h| s.ratios(h))),
+        );
         out.insert("roll_hist".to_string(), json!(s.roll_hist));
         out.insert("setup_idx".to_string(), json!(s.setup_idx));
-        out.insert("tracker".to_string(), json!({}));
-        out.insert("legal".to_string(), json!({}));
+        out.insert(
+            "tracker".to_string(),
+            json!(seat.and_then(|h| self.tracker(h))),
+        );
+        out.insert(
+            "legal".to_string(),
+            seat.map_or_else(|| json!({}), |h| self.legal_for(h)),
+        );
         out.insert("events".to_string(), Value::Array(evs));
         out.insert("ev_total".to_string(), json!(events_slice.len()));
-        out.insert("reviews".to_string(), json!([]));
-        out.insert("review_on".to_string(), json!(false));
-        out.insert("mute_offers".to_string(), json!(false));
-        out.insert("pending_offer".to_string(), Value::Null);
-        out.insert("my_offer".to_string(), Value::Null);
+        out.insert("reviews".to_string(), Value::Array(revs));
+        out.insert(
+            "review_on".to_string(),
+            json!(seat.is_some_and(|h| self.review_on.get(&h).copied().unwrap_or(false))),
+        );
+        out.insert(
+            "mute_offers".to_string(),
+            json!(seat.is_some_and(|h| self.muted.contains(&h))),
+        );
+        out.insert(
+            "pending_offer".to_string(),
+            json!(seat.and_then(|h| self.pending_for(h))),
+        );
+        out.insert(
+            "my_offer".to_string(),
+            json!(seat.and_then(|h| self.my_offer_for(h))),
+        );
         out.insert("waiting_on".to_string(), json!(self.waiting_on()));
         out.insert("lobby".to_string(), json!(!self.open.is_empty()));
-        out.insert("can_undo".to_string(), json!(false));
+        out.insert(
+            "can_undo".to_string(),
+            json!(seat.is_some_and(|h| self.can_undo(h))),
+        );
         out.insert(
             "winner".to_string(),
             json!(s.winner.map_or(-1, |p| p as i64)),
         );
         out.insert("epoch".to_string(), json!(self.epoch));
-        out.insert("takeback".to_string(), Value::Null);
-        out.insert("takeback_result".to_string(), Value::Null);
-        out.insert("reviewing".to_string(), json!(0));
+        out.insert(
+            "takeback".to_string(),
+            json!(seat.and_then(|h| self.takeback_for(h))),
+        );
+        out.insert("takeback_result".to_string(), json!(takeback_result));
+        out.insert("reviewing".to_string(), json!(reviewing));
         if reveal_end {
-            out.insert("summary".to_string(), self.summary(0));
+            out.insert("summary".to_string(), self.summary(seat));
         }
         Value::Object(out)
     }
@@ -1855,30 +1782,35 @@ impl NewGameOptions {
         let layout = body
             .get_str("layout")
             .unwrap_or_else(|| "random".to_string());
-        let win_fame = body
+        let win_fame_raw = body
             .get_num("win_fame", Some(WIN_FAME as i64))?
-            .unwrap_or(WIN_FAME as i64) as i32;
-        if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&win_fame) {
-            return Err(IllegalAction::new(format!(
-                "victory target must be {MIN_WIN_FAME} to {MAX_WIN_FAME} fame"
-            )));
-        }
+            .unwrap_or(WIN_FAME as i64);
+        let win_fame = i32::try_from(win_fame_raw)
+            .ok()
+            .filter(|v| (MIN_WIN_FAME..=MAX_WIN_FAME).contains(v))
+            .ok_or_else(|| {
+                IllegalAction::new(format!(
+                    "victory target must be {MIN_WIN_FAME} to {MAX_WIN_FAME} fame"
+                ))
+            })?;
         let friendly_bandit = body.get_truthy("friendly_bandit");
-        let discard_limit = body
+        let discard_limit_raw = body
             .get_num("discard_limit", Some(DEFAULT_DISCARD_LIMIT as i64))?
-            .unwrap_or(DEFAULT_DISCARD_LIMIT as i64) as i32;
-        if discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&discard_limit) {
-            return Err(IllegalAction::new(format!(
-                "discard limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
-            )));
-        }
+            .unwrap_or(DEFAULT_DISCARD_LIMIT as i64);
+        let discard_limit = i32::try_from(discard_limit_raw)
+            .ok()
+            .filter(|&v| v == 0 || (5..=MAX_DISCARD_LIMIT).contains(&v))
+            .ok_or_else(|| {
+                IllegalAction::new(format!(
+                    "discard limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
+                ))
+            })?;
         let harbormaster = body.get_truthy("harbormaster");
-        let turn_seconds = body.get_num("turn_seconds", Some(0))?.unwrap_or(0) as u64;
-        if !matches!(turn_seconds, 0 | 60 | 90 | 120) {
-            return Err(IllegalAction::new(
-                "turn timer must be 0, 60, 90, or 120 seconds",
-            ));
-        }
+        let turn_seconds_raw = body.get_num("turn_seconds", Some(0))?.unwrap_or(0);
+        let turn_seconds = u64::try_from(turn_seconds_raw)
+            .ok()
+            .filter(|v| matches!(v, 0 | 60 | 90 | 120))
+            .ok_or_else(|| IllegalAction::new("turn timer must be 0, 60, 90, or 120 seconds"))?;
 
         Ok(Self {
             opponents: opp as usize,
@@ -2062,6 +1994,9 @@ pub struct WebGameInner {
     last_emote: HashMap<usize, MonotonicMark>,
     turn_clock_key: (bool, usize, usize, usize),
     turn_started: MonotonicMark,
+    min_undo_at: usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    rematch_starting: bool,
     pub rematch_gid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     version_tx: Option<watch::Sender<u64>>,
@@ -2153,6 +2088,9 @@ impl WebGameInner {
             last_emote: HashMap::new(),
             turn_clock_key: (false, 0, 0, 0),
             turn_started: monotonic_now(),
+            min_undo_at: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            rematch_starting: false,
             rematch_gid: None,
             #[cfg(not(target_arch = "wasm32"))]
             version_tx,
@@ -2503,6 +2441,9 @@ impl WebGameInner {
             json!(self.table.muted.iter().copied().collect::<Vec<_>>()),
         );
         live.insert("epoch".to_string(), json!(self.table.epoch));
+        if self.min_undo_at > 0 {
+            live.insert("min_undo_at".to_string(), json!(self.min_undo_at));
+        }
         let tb_val = match self.table.takeback {
             Some(ref tb) => {
                 let mut ans = Map::new();
@@ -2524,12 +2465,17 @@ impl WebGameInner {
     }
 
     pub fn save(&mut self, force: bool) {
-        let now = now_unix_f64();
-        if !self.persist || (!force && now - self.saved_at < 3.0) {
+        if !self.persist {
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = force;
         #[cfg(not(target_arch = "wasm32"))]
         if !self.home_dir.as_os_str().is_empty() {
+            let now = now_unix_f64();
+            if !force && now - self.saved_at < 3.0 {
+                return;
+            }
             let live = self.update_save_meta_and_live();
             if store::save_in(
                 &self.home_dir,
@@ -2545,6 +2491,7 @@ impl WebGameInner {
             }
             return;
         }
+        // In-memory / WASM mode has no shutdown flush: persist every state change immediately.
         self.local_save_pending = true;
     }
 
@@ -2672,6 +2619,7 @@ impl WebGameInner {
             self.table.takeback = None;
         }
         self.table.history.clear();
+        self.min_undo_at = self.table.rec.entries.len();
         self.note(
             "info",
             Some(seat),
@@ -3306,6 +3254,7 @@ impl WebGameInner {
         });
         self.arm_offer();
         self.bump();
+        self.save(false);
         Ok(self.table.my_offer_for(h).unwrap_or(Value::Null))
     }
 
@@ -3323,7 +3272,7 @@ impl WebGameInner {
         if ok {
             return None;
         }
-        if gain > 0.05 && s.public_fame(h) >= 8 {
+        if gain > 0.05 && s.public_fame(h) >= s.win_fame - 2 {
             return Some("won't trade with the leader");
         }
         if gain < -0.05 {
@@ -3547,16 +3496,20 @@ impl WebGame {
 
     /// Deal a fresh board for the exact same table (keeping seated human names and bearer keys).
     pub fn rematch(&self) -> Result<Arc<Self>, IllegalAction> {
-        let (rec, saved, review, persist, owner, home_dir) = {
-            let guard = self.lock();
+        let (rec, saved, review_map, review_default, persist, owner, home_dir) = {
+            let mut guard = self.lock();
             if guard.table.s.phase != Phase::Over {
                 return Err(IllegalAction::new("finish the game before a rematch"));
+            }
+            if guard.rematch_starting {
+                return Err(IllegalAction::new("rematch already starting"));
             }
             if let Some(ref existing) = guard.rematch_gid {
                 return Err(IllegalAction::new(format!(
                     "rematch already started ({existing})"
                 )));
             }
+            guard.rematch_starting = true;
             let mut seats = guard.table.rec.seats.clone();
             rotate_bot_names(&mut seats);
             let mut meta = Map::new();
@@ -3573,29 +3526,73 @@ impl WebGame {
             }
             saved.insert("tokens".to_string(), Value::Object(tok_map));
             saved.insert("open".to_string(), json!([]));
-            let review = guard
-                .table
-                .review_on
-                .get(&guard.table.human)
-                .copied()
-                .unwrap_or(true);
+            saved.insert(
+                "muted".to_string(),
+                json!(guard.table.muted.iter().copied().collect::<Vec<_>>()),
+            );
+            let review_map = guard.table.review_on.clone();
+            let review_default = review_map.get(&guard.table.human).copied().unwrap_or(true);
             (
                 rec,
                 saved,
-                review,
+                review_map,
+                review_default,
                 guard.persist,
                 guard.owner.clone(),
                 guard.home_dir.clone(),
             )
         };
-        let next = Self::from_parts(rec, Some(saved), None, review, persist, owner, home_dir)?;
-        next.lock().save(true);
+        let next = match Self::from_parts(
+            rec,
+            Some(saved),
+            None,
+            review_default,
+            persist,
+            owner,
+            home_dir,
+        ) {
+            Ok(g) => g,
+            Err(err) => {
+                self.lock().rematch_starting = false;
+                return Err(err);
+            }
+        };
+        {
+            let mut ng = next.lock();
+            for (seat, on) in review_map {
+                if ng.table.humans.contains(&seat) {
+                    ng.table.review_on.insert(seat, on);
+                }
+            }
+            ng.save(true);
+        }
         {
             let mut guard = self.lock();
+            guard.rematch_starting = false;
             guard.rematch_gid = Some(next.gid.clone());
             guard.bump();
         }
         Ok(next)
+    }
+
+    pub fn branch_record(
+        rec: &Record,
+        from_gid: &str,
+        upto: usize,
+        persist: bool,
+        owner: &str,
+        home_dir: &Path,
+    ) -> Result<Arc<Self>, String> {
+        Self::from_parts(
+            rec.branch(from_gid, upto),
+            Some(Map::new()),
+            None,
+            true,
+            persist,
+            owner.to_string(),
+            home_dir.to_path_buf(),
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub fn resume_in(
@@ -3766,11 +3763,19 @@ fn restore_inner(
     inner: &mut WebGameInner,
     saved: &Map<String, Value>,
 ) -> Result<(), IllegalAction> {
+    let min_undo_at = saved
+        .get("min_undo_at")
+        .and_then(Value::as_u64)
+        .map_or(0, |n| n as usize);
+    inner.min_undo_at = min_undo_at;
     let entries = inner.table.rec.entries.clone();
     for (i, entry) in entries.iter().enumerate() {
         if let Entry::Mark { seat, label, extra } = entry {
             if *seat >= inner.table.s.n {
                 return Err(IllegalAction::new("mark seat out of range"));
+            }
+            if i < min_undo_at {
+                continue;
             }
             let offer = extra.as_ref().and_then(TradeOfferState::from_json);
             inner.serial += 1;

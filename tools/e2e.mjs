@@ -73,6 +73,13 @@ try {
   step = "hint";
   await page.key("h");
   await page.waitFor(`document.querySelectorAll("#coach-out .opt").length > 0`, 15000, "hint options");
+  // Deep Study rail stops cleanly above bottom tray with zero overlap
+  const studyBox = await page.eval(`(() => {
+    const r = document.querySelector(".right").getBoundingClientRect();
+    const t = document.querySelector(".tray").getBoundingClientRect();
+    return { rBottom: Math.round(r.bottom), tTop: Math.round(t.top) };
+  })()`);
+  check(studyBox.rBottom <= studyBox.tTop + 2, `Deep Study rail overlapped bottom tray: ${JSON.stringify(studyBox)}`);
   await page.key("Escape");
 
   step = "fullscreen and camera";
@@ -260,26 +267,41 @@ try {
   await page.eval(`document.querySelector('#pref-colors [data-color="2"]').click()`);
   await page.eval(`document.querySelector('#pref-emblems [data-emblem="🦊"]').click()`);
   check(await page.eval(`document.querySelector("#pv-glyph").textContent === "🦊"`), "preferences preview updated emblem");
-  // Test Kid Profile + Fun Kid Coach + Voice style picker
-  await page.eval(`document.querySelector('#pref-profile-cards [data-pref-profile="kid"]').click()`);
-  check(await page.eval(`document.body.classList.contains("kid-profile") && document.body.classList.contains("minimal")`), "kid profile activated kid-only mode");
+  // Voice Studio stays collapsed while voice is off so Preferences fits cleanly in a 900px viewport
+  check(await page.eval(`document.querySelector("#pref-voice-studio").hidden`), "voice studio should collapse while voice is off");
+  // Test Kid Mode + Kid-Only Profile + Fun Kid Coach + Voice Studio
+  await page.eval(`document.querySelector('#pref-exp-cards [data-pref-exp="minimal"]').click()`);
+  check(await page.eval(`document.body.classList.contains("minimal")`), "kid mode activated");
+  await page.eval(`document.querySelector("#pref-kid-profile").click()`);
+  check(await page.eval(`document.body.classList.contains("kid-profile")`), "kid profile activated kid-only mode");
   await page.eval(`document.querySelector("#pref-kid-coach").click()`);
   check(await page.eval(`document.body.classList.contains("kid-coach-on")`), "fun kid coach enabled");
+  await page.eval(`document.querySelector("#pref-voice").click()`);
   await page.eval(`document.querySelector('#pref-voice-styles [data-voice-style="captain"]')?.click()`);
-  // Restore Classic Profile & defaults for remaining E2E checks
+  await page.eval(`document.querySelector("#pref-voice").click()`);
+  // Restore Full + Coach & defaults for remaining E2E checks
   await page.eval(`document.querySelector("#pref-kid-coach").click()`);
-  await page.eval(`document.querySelector('#pref-profile-cards [data-pref-profile="classic"]').click()`);
+  await page.eval(`document.querySelector('#pref-exp-cards [data-pref-exp="full"]').click()`);
   await page.eval(`document.querySelector('#pref-colors [data-color="-1"]').click()`);
   await page.eval(`document.querySelector('#pref-emblems [data-emblem=""]').click()`);
   await page.eval(`document.querySelector("#dlg-prefs").close()`);
   await page.waitFor(`!document.querySelector("#dlg-prefs").open`, 5000, "preferences modal closes");
 
   step = "no bot offers";
-  await page.eval(`document.querySelector("#mute-offers").click()`);
+  await page.key("M", { shift: true });
   await newGame(page, { mode: "solo", opponents: "3", level: "easy", seed: "8" });
   await until(page, `S.mute_offers === true`, "the preference reaches the new game");
   await playUntil(page, (s) => { check(!s.dlg.includes("dlg-botoffer"), "a bot offered a trade although offers are muted"); return s.turn >= 12; });
-  await page.eval(`document.querySelector("#mute-offers").click()`);
+  await page.key("M", { shift: true });
+
+  step = "opening drill";
+  await page.eval(`document.querySelector("#btn-new").click()`);
+  await page.waitFor(`document.querySelector("#dlg-new").open`, 5000, "new game dialog for drill");
+  await page.eval(`document.querySelector("#new-drill").click()`);
+  await page.waitFor(`!document.querySelector("#dlg-new").open && document.querySelectorAll("#board .hex-tile").length === 19`, 8000, "opening drill board");
+  await playUntil(page, (s) => s.dlg.includes("dlg-info"));
+  check(await page.eval(`document.querySelector("#info-title").textContent === "Opening Drill Report" && document.querySelectorAll(".drill-pips .dp-col").length === 5`), "opening drill report rendered cleanly");
+  await page.eval(`document.querySelector("#dlg-info").close()`);
 
   step = "six players";
   await newGame(page, { mode: "solo", opponents: "5", level: "easy", seed: "7" });

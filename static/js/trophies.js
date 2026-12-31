@@ -48,9 +48,13 @@ export function recordGameTrophies(S) {
     if (myRow.longest) data.longest += 1;
     if (myRow.patrol) data.patrol += 1;
   }
-  const traderAward = (S.summary.awards || []).find((a) => a.id === "trader" && (a.players || []).includes(S.human));
-  if (traderAward?.value) data.trades += traderAward.value;
-  else data.trades += Math.min(3, (S.events || []).filter((e) => e.kind === "trade" && e.p === S.human).length);
+  if (myRow && typeof myRow.trades === "number") {
+    data.trades += myRow.trades;
+  } else {
+    const traderAward = (S.summary.awards || []).find((a) => a.id === "trader" && (a.players || []).includes(S.human));
+    if (traderAward?.value) data.trades += traderAward.value;
+    else data.trades += Math.min(3, (S.events || []).filter((e) => e.kind === "trade" && e.p === S.human).length);
+  }
 
   const newly = [];
   for (const t of TROPHIES) {

@@ -392,7 +392,7 @@ export async function askCoachOffer() {
     const fame = Math.abs(h.gain).toFixed(2);
     const why = h.accept ? `worth +${fame} fame to you`
       : h.gain <= 0 ? `costs you ${fame} fame`
-      : S.players[S.pending_offer.from].fame >= 8 ? `only +${fame} fame, and ${esc(from)} is close to winning`
+      : S.players[S.pending_offer.from].fame >= (S.win_fame || 10) - 2 ? `only +${fame} fame, and ${esc(from)} is close to winning`
       : `only +${fame} fame: too small to help ${esc(from)}`;
     box.className = `bo-coach ${h.accept ? "yes" : "no"}`;
     box.title = `Net value for you, measured in fame, including what ${from} builds with the cards`;

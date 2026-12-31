@@ -20,7 +20,10 @@ use crate::ai::{
     AIPlayer, AgentSnapshot, Decision, PlanStep, VERDICTS, describe, describe_action, style_note,
     verdict,
 };
-use crate::constants::{BADLANDS, RANGER, RES_NAMES, parse_res, pips};
+use crate::constants::{
+    BADLANDS, DEFAULT_DISCARD_LIMIT, MAX_DISCARD_LIMIT, RANGER, RES_NAMES, WIN_FAME, parse_res,
+    pips,
+};
 use crate::game::{Action, DiceMode, GameState, IllegalAction, Layout, Phase, fmt_cards};
 use crate::match_runner::{
     HumanReply, public_reason, resolve_proposal_with, rotate_bot_names, seat_plan,
@@ -319,6 +322,11 @@ impl CliArgs {
             && seat > self.opponents + 1
         {
             return Err("seat must be <= number of players".to_string());
+        }
+        if self.discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&self.discard_limit) {
+            return Err(format!(
+                "discard-limit must be 0 (off) or 5 to {MAX_DISCARD_LIMIT}"
+            ));
         }
         if !self.delay.is_finite()
             || self.delay < 0.0
@@ -825,6 +833,18 @@ impl Game {
         }
         if opts.layout != Layout::Random {
             s.push_str(&format!(" --layout {}", opts.layout.as_str()));
+        }
+        if opts.win_fame != WIN_FAME {
+            s.push_str(&format!(" --target {}", opts.win_fame));
+        }
+        if opts.friendly_bandit {
+            s.push_str(" --friendly-bandit");
+        }
+        if opts.discard_limit != DEFAULT_DISCARD_LIMIT {
+            s.push_str(&format!(" --discard-limit {}", opts.discard_limit));
+        }
+        if opts.harbormaster {
+            s.push_str(" --harbormaster");
         }
         s
     }
@@ -1886,11 +1906,9 @@ impl Game {
         let b = &s.board;
         let me = self.human;
         let st = self.style();
+        let legal_hexes = s.legal_bandit_hexes(me);
         let mut rows: Vec<(bool, i32, usize, BTreeMap<usize, i32>)> = Vec::new();
-        for h in 0..b.hex_count() {
-            if h == s.bandit {
-                continue;
-            }
+        for h in legal_hexes {
             let mut hex_pips: BTreeMap<usize, i32> = BTreeMap::new();
             for &v in &b.hex_vertices[h] {
                 if let Some(owner) = s.v_owner[v] {
@@ -1990,6 +2008,7 @@ impl Game {
     ) -> Result<(), Control> {
         self.show(w, None, None, None);
         self.bandit_table(w);
+        let legal_hexes = self.s.legal_bandit_hexes(self.human);
         let (h, extra_arg) = loop {
             let out = self.command::<(), _, fn(&Self, &[&str]) -> Option<()>>(
                 w,
@@ -2001,10 +2020,17 @@ impl Game {
             let CommandOut::Words(words) = out else {
                 unreachable!()
             };
-            if let Some(hex) = self.s.board.hex_from_label(&words[0])
-                && hex != self.s.bandit
-            {
-                break (hex, words.get(1).cloned());
+            if let Some(hex) = self.s.board.hex_from_label(&words[0]) {
+                if legal_hexes.contains(&hex) {
+                    break (hex, words.get(1).cloned());
+                }
+                if hex != self.s.bandit && self.s.friendly_bandit {
+                    self.warn(
+                        w,
+                        "friendly bandit protects players with 2 or fewer fame — choose another hex",
+                    );
+                    continue;
+                }
             }
             self.warn(
                 w,
@@ -2058,8 +2084,9 @@ impl Game {
                 }
             }
         }
-        self.act(&Action::Bandit { hex: h, victim }, 1)
-            .unwrap_or_else(|e| panic!("bandit ({h}, {victim:?}) failed: {e}"));
+        if let Err(e) = self.act(&Action::Bandit { hex: h, victim }, 1) {
+            self.warn(w, &e.to_string());
+        }
         Ok(())
     }
 
@@ -2511,6 +2538,9 @@ impl Game {
             }
             if s.patrol == Some(p) {
                 parts.push("great patrol".to_string());
+            }
+            if s.harbormaster == Some(p) {
+                parts.push("harbormaster".to_string());
             }
             if s.landmarks(p) > 0 {
                 parts.push(plural(s.landmarks(p) as usize, "landmark", None));
