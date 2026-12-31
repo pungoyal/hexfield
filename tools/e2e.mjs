@@ -302,11 +302,16 @@ try {
       count: imgsBefore.length,
       same: imgsBefore.length === 10 && imgsBefore.length === imgsAfter.length && imgsBefore.every((el, i) => el === imgsAfter[i]),
       emptyPopoverOpen,
+      canSend: !document.querySelector("#offer-send").disabled,
     };
   })()`);
   if (SHOTS) await phone.screenshot(`${SHOTS}/phone-trade.png`);
   check(tradeStable.same, `phone trade recreated card images on tap (${JSON.stringify(tradeStable)})`);
   check(!tradeStable.emptyPopoverOpen, "empty #toasts popover opened over phone trade sheet");
+  if (tradeStable.canSend) {
+    await phone.eval(`document.querySelector("#offer-send").click()`);
+    await phone.waitFor(`document.querySelectorAll("#offer-replies .reply").length > 0`, 6000, "bot trade replies rendered");
+  }
   await phone.eval(`document.querySelector("#dlg-trade").close()`);
   // On a phone, triggering Undo shows a toast that must NEVER cover the Undo button in the top bar.
   step = "phone undo toast";
