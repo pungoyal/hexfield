@@ -2243,7 +2243,19 @@ fn execute_game_route(
 
     // One-click rematch: host deals a fresh board keeping all seated humans and their bearer keys.
     if route == "rematch" && post {
-        if owner != Some(g.owner.as_str()) {
+        let host_ok = {
+            let guard = g.lock();
+            if guard.table.mode == "online" {
+                let key = seat_key(&ctx.headers);
+                let caller_seat = guard.seat_of(key.as_deref());
+                owner == Some(g.owner.as_str())
+                    && guard.table.humans.first().copied().is_some()
+                    && guard.table.humans.first().copied() == caller_seat
+            } else {
+                owner == Some(g.owner.as_str())
+            }
+        };
+        if !host_ok {
             return send_error(
                 &ctx.method,
                 StatusCode::FORBIDDEN,

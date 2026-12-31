@@ -2347,7 +2347,7 @@ body.marks .piece .seat-mark { display: block; }
   .dcard { width: 78px; height: 100px; }
   body.fullscreen .rcard { height: 90px; }
 }
-@media (min-width: 900px) and (max-width: 1640px) {
+@media (min-width: 900px) and (max-width: 1679px) {
   /* Keep top-center Player Capsule generous and unclipped on 1280-1600px laptops */
   .top-actions :is(#btn-undo, #btn-stats, #btn-games, #btn-help, #btn-minimal, #btn-log) span { display: none; }
   .top-actions .btn { padding: 0 9px; }
@@ -2527,7 +2527,9 @@ body.marks .piece .seat-mark { display: block; }
   #players:not(.open) .player.active { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 14%, var(--panel)); }
   #players:not(.open) .p-avatar { display: block; grid-column: 1; grid-row: 1; width: 8px; height: 8px; border-radius: 50%; background: var(--pc); font-size: 0; color: transparent; flex: none; }
   #players:not(.open) .p-head { display: contents; }
-  #players:not(.open) :is(.p-seat, .p-tag, .turn-clock, .p-race, .p-badges, .p-open, .badge, .p-awards, .p-fame small, .p-fame .hid, .p-kid-awards) { display: none; }
+  #players[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 11px; }
+  #players:not(.open) :is(.p-seat, .p-tag, .p-race, .p-badges, .p-open, .badge, .p-awards, .p-fame small, .p-fame .hid, .p-kid-awards) { display: none; }
+  #players:not(.open) .turn-clock { grid-column: 1 / -1; grid-row: 3; justify-self: start; font-size: 10px; padding: 1px 5px; margin: 1px 0 0; }
   #players:not(.open) .p-name { grid-column: 2; grid-row: 1; font-size: 12px; font-weight: 700; min-width: 0; }
   #players:not(.open) .p-fame { grid-column: 1 / 2; grid-row: 2; margin: 0; align-items: center; gap: 2px; }
   #players:not(.open) .p-star.full-star { display: inline; font-size: 11.5px; }

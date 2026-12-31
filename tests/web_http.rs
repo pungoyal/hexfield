@@ -3976,6 +3976,17 @@ async fn online_spectator_emotes_and_rematch_preserve_keys_and_privacy() {
     }
     assert_eq!(game.lock().table.s.phase, hexfield::game::Phase::Over);
 
+    // Non-host guest cannot start a rematch.
+    let (guest_rm, _) = api_call(
+        srv.port,
+        &format!("rematch?g={gid}"),
+        Some(json!({})),
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(guest_rm, 403, "non-host must not start a rematch");
+
     // Host starts rematch -> returns fresh game gid, sets rematch_gid on old game,
     // and preserves guest's existing bearer token without re-joining!
     let (rmc, rmst) = api_call(

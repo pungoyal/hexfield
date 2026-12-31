@@ -756,7 +756,7 @@ export function showGameOver() {
   const kid = !!prefs.minimal;
   $("#over-watch").hidden = kid || S.own === false; // a game you were invited to is saved by its host
   const rematchBtn = $("#over-rematch");
-  if (rematchBtn) rematchBtn.hidden = S.mode === "solo" || S.own === false || offline.active || !!S.spectator;
+  if (rematchBtn) rematchBtn.hidden = S.mode === "solo" || S.own === false || (S.mode === "online" && S.host_seat !== S.human) || offline.active || !!S.spectator;
   $("#over-new").firstChild.nodeValue = kid ? "Play again!" : "New game";
   const won = S.winner === S.human;
   const goal = S.win_fame || 10;
@@ -1152,7 +1152,7 @@ function wirePrefs() {
       savePref("minimal", false);
       savePref("coach", exp === "full");
     }
-    syncExperienceUI(true);
+    syncExperienceUI(true, { syncReview: exp === "full" });
     const nr = $(`#form-new [name="experience"][value="${exp}"]`);
     if (nr) { nr.checked = true; }
     syncNewGame();

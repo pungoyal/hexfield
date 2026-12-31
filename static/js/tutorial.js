@@ -3,22 +3,27 @@
 
 import { $, esc, setHTML } from "./util.js";
 
-const guide = { active: false, gid: null, step: 0, rolled: false, actedMain: false };
+const guide = { active: false, gid: null, step: 0, rolled: false, actedMain: false, onStop: null };
 
-export function startTutorial(gid) {
+export function startTutorial(gid, onStop = null) {
   guide.active = true;
   guide.gid = gid;
   guide.step = 0;
   guide.rolled = false;
   guide.actedMain = false;
+  guide.onStop = onStop;
   renderTutorial(null);
 }
 
 export function stopTutorial() {
+  const wasActive = guide.active;
+  const cb = guide.onStop;
   guide.active = false;
   guide.gid = null;
+  guide.onStop = null;
   const el = $("#guide-card");
   if (el) el.hidden = true;
+  if (wasActive && cb) cb();
 }
 
 const STEPS = [
