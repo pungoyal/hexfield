@@ -837,6 +837,8 @@ impl TableCore {
             .cloned()
             .collect();
 
+        let (fame_history, awards) = self.game_story();
+
         json!({
             "rows": rows,
             "counts": counts,
@@ -845,7 +847,115 @@ impl TableCore {
             "worst": worst,
             "turns": s.turn,
             "rounds": self.round(),
+            "fame_history": fame_history,
+            "awards": awards,
         })
+    }
+
+    /// Compute per-round fame snapshots and lighthearted table awards for the finish screen.
+    fn game_story(&self) -> (Vec<Vec<i32>>, Vec<Value>) {
+        let n = self.s.n;
+        let Ok(mut sim) = self.rec.new_state() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut history: Vec<Vec<i32>> = Vec::new();
+        let mut setup_done = false;
+        let mut last_round = 0usize;
+        let mut builds = vec![0u32; n];
+        let mut trades = vec![0u32; n];
+        let mut produced = vec![0u32; n];
+        let mut robbed = vec![0u32; n];
+
+        for entry in &self.rec.entries {
+            if let Entry::Action { action, .. } = entry {
+                let actor = sim.actor();
+                match action {
+                    Action::Settle(_) | Action::Town(_) | Action::Trail(_)
+                        if !sim.phase.is_setup() =>
+                    {
+                        builds[actor] += 1;
+                    }
+                    Action::Bank { .. } => {
+                        trades[actor] += 1;
+                    }
+                    Action::Trade { partner, .. } => {
+                        trades[actor] += 1;
+                        if *partner < n {
+                            trades[*partner] += 1;
+                        }
+                    }
+                    Action::Bandit {
+                        victim: Some(v), ..
+                    } if *v < n => {
+                        robbed[*v] += 1;
+                    }
+                    _ => {}
+                }
+            }
+            let prev_hands = sim.hands.clone();
+            let was_pre_roll = sim.phase == Phase::PreRoll;
+            if Record::play(&mut sim, entry).is_err() {
+                break;
+            }
+            if was_pre_roll
+                && matches!(
+                    entry,
+                    Entry::Action {
+                        action: Action::Roll,
+                        ..
+                    }
+                )
+            {
+                for p in 0..n {
+                    let gain: i32 = (0..5)
+                        .map(|r| (sim.hands[p][r] - prev_hands[p][r]).max(0))
+                        .sum();
+                    produced[p] += gain as u32;
+                }
+            }
+            if !setup_done && !sim.phase.is_setup() {
+                setup_done = true;
+                history.push((0..n).map(|p| sim.fame(p)).collect());
+            } else if setup_done {
+                let round = sim.turn / n.max(1);
+                if round > last_round {
+                    last_round = round;
+                    history.push((0..n).map(|p| sim.fame(p)).collect());
+                }
+            }
+        }
+        let final_fame: Vec<i32> = (0..n).map(|p| self.s.fame(p)).collect();
+        if history.last() != Some(&final_fame) {
+            history.push(final_fame);
+        }
+
+        let mut awards = Vec::new();
+        let mut push_top = |id: &str, title: &str, counts: &[u32], min: u32, unit: &str| {
+            let max = counts.iter().copied().max().unwrap_or(0);
+            if max < min {
+                return;
+            }
+            let winners: Vec<usize> = counts
+                .iter()
+                .enumerate()
+                .filter_map(|(p, &c)| (c == max).then_some(p))
+                .collect();
+            if winners.len() == 1 || winners.len() < n {
+                awards.push(json!({
+                    "id": id,
+                    "title": title,
+                    "players": winners,
+                    "value": max,
+                    "unit": unit,
+                }));
+            }
+        };
+        push_top("builder", "Master Builder", &builds, 3, "builds");
+        push_top("trader", "Trade Mogul", &trades, 2, "trades");
+        push_top("producer", "Resource Magnet", &produced, 10, "cards");
+        push_top("bandit", "Bandit Magnet", &robbed, 2, "times robbed");
+
+        (history, awards)
     }
 
     pub fn view(&self, seat: Option<usize>, since: usize, reveal: bool, reviewing: usize) -> Value {

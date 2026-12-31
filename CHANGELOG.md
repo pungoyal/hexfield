@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* **Tabletop tactile polish & end-of-game story:**
+  * **Touch pinch-to-zoom & pan:** Added two-finger pinch-to-zoom, single-finger pan while zoomed, and a compact top-right reset pill on phones and tablets (great for 5–6 player 30-hex boards).
+  * **Trade & steal card animations, mobile haptics, and Screen Wake Lock:** Extended flying-card animations to bank trades, player trades, and steals; added subtle `navigator.vibrate` tactile cues synced to the sound toggle; and kept mobile screens awake during active games via Screen Wake Lock.
+  * **End-of-game Fame chart, fun awards & Practice Biggest Miss:** Added an inline SVG **Fame over rounds** line graph and lighthearted table awards (*Master Builder*, *Trade Mogul*, *Resource Magnet*, *Bandit Magnet*) to the finish screen (Full Mode and Kid Mode), plus one-click **Practice biggest miss** / **Retry here** branching when Coach is on.
 * **Friendly Bandit & configurable victory target (`win_fame`):** Added optional **Friendly bandit** (protects players at ≤2 public fame from being blocked or stolen from; on by default in the **★ Kid Mode** preset) and **Play to** (`8 · Quick` / `10 · Classic` / `12 · Long`) options across browser, offline WASM, and terminal (`--friendly-bandit`, `--target`). Both remain off/default in standard games so existing v2/v3 saves and seeds stay bit-for-bit compatible.
 * **Offline browser bot play & installable PWA (WebAssembly + Service Worker + IndexedDB):**
   * **Zero-dependency Rust → WebAssembly engine (`wasm/` & `src/web/local.rs`):** Compiles the exact same Rust rules engine, bots, coach, replay engine, and lossless v3 save format (`Record`) to `wasm32-unknown-unknown` (`hexfield.wasm`, served gzipped with `application/wasm` and `'wasm-unsafe-eval'` CSP) without `wasm-bindgen` or any new Cargo/npm dependencies.

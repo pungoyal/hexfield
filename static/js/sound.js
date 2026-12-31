@@ -75,7 +75,25 @@ export async function unlockAudio() {
   return ctx.state === "running";
 }
 
+const HAPTICS = {
+  roll: 12,
+  seven: [18, 28, 22],
+  build: 16,
+  town: [14, 24, 24],
+  trade: [10, 20, 12],
+  venture: 14,
+  award: [16, 26, 28],
+  win: [20, 36, 20, 36, 48],
+};
+
+function haptic(kind) {
+  if (!prefs.sound || document.hidden || !navigator.vibrate) return;
+  const pat = HAPTICS[kind];
+  if (pat) { try { navigator.vibrate(pat); } catch { /* ignore */ } }
+}
+
 export function playSound(kind) {
+  haptic(kind);
   const ac = audio();
   if (!ac) return;
   switch (kind) {

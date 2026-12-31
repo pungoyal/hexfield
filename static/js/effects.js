@@ -45,7 +45,10 @@ export function effects(evs) {
       playedBuild = /town/.test(e.msg) ? "town" : playedBuild || "build";
       if (e.p === S.human && /village|town/.test(e.msg)) celebrateKind = celebrateKind || "build";
     }
-    if (e.kind === "trade") playedTrade = true;
+    if (e.kind === "trade") {
+      playedTrade = true;
+      flyTrade(e);
+    }
     if (e.kind === "venture") playedVenture = true;
     if (e.kind === "bandit") playedBandit = true;
     if (e.kind === "win") {
@@ -56,7 +59,10 @@ export function effects(evs) {
       playedBandit = true;
       const tail = e.msg.replace(/\)$/, "").split(" from ").at(-1).toLowerCase();
       const victim = e.victim ?? (tail === "you" ? S.human : S.players.findIndex((pl) => pl.name.toLowerCase() === tail));
-      if (victim >= 0) flash($("#players").children[victim], "shake", 450);
+      if (victim >= 0) {
+        flash($("#players").children[victim], "shake", 450);
+        flySteal(e, victim);
+      }
     }
     if (e.kind === "award") {
       playedAward = true;
@@ -133,9 +139,9 @@ export function flyCard(from, toEl, r, owner, delay) {
   const box = toEl?.getBoundingClientRect();
   if (!box || !box.width) return;
   const el = document.createElement("div");
-  el.className = `fly r-${RES[r]}`;
+  el.className = r === null ? "fly back" : `fly r-${RES[r]}`;
   el.style.cssText = `left:${from.x}px;top:${from.y}px;--pc:${pc(owner)}`;
-  el.innerHTML = cardArt("card", RES[r]);
+  el.innerHTML = r === null ? "" : cardArt("card", RES[r]);
   document.body.append(el);
   // bots: land on the player's avatar / card count; you: on the matching hand card
   const tx = (owner === S.human ? box.left + box.width / 2 : box.left + Math.min(26, box.width / 2)) - from.x;
@@ -148,6 +154,70 @@ export function flyCard(from, toEl, r, owner, delay) {
     { transform: at(tx, ty, 0.8), opacity: 1, offset: 0.9 },
     { transform: at(tx, ty, 0.5), opacity: 0 },
   ], { duration: 820, delay, easing: "cubic-bezier(.45, 0, .25, 1)", fill: "both" }).finished.then(done, done);
+}
+
+function centerOf(el) {
+  const b = el?.getBoundingClientRect();
+  return b && b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+}
+
+function seatEl(p, r = null) {
+  if (p === S.human && r !== null) return $("#hand")?.children[r] || $("#players")?.children[p];
+  return $("#players")?.children[p] || null;
+}
+
+function bankTarget(r) {
+  const b = $("#bank")?.children[r];
+  if (b && b.getBoundingClientRect().width) return b;
+  return $("#board");
+}
+
+function flyTrade(e) {
+  if (calm.matches || document.hidden || e.p === null || e.p === undefined) return;
+  const msg = e.msg || "";
+  let k = 0;
+  if (/ with the bank$/i.test(msg)) {
+    const [lhs, rhs] = msg.split("->");
+    if (!rhs) return;
+    const give = parseCards(lhs), get = parseCards(rhs);
+    const giveR = give.findIndex((n) => n > 0), getR = get.findIndex((n) => n > 0);
+    if (giveR >= 0) {
+      const from = centerOf(seatEl(e.p, giveR));
+      if (from) for (let c = 0; c < Math.min(4, give[giveR]); c++) flyCard(from, bankTarget(giveR), giveR, e.p, 55 * k++);
+    }
+    if (getR >= 0) {
+      const from = centerOf(bankTarget(getR));
+      if (from) flyCard(from, seatEl(e.p, getR), getR, e.p, 160);
+    }
+    return;
+  }
+  const m = msg.match(/trades? (.+?) for (.+?) with (.+)$/i);
+  if (!m) return;
+  const give = parseCards(m[1]), get = parseCards(m[2]);
+  const pname = m[3].trim().toLowerCase();
+  const partner = pname === "you" ? S.human : S.players.findIndex((pl) => pl.name.toLowerCase() === pname);
+  if (partner < 0) return;
+  give.forEach((n, r) => {
+    const from = centerOf(seatEl(e.p, r));
+    if (from) for (let c = 0; c < Math.min(3, n) && k < 10; c++) flyCard(from, seatEl(partner, r), r, partner, 60 * k++);
+  });
+  get.forEach((n, r) => {
+    const from = centerOf(seatEl(partner, r));
+    if (from) for (let c = 0; c < Math.min(3, n) && k < 14; c++) flyCard(from, seatEl(e.p, r), r, e.p, 120 + 60 * k++);
+  });
+}
+
+function flySteal(e, victim) {
+  if (calm.matches || document.hidden || e.p === null || e.p === undefined) return;
+  // When both steal and private_steal arrive together for the player, let private_steal fly the revealed card
+  if (e.kind === "steal" && (e.p === S.human || victim === S.human)) return;
+  let r = null;
+  if (e.kind === "private_steal") {
+    const resIdx = RES.findIndex((name) => new RegExp(`\\b${name}\\b`, "i").test(e.msg));
+    if (resIdx >= 0) r = resIdx;
+  }
+  const from = centerOf(seatEl(victim, r));
+  if (from) flyCard(from, seatEl(e.p, r), r, e.p, 80);
 }
 
 // "While you waited": what changed for you and what the others did since your last turn.
