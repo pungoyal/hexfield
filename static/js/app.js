@@ -8,8 +8,8 @@ import {
   renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint,
 } from "./coach.js";
 import {
-  applyPreset, clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
-  renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
+  applyPreset, clearOffer, copyMatchSummary, dailyKey, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
+  renderTrade, showGameOver, showHelp, showOpeningReport, showStats, syncNewGame, trade,
 } from "./dialogs.js";
 import { effects, handGains, isWideCockpit, isWideMonitor, modal, notifyUpdate, passivateTrade, recapTurn, setCockpitCollapsed, showEmote, syncCockpit, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
@@ -241,6 +241,9 @@ export async function newGame(opts) {
   leaveReplay();
   stopTutorial();
   const st = await api("new", cleanOpts);
+  if (String(cleanOpts.seed || "").trim() === dailyKey() && cleanOpts.mode === "solo") {
+    save("dailyActiveGid", st.gid);
+  }
   if (cleanOpts.mode === "hotseat" && Array.isArray(seatKids) && seatKids.some(Boolean)) {
     const humanSeats = st.players.map((pl, idx) => (!pl.bot ? idx : -1)).filter((idx) => idx >= 0);
     const map = {};
@@ -270,6 +273,27 @@ export async function startGuidedGame() {
     renderTutorial(S);
   } catch (e) {
     toast("Couldn't start guide", e.message, "var(--worst)");
+  }
+}
+
+export async function startOpeningDrill() {
+  for (const d of $$("dialog[open]")) d.close();
+  prefs.minimal = false;
+  prefs.coach = true;
+  save("minimal", false);
+  save("coach", true);
+  syncExperienceUI(false);
+  try {
+    G.drill = true;
+    await newGame({
+      mode: "solo", opponents: 3, level: "hard", name: "You",
+      seed: "", styles: "mixed", dice: "balanced", layout: "random",
+      win_fame: 10, friendly_bandit: false, discard_limit: 7, harbormaster: false, review: true,
+    });
+    toast("Opening Drill", "Place your 2 villages — you'll get an instant coach grade as soon as setup finishes!", "var(--coach)", 3400);
+  } catch (e) {
+    G.drill = false;
+    toast("Couldn't start drill", e.message, "var(--worst)");
   }
 }
 
@@ -338,11 +362,26 @@ export function apply(st, initial = false) {
   if (S.rematch_gid && S.rematch_gid !== S.gid && G.rematchFollowed !== S.rematch_gid && !session.replay) {
     followRematch(S.rematch_gid);
   }
+  if (G.drill && !initial && G.prev?.phase?.startsWith("setup") && !S.phase.startsWith("setup")) {
+    finishOpeningDrill();
+  }
   if (S.phase === "game_over" && G.overShown !== S.gid && !session.replay) {
     G.overShown = S.gid;
     syncWakeLock();
     setTimeout(showGameOver, initial ? 0 : 900);
   }
+}
+
+async function finishOpeningDrill() {
+  G.drill = false;
+  G.holdAutoRoll = true;
+  clearAutoRoll();
+  // Give background setup reviews a brief moment to land so both village ratings appear cleanly
+  for (let i = 0; i < 15 && S?.reviewing > 0; i++) {
+    await sleep(160);
+    try { apply(await api("state")); } catch { break; }
+  }
+  if (S) showOpeningReport(S);
 }
 
 async function followRematch(nextGid) {
@@ -581,8 +620,11 @@ export function wireUI() {
     render();
   });
   $("#new-learn")?.addEventListener("click", () => startGuidedGame());
+  $("#new-drill")?.addEventListener("click", () => startOpeningDrill());
   $("#info-body")?.addEventListener("click", (e) => {
     if (e.target.id === "help-learn") startGuidedGame();
+    else if (e.target.id === "drill-next") startOpeningDrill();
+    else if (e.target.id === "drill-play") { $("#dlg-info").close(); G.holdAutoRoll = false; pump(); }
   });
   $("#btn-coach-off")?.addEventListener("click", () => toggleCoach(false));
   $("#btn-fullscreen")?.addEventListener("click", () => toggleFullscreen());
@@ -889,6 +931,7 @@ export function wireUI() {
     }
   });
   $("#over-watch").onclick = () => { $("#dlg-over").close(); openReplay(S.gid); };
+  $("#over-share")?.addEventListener("click", () => copyMatchSummary());
   $("#over-rematch")?.addEventListener("click", async () => {
     $("#dlg-over").close();
     try {
@@ -943,7 +986,7 @@ export function wireUI() {
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, review: coachEnabled() };
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, harbormaster: !!S.harbormaster_on, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
     else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }
