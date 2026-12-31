@@ -167,24 +167,144 @@ export function playSound(kind, allowHidden = false) {
   }
 }
 
-// Optional off-by-default Kid Mode read-aloud narration using built-in Web Speech API (zero deps, works offline).
+// Expressive read-aloud narration using built-in Web Speech API (zero deps, works offline).
+export const VOICE_STYLES = [
+  { id: "cheerful", icon: "🌟", name: "Cheerful", rate: 1.0, pitch: 1.15, sample: "Woohoo! Tap a glowing spot to build your island!" },
+  { id: "captain", icon: "🏴‍☠️", name: "Captain", rate: 0.94, pitch: 0.88, sample: "Ahoy matey! Roll them dice and claim yer treasure!" },
+  { id: "robot", icon: "🤖", name: "Robot", rate: 1.08, pitch: 1.34, sample: "Beep boop! Island sensors ready. Let us build!" },
+  { id: "storyteller", icon: "🧚", name: "Gentle", rate: 0.87, pitch: 1.05, sample: "Once upon an island, a bright new village awaited." },
+  { id: "classic", icon: "📢", name: "Classic", rate: 0.98, pitch: 1.0, sample: "Your turn! Roll the dice, build, or trade." },
+];
+
+const styleById = (id) => VOICE_STYLES.find((v) => v.id === id) || VOICE_STYLES[0];
+
+function voiceRank(v) {
+  const n = `${v.name || ""} ${v.voiceURI || ""}`.toLowerCase();
+  const lang = (v.lang || "").toLowerCase();
+  let sc = lang.startsWith("en") ? 40 : 0;
+  if (lang === "en-us" || lang === "en-gb" || lang === "en-au" || lang === "en-in") sc += 10;
+  if (/enhanced|premium|natural|neural|siri|google|samantha|karen|moira|daniel|tessa|nicky|aaron/.test(n)) sc += 30;
+  if (/compact|espeak|albert|bad news|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox/.test(n)) sc -= 35;
+  if (v.localService) sc += 5;
+  return sc;
+}
+
+export function listVoices() {
+  if (!("speechSynthesis" in window)) return [];
+  let raw = [];
+  try { raw = window.speechSynthesis.getVoices() || []; } catch { return []; }
+  const seen = new Set();
+  const out = [];
+  for (const v of raw) {
+    if (!v.name || seen.has(v.name)) continue;
+    seen.add(v.name);
+    out.push(v);
+  }
+  out.sort((a, b) => voiceRank(b) - voiceRank(a) || a.name.localeCompare(b.name));
+  // Prefer English voices first, keeping up to 30 crisp options so the dropdown stays friendly.
+  const en = out.filter((v) => (v.lang || "").toLowerCase().startsWith("en"));
+  return (en.length ? en : out).slice(0, 30);
+}
+
+const voiceListeners = new Set();
+export function onVoicesReady(fn) {
+  voiceListeners.add(fn);
+  if ("speechSynthesis" in window && !onVoicesReady._wired) {
+    onVoicesReady._wired = true;
+    const notify = () => { for (const cb of voiceListeners) cb(); };
+    if (window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener("voiceschanged", notify);
+    else window.speechSynthesis.onvoiceschanged = notify;
+  }
+}
+
+function pickVoice(wantedName) {
+  const voices = listVoices();
+  if (!voices.length) return null;
+  if (wantedName) {
+    const exact = voices.find((v) => v.name === wantedName);
+    if (exact) return exact;
+  }
+  return voices[0];
+}
+
+function stylizeLine(clean, styleId) {
+  if (styleId === "classic" || styleId === "storyteller") return clean;
+  const low = clean.toLowerCase();
+  if (styleId === "captain") {
+    if (/roll/.test(low)) return "Ahoy! Spin them dice, captain!";
+    if (/1st village|first village/.test(low)) return "Ahoy! Pick a fine harbor for yer first village!";
+    if (/2nd village|second village/.test(low)) return "Now plant yer second village on rich shores!";
+    if (/bandit/.test(low)) return "Arr! Move that sneaky bandit to another island!";
+    if (/swap|trade/.test(low)) return "Your turn, matey! Build, swap treasure, or tap Done!";
+    if (/win/.test(low)) return `Shiver me timbers! ${clean}`;
+    return `Ahoy! ${clean}`;
+  }
+  if (styleId === "robot") {
+    if (/roll/.test(low)) return "Beep boop! Dice launcher ready. Tap Roll!";
+    if (/village/.test(low)) return "Beep! Select a glowing spot for your village!";
+    if (/bandit/.test(low)) return "Alert! Beep! Relocate the bandit!";
+    if (/swap|trade/.test(low)) return "Systems online! Build, swap cards, or tap Done!";
+    if (/win/.test(low)) return `Victory detected! Beep boop! ${clean}`;
+    return `Beep boop! ${clean}`;
+  }
+  // Cheerful Guide
+  if (/roll/.test(low)) return "Yay, your turn! Tap Roll dice!";
+  if (/1st village|first village/.test(low)) return "Let's go! Tap a glowing spot for your first village!";
+  if (/2nd village|second village/.test(low)) return "Awesome! Pick one more glowing spot for your second village!";
+  if (/trail/.test(low)) return "Tap a glowing path to build your trail!";
+  if (/bandit/.test(low)) return "Whoa, a seven! Tap a hex to move the bandit!";
+  if (/done/.test(low)) return "Your turn! Build something cool, swap cards, or tap Done!";
+  return clean;
+}
+
 let lastSpoken = "";
 let lastSpokenAt = 0;
-export function speak(text) {
-  if (!prefs.voice || !prefs.minimal || document.hidden || !("speechSynthesis" in window)) return;
-  const clean = String(text || "").replace(/[^\p{L}\p{N}\s,!?.★'-]/gu, "").trim();
-  if (!clean) return;
+let eventHoldUntil = 0;
+export function speak(text, { force = false, style = null, voiceName = null, raw = false, priority = false } = {}) {
+  if ((!force && !prefs.voice) || document.hidden || !("speechSynthesis" in window)) return;
   const now = Date.now();
-  if (clean === lastSpoken && now - lastSpokenAt < 3500) return;
-  lastSpoken = clean;
+  // Don't let a synchronous status render() immediately cut off a build/award/win celebration cheer.
+  if (!force && !priority && now < eventHoldUntil) return;
+  const clean = String(text || "")
+    .replace(/★/g, " stars ")
+    .replace(/[^\p{L}\p{N}\s,!?.''-]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return;
+  const st = styleById(style ?? prefs.voiceStyle);
+  const spoken = raw ? clean : stylizeLine(clean, st.id);
+  if (!force && spoken === lastSpoken && now - lastSpokenAt < 3500) return;
+  lastSpoken = spoken;
   lastSpokenAt = now;
   try {
     window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
-    u.rate = 0.96;
-    u.pitch = 1.06;
+    const u = new SpeechSynthesisUtterance(spoken);
+    const v = pickVoice(voiceName ?? prefs.voiceName);
+    if (v) u.voice = v;
+    u.rate = st.rate;
+    u.pitch = st.pitch;
     window.speechSynthesis.speak(u);
   } catch { /* unsupported browser speech engine */ }
+}
+
+export function previewVoice(styleId = prefs.voiceStyle, voiceName = prefs.voiceName) {
+  const st = styleById(styleId);
+  speak(st.sample, { force: true, style: st.id, voiceName, raw: true });
+}
+
+export function speakEvent(kind) {
+  if (!prefs.voice || !prefs.minimal) return;
+  const st = prefs.voiceStyle;
+  const lines = {
+    village: st === "captain" ? "Fine village, captain!" : st === "robot" ? "Beep! Village constructed!" : "Yay! New village!",
+    town: st === "captain" ? "A grand harbor town! Double loot!" : st === "robot" ? "Upgrade complete! Shiny town online!" : "Woohoo! Shiny new town!",
+    award: st === "captain" ? "Blimey! Two bonus stars!" : st === "robot" ? "Bonus star award unlocked!" : "Awesome! You won a star trophy!",
+    win: st === "captain" ? "Huzzah! Ruler of the seven seas!" : st === "robot" ? "Mission complete! You win!" : "Woohoo! You built the greatest island!",
+  };
+  if (lines[kind]) {
+    eventHoldUntil = Date.now() + 2600;
+    speak(lines[kind], { raw: true, priority: true });
+  }
 }
 
 export function stopSpeech() {

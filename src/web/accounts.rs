@@ -19,6 +19,7 @@ use crate::web::passkey::b64u;
 pub const SESSION_DAYS: u64 = 30;
 pub const MAX_NAME_LEN: usize = 14;
 pub const MAX_USERS: usize = 5000;
+pub const MAX_PREFS_BYTES: usize = 8192;
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Exact SQLite schema shared with the Python release (compatible across rolling deploys/rollbacks).
@@ -42,6 +43,11 @@ create table if not exists sessions (
   token_hash blob primary key,
   user_id text not null references users(id) on delete cascade,
   expires real not null
+);
+create table if not exists user_prefs (
+  user_id text primary key references users(id) on delete cascade,
+  prefs text not null,
+  updated real not null
 );
 ";
 
@@ -430,6 +436,49 @@ impl Accounts {
             params![i64::from(on), user_id],
         )?;
         Ok(changed == 1)
+    }
+
+    /// Read saved JSON preferences for an account (or `None` if never saved).
+    pub fn get_prefs(&self, user_id: &str) -> Result<Option<serde_json::Value>, AccountError> {
+        let conn = self.lock_db();
+        let raw: Option<String> = conn
+            .query_row(
+                "select prefs from user_prefs where user_id = ?1",
+                [user_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .filter(serde_json::Value::is_object))
+    }
+
+    /// Atomically upsert JSON object preferences for an account (bounded to `MAX_PREFS_BYTES`).
+    /// Returns `Ok(false)` when `prefs` is not a JSON object, exceeds the byte cap, or the user does not exist.
+    pub fn set_prefs(
+        &self,
+        user_id: &str,
+        prefs: &serde_json::Value,
+    ) -> Result<bool, AccountError> {
+        if !prefs.is_object() {
+            return Ok(false);
+        }
+        let Ok(encoded) = serde_json::to_string(prefs) else {
+            return Ok(false);
+        };
+        if encoded.len() > MAX_PREFS_BYTES {
+            return Ok(false);
+        }
+        let conn = self.lock_db();
+        match conn.execute(
+            "insert into user_prefs (user_id, prefs, updated) values (?1, ?2, ?3) \
+             on conflict(user_id) do update set prefs = excluded.prefs, updated = excluded.updated",
+            params![user_id, encoded, now_unix_f64()],
+        ) {
+            Ok(_) => Ok(true),
+            Err(err) if is_constraint_violation(&err) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
     }
 
     /// Explicitly close the underlying SQLite connection.

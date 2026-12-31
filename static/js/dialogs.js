@@ -8,8 +8,8 @@ import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
 import { offline } from "./offline.js";
-import { playSound, speak, stopSpeech, unlockAudio } from "./sound.js";
-import { G, S, api, coachEnabled, myDecision, prefs, session } from "./state.js";
+import { VOICE_STYLES, listVoices, onVoicesReady, playSound, previewVoice, stopSpeech, unlockAudio } from "./sound.js";
+import { G, S, api, coachEnabled, flushPrefsSync, kidCoachEnabled, myDecision, prefs, saveNewGamePrefs, savePref, session } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, production, symbol } from "./text.js";
 import { recordGameTrophies } from "./trophies.js";
 import { $, $$, COSTS, EMBLEMS, RES, cardArt, esc, onThisComputer, pc, playerAvatar, playerInitial, resIcon, save, setHTML, setPlayerLook, sleep, store } from "./util.js";
@@ -175,7 +175,7 @@ export function openBotOffer() {
   if (fresh) setObvious(dlg, coached ? $("#bo-no") : null); // safe default until the coach's verdict arrives
   if (!dlg.open) modal(dlg);
   if (fresh) {
-    if (coached) askCoachOffer(); // the verdict is cheap: show it straight away
+    if (coached || kidCoachEnabled()) askCoachOffer(); // the verdict is cheap: show it straight away
     else { $("#bo-hint").textContent = ""; $("#bo-hint").className = "bo-coach"; }
   }
 }
@@ -800,6 +800,18 @@ export function showGameOver() {
   modal($("#dlg-over"));
 }
 
+function ensureKidNewGameValid() {
+  if (!prefs.kidProfile) return;
+  const f = $("#form-new");
+  if (!f) return;
+  const mode = f.elements.mode?.value;
+  const level = f.elements.level?.value;
+  const fb = f.elements.friendly_bandit?.value;
+  if (mode === "online" || level === "hard" || fb !== "true") {
+    applyPreset("kid-adventure");
+  }
+}
+
 export function openNewGame(cancellable = true) {
   if (!offline.active && G.me?.accounts && !G.me.host) return openAccount(); // sign in, or wait for the admin's approval
   const dlg = $("#dlg-new");
@@ -823,9 +835,10 @@ export function openNewGame(cancellable = true) {
       f.querySelector('[name="mode"][value="solo"]').checked = true;
     }
   }
-  const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
+  const expVal = prefs.kidProfile || prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   const expRadio = f.querySelector(`[name="experience"][value="${expVal}"]`);
   if (expRadio) expRadio.checked = true;
+  ensureKidNewGameValid();
   // an account plays under its own name (the server holds it to that)
   const account = offline.active ? null : G.me?.user?.name;
   if (account) f.elements.name.value = account;
@@ -851,15 +864,24 @@ export function syncNewGame(e) {
   // (going between alone and with friends changes the table too much for it to carry over)
   if (changed === "mode" && (f.dataset.mode === "solo") !== solo) delete f.dataset.bots;
   f.dataset.mode = mode;
-  $("#new-intro").textContent = solo
-    ? (offline.active
-      ? "Playing offline in your browser — games save on this device. Bots search several moves ahead and track every card you play."
-      : "You against machine opponents that search several moves ahead and track every card you play.")
-    : mode === "hotseat"
+  const kidProf = !!prefs.kidProfile;
+  const kidPanel = $("#kid-new-panel");
+  if (kidPanel) kidPanel.hidden = !kidProf;
+  const newTitle = $("#new-title");
+  if (newTitle) newTitle.textContent = kidProf ? "Let's Play!" : "Set the Table";
+  const startBtn = $("#new-start-btn");
+  if (startBtn) startBtn.textContent = kidProf ? "Let's Play! →" : "Start game →";
+  $("#new-intro").textContent = kidProf
+    ? "Pick an island adventure and tap Let's Play!"
+    : solo
       ? (offline.active
-        ? "Friends around one screen (offline on this device). Bots can fill the other seats."
-        : "Friends around one screen. Bots can fill the other seats.")
-      : "Friends on their own devices. Bots can fill the other seats.";
+        ? "Playing offline in your browser — games save on this device. Bots search several moves ahead and track every card you play."
+        : "You against machine opponents that search several moves ahead and track every card you play.")
+      : mode === "hotseat"
+        ? (offline.active
+          ? "Friends around one screen (offline on this device). Bots can fill the other seats."
+          : "Friends around one screen. Bots can fill the other seats.")
+        : "Friends on their own devices. Bots can fill the other seats.";
   $("#new-multi").hidden = solo;
   $("#new-seat").hidden = !solo;
   $("#new-name-field").hidden = mode === "hotseat";
@@ -944,13 +966,17 @@ export function syncNewGame(e) {
     if (mode === "online" && Number(cur.ts) > 0) parts.push(`${cur.ts}s Clock`);
     rulesPill.textContent = parts.join(" · ");
   }
-  for (const b of $$("#new-presets .preset")) {
+  for (const b of $$("#new-presets .preset, #kid-presets .preset")) {
     const p = b.dataset.preset;
     const match = (p === "classic" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
       || (p === "practice" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
       || (p === "grand" && !cur.seed && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
       || (p === "daily" && cur.seed === dailyKey() && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "balanced")
-      || (p === "kid" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.dl === "9" && cur.hm === "false" && cur.exp === "minimal");
+      || (p === "kid" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.dl === "9" && cur.hm === "false" && cur.exp === "minimal")
+      || (p === "kid-quick" && cur.mode === "solo" && cur.level === "easy" && cur.win === "8" && cur.fb === "true" && cur.exp === "minimal")
+      || (p === "kid-adventure" && cur.mode === "solo" && cur.level === "easy" && cur.win === "10" && cur.fb === "true" && cur.exp === "minimal")
+      || (p === "kid-smart" && cur.mode === "solo" && cur.level === "medium" && cur.fb === "true" && cur.exp === "minimal")
+      || (p === "kid-family" && cur.mode === "hotseat" && cur.fb === "true" && cur.exp === "minimal");
     b.classList.toggle("on", match);
     b.setAttribute("aria-pressed", String(match));
   }
@@ -1015,19 +1041,55 @@ export function renderPrefs() {
   const pvName = $("#pv-name");
   if (pvName) pvName.textContent = previewName;
 
+  const profVal = prefs.kidProfile ? "kid" : "classic";
+  for (const card of $$("#pref-profile-cards [data-pref-profile]")) {
+    const on = card.dataset.prefProfile === profVal;
+    card.classList.toggle("on", on);
+    card.setAttribute("aria-checked", String(on));
+  }
+  const expCards = $("#pref-exp-cards");
+  if (expCards) expCards.hidden = !!prefs.kidProfile;
   const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   for (const card of $$("#pref-exp-cards [data-pref-exp]")) {
     const on = card.dataset.prefExp === expVal;
     card.classList.toggle("on", on);
     card.setAttribute("aria-checked", String(on));
   }
+  const kcRow = $("#pref-kid-coach-row");
+  if (kcRow) kcRow.hidden = !prefs.minimal;
+  const kcEl = $("#pref-kid-coach");
+  if (kcEl) kcEl.checked = !!prefs.kidCoach;
 
   const sEl = $("#pref-sound");
   if (sEl) sEl.checked = !!prefs.sound;
+  const hasSpeech = "speechSynthesis" in window;
   const vRow = $("#pref-voice-row");
-  if (vRow) vRow.hidden = !("speechSynthesis" in window);
+  if (vRow) vRow.hidden = !hasSpeech;
   const vEl = $("#pref-voice");
   if (vEl) vEl.checked = !!prefs.voice;
+  const vStudio = $("#pref-voice-studio");
+  if (vStudio) vStudio.hidden = !hasSpeech;
+  const vsBox = $("#pref-voice-styles");
+  if (vsBox && hasSpeech) {
+    if (!vsBox.children.length) {
+      vsBox.innerHTML = VOICE_STYLES.map((st) => `<button type="button" class="vs-pill" role="radio" data-voice-style="${st.id}">${st.icon} ${esc(st.name)}</button>`).join("");
+    }
+    for (const b of vsBox.children) {
+      const on = b.dataset.voiceStyle === (prefs.voiceStyle || "cheerful");
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
+  }
+  const vSel = $("#pref-voice-name");
+  if (vSel && hasSpeech) {
+    const voices = listVoices();
+    const opts = `<option value="">Auto (best voice)</option>` + voices.map((v) => `<option value="${esc(v.name)}">${esc(v.name)}${v.lang ? ` (${esc(v.lang)})` : ""}</option>`).join("");
+    if (vSel.dataset.opts !== opts) {
+      vSel.dataset.opts = opts;
+      vSel.innerHTML = opts;
+    }
+    vSel.value = voices.some((v) => v.name === prefs.voiceName) ? prefs.voiceName : "";
+  }
   for (const b of $$("#pref-speed [data-pref-speed]")) {
     const on = b.dataset.prefSpeed === prefs.speed;
     b.classList.toggle("on", on);
@@ -1043,76 +1105,109 @@ export function renderPrefs() {
   if (nEl) nEl.checked = !!prefs.notify && "Notification" in window && Notification.permission === "granted";
   const mkEl = $("#pref-marks");
   if (mkEl) mkEl.checked = !!prefs.marks;
+  const saveNote = $("#prefs-save-note");
+  if (saveNote) {
+    saveNote.textContent = !offline.active && G.me?.user
+      ? `✓ Saved automatically to ${G.me.user.name}'s account & this device`
+      : "✓ Settings save automatically on this device";
+  }
 }
 
 let prefsWired = false;
 function wirePrefs() {
   if (prefsWired) return;
   prefsWired = true;
+  onVoicesReady(() => { if ($("#dlg-prefs")?.open) renderPrefs(); });
   $("#pref-colors")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-color]");
     if (!b) return;
-    prefs.color = Number(b.dataset.color);
-    save("color", prefs.color);
+    savePref("color", Number(b.dataset.color));
     applyLiveLook();
     renderPrefs();
   });
   $("#pref-emblems")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-emblem]");
     if (!b) return;
-    prefs.emblem = b.dataset.emblem;
-    save("emblem", prefs.emblem);
+    savePref("emblem", b.dataset.emblem);
     applyLiveLook();
+    renderPrefs();
+  });
+  $("#dlg-prefs")?.addEventListener("close", () => flushPrefsSync());
+  $("#pref-profile-cards")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pref-profile]");
+    if (!b) return;
+    const isKid = b.dataset.prefProfile === "kid";
+    savePref("kidProfile", isKid);
+    savePref("minimal", isKid);
+    syncExperienceUI(true);
+    const nr = $(`#form-new [name="experience"][value="${isKid ? "minimal" : prefs.coach ? "full" : "nocoach"}"]`);
+    if (nr) { nr.checked = true; }
+    if (isKid) ensureKidNewGameValid();
+    syncNewGame();
     renderPrefs();
   });
   $("#pref-exp-cards")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pref-exp]");
     if (!b) return;
     const exp = b.dataset.prefExp;
+    savePref("kidProfile", false);
     if (exp === "minimal") {
-      prefs.minimal = true;
+      savePref("minimal", true);
     } else {
-      prefs.minimal = false;
-      prefs.coach = exp === "full";
+      savePref("minimal", false);
+      savePref("coach", exp === "full");
     }
-    save("minimal", prefs.minimal);
-    save("coach", prefs.coach);
     syncExperienceUI(true);
     const nr = $(`#form-new [name="experience"][value="${exp}"]`);
     if (nr) { nr.checked = true; syncNewGame(); }
     renderPrefs();
   });
+  $("#pref-kid-coach")?.addEventListener("change", (e) => {
+    savePref("kidCoach", e.target.checked);
+    syncExperienceUI(false);
+    if (S) render();
+    renderPrefs();
+  });
   $("#pref-sound")?.addEventListener("change", (e) => {
-    prefs.sound = e.target.checked;
-    save("sound", prefs.sound);
+    savePref("sound", e.target.checked);
     syncSoundBtn();
     if (prefs.sound) unlockAudio().then((ok) => { if (ok) playSound("tick"); });
   });
   $("#pref-voice")?.addEventListener("change", (e) => {
-    prefs.voice = e.target.checked;
-    save("voice", prefs.voice);
+    savePref("voice", e.target.checked);
     if (!prefs.voice) stopSpeech();
-    else speak("Voice helper is on!");
+    else previewVoice();
     if (S) render();
+  });
+  $("#pref-voice-styles")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-voice-style]");
+    if (!b) return;
+    savePref("voiceStyle", b.dataset.voiceStyle);
+    renderPrefs();
+    previewVoice(prefs.voiceStyle, prefs.voiceName);
+  });
+  $("#pref-voice-name")?.addEventListener("change", (e) => {
+    savePref("voiceName", e.target.value);
+    previewVoice(prefs.voiceStyle, prefs.voiceName);
+  });
+  $("#pref-voice-test")?.addEventListener("click", () => {
+    previewVoice(prefs.voiceStyle, prefs.voiceName);
   });
   $("#pref-speed")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pref-speed]");
     if (!b) return;
-    prefs.speed = b.dataset.prefSpeed;
-    save("speed", prefs.speed);
+    savePref("speed", b.dataset.prefSpeed);
     syncSpeedUI();
     renderPrefs();
   });
   $("#pref-autoroll")?.addEventListener("change", (e) => {
-    prefs.autoroll = e.target.checked;
-    save("autoroll", prefs.autoroll);
+    savePref("autoroll", e.target.checked);
     const ar = $("#autoroll");
     if (ar) ar.checked = prefs.autoroll;
     maybeAutoRoll();
   });
   $("#pref-mute")?.addEventListener("change", async (e) => {
-    prefs.mute = e.target.checked;
-    save("mute", prefs.mute);
+    savePref("mute", e.target.checked);
     const mu = $("#mute-offers");
     if (mu) mu.checked = prefs.mute;
     if (!S || session.replay || S.spectator) return;
@@ -1124,8 +1219,7 @@ function wirePrefs() {
     renderPrefs();
   });
   $("#pref-marks")?.addEventListener("change", (e) => {
-    prefs.marks = e.target.checked;
-    save("marks", prefs.marks);
+    savePref("marks", e.target.checked);
     const mk = $("#marks");
     if (mk) mk.checked = prefs.marks;
     document.body.classList.toggle("marks", prefs.marks);
@@ -1148,9 +1242,13 @@ export function applyPreset(name) {
     grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
     daily: { mode: "solo", opponents: "3", level: "hard", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7", harbormaster: "false" },
     kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
+    "kid-quick": { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "8", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
+    "kid-adventure": { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
+    "kid-smart": { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
+    "kid-family": { mode: "hotseat", humans: "2", opponents: "2", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", harbormaster: "false", experience: "minimal" },
   }[name];
   if (!sets) return;
-  if (name !== "kid" && f.elements.experience?.value === "minimal") sets.experience = "full";
+  if (!name.startsWith("kid") && !prefs.kidProfile && f.elements.experience?.value === "minimal") sets.experience = "full";
   for (const [k, v] of Object.entries(sets)) {
     const r = f.querySelector(`[name="${k}"][value="${v}"]`);
     if (r) r.checked = true;
@@ -1163,15 +1261,13 @@ export function applyPreset(name) {
 export function newGameOptions() {
   const f = $("#form-new");
   const mode = f.elements.mode.value;
-  const exp = f.elements.experience?.value || "full";
+  const exp = prefs.kidProfile ? "minimal" : (f.elements.experience?.value || "full");
   if (exp === "minimal") {
-    prefs.minimal = true;
+    savePref("minimal", true);
   } else {
-    prefs.minimal = false;
-    prefs.coach = exp === "full";
+    savePref("minimal", false);
+    savePref("coach", exp === "full");
   }
-  save("minimal", prefs.minimal);
-  save("coach", prefs.coach);
   syncExperienceUI(false);
   const winFame = Number(f.elements.win_fame?.value || 10);
   const friendlyBandit = f.elements.friendly_bandit?.value === "true";
@@ -1195,7 +1291,7 @@ export function newGameOptions() {
     }
   }
   const name = G.me?.user ? store("newgame", {})?.name : typed; // remember the name you typed, not your account's
-  save("newgame", { mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
+  saveNewGamePrefs({ mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
     styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit),
     discard_limit: String(discardLimit), harbormaster: String(harbormaster), turn_seconds: String(f.elements.turn_seconds?.value || 0), names: opts.names ?? [], seatKids });
   return opts;

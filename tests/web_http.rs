@@ -4180,3 +4180,71 @@ async fn online_turn_timer_and_midgame_bot_takeover() {
     .await;
     assert_eq!(revoked, 403);
 }
+
+#[tokio::test]
+async fn account_prefs_roundtrip_over_http() {
+    let srv = TestServer::start(ServerConfig {
+        accounts: true,
+        host_key: Some("prefs-secret-host-key-0123456789".into()),
+        ..Default::default()
+    })
+    .await;
+
+    // Unauthenticated POST /api/prefs is rejected with 401.
+    let (unauth, _) = api_call(
+        srv.port,
+        "prefs",
+        Some(json!({ "kidProfile": true })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(unauth, 401);
+
+    // Seed an account + session cookie directly via the server's Accounts store.
+    let acc = srv.app.accounts.as_ref().unwrap();
+    let (_, uid) = hexfield::web::accounts::generate_user_handle().unwrap();
+    acc.create(&uid, "Amaira", b"cred-http-prefs", &[9u8; 64], 0)
+        .unwrap();
+    let tok = acc.start_session(&uid).unwrap();
+    let cookie = format!("hexfield_session={tok}");
+
+    let (c_me0, me0) = api_call(srv.port, "me", None, None, &[("Cookie", &cookie)]).await;
+    assert_eq!(c_me0, 200);
+    assert_eq!(me0["user"]["name"], "Amaira");
+    assert_eq!(me0["prefs"], json!({}));
+
+    let saved = json!({
+        "kidProfile": true,
+        "kidCoach": true,
+        "voice": true,
+        "voiceStyle": "captain",
+        "color": 3,
+        "emblem": "🚀",
+        "newgame": { "win_fame": "8", "level": "easy" }
+    });
+    let (c_save, _) = api_call(
+        srv.port,
+        "prefs",
+        Some(saved.clone()),
+        None,
+        &[("Cookie", &cookie)],
+    )
+    .await;
+    assert_eq!(c_save, 200);
+
+    let (c_me1, me1) = api_call(srv.port, "me", None, None, &[("Cookie", &cookie)]).await;
+    assert_eq!(c_me1, 200);
+    assert_eq!(me1["prefs"], saved);
+
+    // Oversized preferences payload rejected with 400.
+    let (c_big, _) = api_call(
+        srv.port,
+        "prefs",
+        Some(json!({ "pad": "a".repeat(9000) })),
+        None,
+        &[("Cookie", &cookie)],
+    )
+    .await;
+    assert_eq!(c_big, 400);
+}

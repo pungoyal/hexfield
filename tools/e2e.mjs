@@ -260,6 +260,15 @@ try {
   await page.eval(`document.querySelector('#pref-colors [data-color="2"]').click()`);
   await page.eval(`document.querySelector('#pref-emblems [data-emblem="🦊"]').click()`);
   check(await page.eval(`document.querySelector("#pv-glyph").textContent === "🦊"`), "preferences preview updated emblem");
+  // Test Kid Profile + Fun Kid Coach + Voice style picker
+  await page.eval(`document.querySelector('#pref-profile-cards [data-pref-profile="kid"]').click()`);
+  check(await page.eval(`document.body.classList.contains("kid-profile") && document.body.classList.contains("minimal")`), "kid profile activated kid-only mode");
+  await page.eval(`document.querySelector("#pref-kid-coach").click()`);
+  check(await page.eval(`document.body.classList.contains("kid-coach-on")`), "fun kid coach enabled");
+  await page.eval(`document.querySelector('#pref-voice-styles [data-voice-style="captain"]')?.click()`);
+  // Restore Classic Profile & defaults for remaining E2E checks
+  await page.eval(`document.querySelector("#pref-kid-coach").click()`);
+  await page.eval(`document.querySelector('#pref-profile-cards [data-pref-profile="classic"]').click()`);
   await page.eval(`document.querySelector('#pref-colors [data-color="-1"]').click()`);
   await page.eval(`document.querySelector('#pref-emblems [data-emblem=""]').click()`);
   await page.eval(`document.querySelector("#dlg-prefs").close()`);

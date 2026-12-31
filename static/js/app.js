@@ -4,8 +4,8 @@
 import { activateOffline, loadMe, openAccount, setOfflineHandler, wireAccount } from "./account.js";
 import { buildBoard, clearGlow, clearSpotlight, fitBoard, glowCompare, glowFor, highlightNumber, highlightPlayer, highlightResource, onBoardClick, onBoardHover, onBoardKey, previewBuild, renderPieces, renderTargets, wireBoardCamera } from "./board.js";
 import {
-  clearPinnedReview, closeCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, pinReview, playHint,
-  renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint,
+  clearPinnedReview, closeCoach, closeKidCoach, decisionKey, glowSteps, newReviews, optSel, optSteps, pinReview, playHint, playKidHint,
+  renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint, showKidHint,
 } from "./coach.js";
 import {
   applyPreset, clearOffer, copyMatchSummary, dailyKey, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openPrefs, openTrade,
@@ -18,9 +18,9 @@ import {
   appendLog, pinLog, previewHandCost, renderActions, renderBank, renderDice, renderEcon, renderHand, renderPlayers,
   renderStatus, showVenturePeek, wireLog,
 } from "./panels.js";
-import { playSound, speak, stopSpeech, unlockAudio } from "./sound.js";
+import { playSound, previewVoice, speak, stopSpeech, unlockAudio } from "./sound.js";
 import { offline, setOfflineMode } from "./offline.js";
-import { B, G, S, api, awaited, building, can, coachEnabled, localSeats, myDecision, noteServerBuild, prefs, session, setB, setS, setSession, setUpdateHandler } from "./state.js";
+import { B, G, S, api, awaited, building, can, coachEnabled, flushPrefsSync, kidCoachEnabled, localSeats, myDecision, noteServerBuild, prefs, savePref, session, setB, setPrefsHydratedHandler, setS, setSession, setUpdateHandler } from "./state.js";
 import { BUILD_NAMES, human } from "./text.js";
 import { renderTutorial, startTutorial, stopTutorial } from "./tutorial.js";
 import { $, $$, COSTS, RES, VENTURES, SPEEDS, save, setPlayerLook, sleep, store } from "./util.js";
@@ -78,8 +78,7 @@ export function syncSpeedUI() {
 export async function toggleNotify() {
   if (!("Notification" in window)) return;
   if (prefs.notify && Notification.permission === "granted") {
-    prefs.notify = false;
-    save("notify", false);
+    savePref("notify", false);
     if (S) render();
     toast("Turn alerts off", "", "var(--muted)", 1800);
     return;
@@ -89,8 +88,7 @@ export async function toggleNotify() {
     try { perm = await Notification.requestPermission(); } catch { perm = "denied"; }
   }
   if (perm === "granted") {
-    prefs.notify = true;
-    save("notify", true);
+    savePref("notify", true);
     if (S) render();
     toast("Turn alerts on", "We'll ping you when your move arrives in a background tab.", "var(--good)", 2600);
   } else {
@@ -160,9 +158,11 @@ function startUpdateWatch() {
   });
   checkForUpdate();
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) checkForUpdate();
+    if (document.hidden) flushPrefsSync({ keepalive: true });
+    else checkForUpdate();
     syncWakeLock();
   });
+  window.addEventListener("pagehide", () => flushPrefsSync({ keepalive: true }));
   updateTimer = setInterval(checkForUpdate, 60000);
 }
 
@@ -221,6 +221,20 @@ function registerServiceWorker() {
 
 export async function boot() {
   wireUI();
+  setPrefsHydratedHandler(() => {
+    syncSoundBtn();
+    syncSpeedUI();
+    $("#reason-on").checked = !!prefs.reasons;
+    $("#log").classList.toggle("no-why", !prefs.reasons);
+    $("#autoroll").checked = !!prefs.autoroll;
+    $("#mute-offers").checked = !!prefs.mute;
+    $("#marks").checked = !!prefs.marks;
+    document.body.classList.toggle("marks", !!prefs.marks);
+    setPlayerLook(S && !S.spectator ? S.human : -1, prefs.color, prefs.emblem);
+    syncExperienceUI(false);
+    if ($("#dlg-prefs")?.open) renderPrefs();
+    if (S) render();
+  });
   registerServiceWorker();
   setOfflineHandler(enterOfflineMode);
   $("#btn-offline")?.addEventListener("click", tryGoOnline);
@@ -263,7 +277,7 @@ export function enter(st) {
   clearAutoRoll();
   setPlayerLook(st.spectator ? -1 : st.human, prefs.color, prefs.emblem);
   // Apply per-seat Kid Mode when resuming/switching seats in a Family Table pass-and-play game
-  const fam = !session.replay && st.mode === "hotseat" ? store("familySeats", {})?.[st.gid] : null;
+  const fam = !session.replay && !prefs.kidProfile && st.mode === "hotseat" ? store("familySeats", {})?.[st.gid] : null;
   if (fam && typeof fam[st.human] === "boolean" && prefs.minimal !== fam[st.human]) {
     prefs.minimal = fam[st.human];
     save("minimal", prefs.minimal);
@@ -289,6 +303,7 @@ export function enter(st) {
   $("#log").replaceChildren();
   G.logStick = true;
   $("#coach-out").replaceChildren();
+  closeKidCoach();
   for (const el of $$("#toasts .toast:not(.toast-update)")) el.remove(); // verdicts and news of the game you just left
   for (const f of $$(".fly")) f.remove();
   $("#players").classList.remove("open");
@@ -325,8 +340,7 @@ export async function newGame(opts) {
 
 export async function startGuidedGame() {
   for (const d of $$("dialog[open]")) d.close();
-  prefs.minimal = true;
-  save("minimal", true);
+  savePref("minimal", true);
   syncExperienceUI(false);
   try {
     const st = await newGame({
@@ -343,10 +357,8 @@ export async function startGuidedGame() {
 
 export async function startOpeningDrill() {
   for (const d of $$("dialog[open]")) d.close();
-  prefs.minimal = false;
-  prefs.coach = true;
-  save("minimal", false);
-  save("coach", true);
+  savePref("minimal", false);
+  savePref("coach", true);
   syncExperienceUI(false);
   try {
     G.drill = true;
@@ -626,13 +638,19 @@ export function render() {
   }
   const voiceBtn = $("#btn-voice");
   if (voiceBtn) {
-    const showVoice = prefs.minimal && !session.replay && "speechSynthesis" in window;
+    const showVoice = (prefs.minimal || prefs.voice) && !session.replay && "speechSynthesis" in window;
     voiceBtn.hidden = !showVoice;
     voiceBtn.setAttribute("aria-pressed", String(!!prefs.voice));
-    voiceBtn.title = prefs.voice ? "Read-aloud voice on — click to mute" : "Read Kid Mode prompts aloud";
+    voiceBtn.title = prefs.voice ? "Read-aloud voice on — click to mute" : "Read prompts aloud";
+  }
+  const kidCoachBtn = $("#btn-kid-coach");
+  if (kidCoachBtn) {
+    const showOwl = kidCoachEnabled() && !session.replay && !S.spectator && !S.lobby && S.phase !== "game_over";
+    kidCoachBtn.hidden = !showOwl;
+    kidCoachBtn.disabled = !(myDecision() || S.pending_offer);
   }
   renderTutorial(S);
-  if (prefs.minimal && prefs.voice && !session.replay && !S.spectator) {
+  if (prefs.voice && !session.replay && !S.spectator) {
     const statusTxt = $("#status")?.textContent?.trim();
     if (statusTxt && (myDecision() || S.pending_offer || S.phase === "game_over")) speak(statusTxt);
   }
@@ -683,11 +701,18 @@ export function wireUI() {
   };
   $("#btn-study-close").onclick = () => setStudy(false);
   $("#btn-minimal")?.addEventListener("click", () => toggleMinimal());
+  $("#btn-kid-coach")?.addEventListener("click", () => showKidHint());
+  $("#kid-coach-card")?.addEventListener("click", (e) => {
+    const actBtn = e.target.closest("[data-kc]");
+    if (!actBtn) return;
+    if (actBtn.dataset.kc === "play") playKidHint();
+    else closeKidCoach();
+  });
   $("#btn-voice")?.addEventListener("click", () => {
-    prefs.voice = !prefs.voice;
-    save("voice", prefs.voice);
+    savePref("voice", !prefs.voice);
     if (!prefs.voice) stopSpeech();
-    else speak("Voice helper is on! Have fun playing!");
+    else previewVoice();
+    if ($("#dlg-prefs")?.open) renderPrefs();
     render();
   });
   $("#new-learn")?.addEventListener("click", () => startGuidedGame());
@@ -736,8 +761,7 @@ export function wireUI() {
   document.addEventListener("pointerdown", tryUnlockAudio, { passive: true });
   document.addEventListener("keydown", tryUnlockAudio, { passive: true });
   $("#btn-sound")?.addEventListener("click", () => {
-    prefs.sound = !prefs.sound;
-    save("sound", prefs.sound);
+    savePref("sound", !prefs.sound);
     syncSoundBtn();
     if (prefs.sound) unlockAudio().then((ok) => { if (ok) playSound("tick"); });
   });
@@ -832,11 +856,13 @@ export function wireUI() {
     }
   });
 
-  // Quick presets in Set the Table
-  $("#new-presets")?.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-preset]");
-    if (b) applyPreset(b.dataset.preset);
-  });
+  // Quick presets in Set the Table (both adult & Kid Profile adventures)
+  for (const id of ["#new-presets", "#kid-presets"]) {
+    $(id)?.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-preset]");
+      if (b) applyPreset(b.dataset.preset);
+    });
+  }
   // phones size the board to what the tray leaves (it grows with ventures and warnings)
   new ResizeObserver(() => document.documentElement.style.setProperty("--tray-h", `${$(".tray").offsetHeight}px`)).observe($(".tray"));
   // phones show the players as a strip of counters: a tap opens the full cards, another or outside click closes them
@@ -960,25 +986,23 @@ export function wireUI() {
   const reasons = $("#reason-on");
   reasons.checked = prefs.reasons;
   $("#log").classList.toggle("no-why", !prefs.reasons);
-  reasons.onchange = () => { prefs.reasons = reasons.checked; save("reasons", prefs.reasons); $("#log").classList.toggle("no-why", !prefs.reasons); };
+  reasons.onchange = () => { savePref("reasons", reasons.checked); $("#log").classList.toggle("no-why", !prefs.reasons); };
 
   syncSpeedUI();
-  $("#speed").onchange = (e) => { prefs.speed = e.target.value; save("speed", prefs.speed); syncSpeedUI(); e.target.blur(); };
+  $("#speed").onchange = (e) => { savePref("speed", e.target.value); syncSpeedUI(); e.target.blur(); };
   $("#btn-speed")?.addEventListener("click", () => {
     const order = ["fast", "normal", "slow"];
-    prefs.speed = order[(order.indexOf(prefs.speed) + 1) % order.length];
-    save("speed", prefs.speed);
+    savePref("speed", order[(order.indexOf(prefs.speed) + 1) % order.length]);
     syncSpeedUI();
     toast(`Bot speed: ${prefs.speed}`, "", "var(--muted)", 1200);
   });
   $("#autoroll").checked = prefs.autoroll;
-  $("#autoroll").onchange = (e) => { prefs.autoroll = e.target.checked; save("autoroll", prefs.autoroll); maybeAutoRoll(); if ($("#dlg-prefs")?.open) renderPrefs(); };
+  $("#autoroll").onchange = (e) => { savePref("autoroll", e.target.checked); maybeAutoRoll(); if ($("#dlg-prefs")?.open) renderPrefs(); };
 
   // no trade offers from bots: kept in this browser, and told to each game you play
   $("#mute-offers").checked = prefs.mute;
   $("#mute-offers").onchange = async (e) => {
-    prefs.mute = e.target.checked;
-    save("mute", prefs.mute);
+    savePref("mute", e.target.checked);
     if ($("#dlg-prefs")?.open) renderPrefs();
     if (!S || session.replay || S.spectator) return;
     try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
@@ -1062,7 +1086,7 @@ export function wireUI() {
   const marks = $("#marks");
   marks.checked = prefs.marks;
   document.body.classList.toggle("marks", prefs.marks);
-  marks.onchange = () => { prefs.marks = marks.checked; save("marks", prefs.marks); document.body.classList.toggle("marks", prefs.marks); if ($("#dlg-prefs")?.open) renderPrefs(); };
+  marks.onchange = () => { savePref("marks", marks.checked); document.body.classList.toggle("marks", prefs.marks); if ($("#dlg-prefs")?.open) renderPrefs(); };
 
   // Mouse clicks on chrome buttons & switches should never trap focus (while preserving keyboard Tab + Space)
   for (const sel of [".topbar", ".camera-hud", ".log-opts", ".coach-head"]) {
@@ -1131,9 +1155,14 @@ export function toggleFullscreen(force) {
 
 // ------------------------------------------------------------------ coach & minimal no-distraction UI
 export function syncExperienceUI(animate = false) {
+  if (prefs.kidProfile && !prefs.minimal) {
+    savePref("minimal", true);
+  }
   const minimal = !!prefs.minimal;
   const coached = coachEnabled();
   document.body.classList.toggle("minimal", minimal);
+  document.body.classList.toggle("kid-profile", !!prefs.kidProfile);
+  document.body.classList.toggle("kid-coach-on", kidCoachEnabled());
   document.body.classList.toggle("coach-off", !coached);
   const btn = $("#btn-minimal");
   if (btn) {
@@ -1143,6 +1172,7 @@ export function syncExperienceUI(animate = false) {
     btn.title = `${label} (Shift+X)`;
   }
   if (minimal) $("#recap")?.classList.remove("show");
+  if (!kidCoachEnabled()) closeKidCoach();
   if (!coached && !session.replay) {
     closeCoach();
     if (!isWideMonitor() && document.body.classList.contains("study-open") && !document.body.classList.contains("study-log")) {
@@ -1157,8 +1187,11 @@ export function syncExperienceUI(animate = false) {
 }
 
 export function toggleMinimal(force) {
-  prefs.minimal = force === undefined ? !prefs.minimal : !!force;
-  save("minimal", prefs.minimal);
+  if (prefs.kidProfile && force !== true) {
+    toast("🌟 Kid Profile is active", "Switch profiles anytime in Preferences (Shift+P).", "var(--brass)", 2600);
+    return;
+  }
+  savePref("minimal", force === undefined ? !prefs.minimal : !!force);
   syncExperienceUI(true);
   toast(
     prefs.minimal ? "★ Kid Mode on!" : "Full table UI",
@@ -1169,14 +1202,24 @@ export function toggleMinimal(force) {
 }
 
 export function toggleCoach(force) {
-  if (prefs.minimal && force !== false) {
-    prefs.minimal = false;
-    save("minimal", false);
-    prefs.coach = true;
-  } else {
-    prefs.coach = force === undefined ? !prefs.coach : !!force;
+  if (prefs.kidProfile) {
+    savePref("kidCoach", force === undefined ? !prefs.kidCoach : !!force);
+    syncExperienceUI(false);
+    if (S) render();
+    toast(
+      prefs.kidCoach ? "🦉 Owl Helper on!" : "Owl Helper off",
+      prefs.kidCoach ? "Tap Help whenever you want a fun move tip!" : "Zero hints — pure island play!",
+      prefs.kidCoach ? "var(--brass)" : "var(--muted)",
+      2200,
+    );
+    return;
   }
-  save("coach", prefs.coach);
+  if (prefs.minimal && force !== false) {
+    savePref("minimal", false);
+    savePref("coach", true);
+  } else {
+    savePref("coach", force === undefined ? !prefs.coach : !!force);
+  }
   syncExperienceUI(true);
   toast(
     coachEnabled() ? "Coach on" : "Coach off",

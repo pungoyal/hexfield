@@ -5,9 +5,10 @@ import { clearGlow, fitBoard, glowCompare, glowFor } from "./board.js";
 import { openInfo } from "./dialogs.js";
 import { isWideMonitor, openModal, setCockpitCollapsed, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
-import { G, S, api, coachEnabled, myDecision, session } from "./state.js";
+import { speak } from "./sound.js";
+import { B, G, S, api, coachEnabled, kidCoachEnabled, myDecision, session } from "./state.js";
 import { ACCURACY_NOTE, FAME_LOST, accuracy, describeStep, engineLine, human, plain, production, scored, short, symbol, totalLost } from "./text.js";
-import { $, $$, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.js";
+import { $, $$, RES, VERDICT_COLORS, esc, pc, resIcon, setHTML, sleep } from "./util.js";
 
 export function setStudy(open, focus = "coach") {
   const on = !!open;
@@ -80,7 +81,14 @@ export function restoreReviewGlow() {
     glowCompare(pinnedRev.dataset.b ? JSON.parse(pinnedRev.dataset.b) : null, pinnedRev.dataset.a ? JSON.parse(pinnedRev.dataset.a) : null);
   }
 }
-export function closeCoach() { $("#coach-out").replaceChildren(); G.hintKey = null; optSel = null; pinnedRev = null; unpinReviews(); clearGlow(); }
+export function closeKidCoach() {
+  const card = $("#kid-coach-card");
+  if (card) { card.hidden = true; card.replaceChildren(); }
+  G.kidHintSteps = null;
+  G.hintKey = null;
+  clearGlow();
+}
+export function closeCoach() { $("#coach-out").replaceChildren(); closeKidCoach(); G.hintKey = null; optSel = null; pinnedRev = null; unpinReviews(); clearGlow(); }
 
 // ------------------------------------------------------------------ coach
 export function newReviews() {
@@ -247,20 +255,139 @@ export function playableHint(a) {
   return a && !["macro", "discard", "trade", "propose"].includes(a[0]);
 }
 
+function kidTipFor(opt) {
+  const steps = opt.steps || [opt.action];
+  const primary = steps.find((a) => ["settle", "town", "trail", "bandit", "buy_venture", "play_ranger", "play_pathfinder", "play_hoard", "play_windfall", "roll", "end"].includes(a?.[0])) || steps[0];
+  const hasBank = steps.some((a) => a?.[0] === "bank");
+  const cap = (r) => (r ? r[0].toUpperCase() + r.slice(1) : "");
+  if (!primary) return { title: "Owl tip!", body: "Let's check your cards and pick a fun move!" };
+  switch (primary[0]) {
+    case "settle": {
+      const v = B?.vertices?.[primary[1]];
+      const hexes = (v?.hexes || []).map((h) => B.hexes[h]).filter((h) => h?.res);
+      const resList = [...new Set(hexes.map((h) => cap(h.res)))].join(", ");
+      const nums = [...new Set(hexes.map((h) => h.num).filter(Boolean))].sort((a, b) => a - b).join(" & ");
+      const lead = hasBank ? "Swap at the Bank, then build a village on the glowing spot!" : "Build a village on the glowing spot!";
+      return {
+        title: "Awesome village spot!",
+        body: resList ? `${lead} It earns ${resList}${nums ? ` on ${nums}` : ""}!` : lead,
+      };
+    }
+    case "town":
+      return {
+        title: "Time for a shiny Town!",
+        body: hasBank
+          ? "Swap at the Bank, then upgrade the glowing village into a Town for 2 ★ and double cards!"
+          : "Upgrade the glowing village into a Town for 2 ★ and double cards!",
+      };
+    case "trail":
+      return {
+        title: "Build a trail!",
+        body: hasBank
+          ? "Swap at the Bank, then build a trail on the glowing path to reach new spots!"
+          : "Build a trail on the glowing path to grow your island road!",
+      };
+    case "bandit":
+      return { title: "Move the Bandit!", body: "Tap the glowing hex to move the Bandit and slow down the leader!" };
+    case "buy_venture":
+      return { title: "Mystery Special Card!", body: "Grab a Special Card — it could be a Ranger, free trails, or a secret ★!" };
+    case "bank":
+      return { title: "Smart Bank swap!", body: `Swap ${cap(RES[primary[1]])} for ${cap(RES[primary[2]])} at the Bank to get closer to building!` };
+    case "play_ranger":
+      return { title: "Play your Ranger!", body: "Use your Ranger card to shoo the Bandit away and earn Great Patrol!" };
+    case "play_pathfinder":
+      return { title: "Free Trails!", body: "Play Pathfinder to build two brand-new trails for free!" };
+    case "play_windfall":
+      return { title: "Bonus Cards!", body: "Play Windfall to pick any 2 free resource cards from the Bank!" };
+    case "play_hoard":
+      return { title: "Super Card Magnet!", body: "Play Hoard to collect everyone's cards of one resource!" };
+    case "roll":
+      return { title: "Roll the dice!", body: "Tap Roll dice to see which islands produce cards!" };
+    case "end":
+      return { title: "Great turn!", body: "You're all set — tap Done to let the next player roll!" };
+    default:
+      return { title: "Owl idea!", body: human(opt.text) };
+  }
+}
+
+export async function showKidHint() {
+  if (!S || !kidCoachEnabled()) return;
+  if (!myDecision() && !S.pending_offer) {
+    toast("🦉 Owl Helper", "Wait for your turn — I'll help as soon as it's your move!", "var(--brass)", 2400);
+    return;
+  }
+  if (S.pending_offer) return askCoachOffer();
+  const card = $("#kid-coach-card");
+  if (!card) return;
+  const reqKey = decisionKey();
+  card.hidden = false;
+  card.innerHTML = `<div class="kc-row"><span class="kc-owl" aria-hidden="true">🦉</span><div class="kc-txt"><b>Thinking…</b><p>Looking for a super fun move!</p></div></div>`;
+  try {
+    const st = await api("hint");
+    apply(st);
+    if (!S || !kidCoachEnabled() || card.hidden || decisionKey() !== reqKey) return;
+    const opt = st.hint?.options?.[0];
+    if (!opt) {
+      card.innerHTML = `<div class="kc-row"><span class="kc-owl" aria-hidden="true">🦉</span><div class="kc-txt"><b>All set!</b><p>Nothing tricky here — tap Done whenever you're ready!</p></div><button class="btn ghost icon-only" data-kc="close" aria-label="Close">✕</button></div>`;
+      return;
+    }
+    const steps = opt.steps || [opt.action];
+    const canPlay = steps.every(playableHint);
+    G.hintKey = decisionKey();
+    G.kidHintSteps = canPlay ? steps : null;
+    glowSteps(steps, 0);
+    const tip = kidTipFor(opt);
+    card.innerHTML = `<div class="kc-row">
+        <span class="kc-owl" aria-hidden="true">🦉</span>
+        <div class="kc-txt"><b>${esc(tip.title)}</b><p>${esc(tip.body)}</p></div>
+        <button class="btn ghost icon-only" data-kc="close" aria-label="Close Owl tip">✕</button>
+      </div>
+      <div class="kc-acts">
+        ${canPlay ? `<button class="btn primary" type="button" data-kc="play">✨ Do it for me!</button>` : ""}
+        <button class="btn ghost" type="button" data-kc="close">Got it!</button>
+      </div>`;
+    speak(`${tip.title} ${tip.body}`, { raw: true, priority: true });
+  } catch (e) {
+    card.innerHTML = `<div class="kc-row"><span class="kc-owl" aria-hidden="true">🦉</span><div class="kc-txt"><b>Oops!</b><p>${esc(e.message)}</p></div><button class="btn ghost icon-only" data-kc="close" aria-label="Close">✕</button></div>`;
+  }
+}
+
+export async function playKidHint() {
+  const steps = G.kidHintSteps;
+  if (!steps) return;
+  closeKidCoach();
+  for (const a of steps) if (!(await act(a))) break;
+  clearGlow();
+}
+
 // the coach's verdict on a bot's offer, in one line; Space follows it
 export async function askCoachOffer() {
   const box = $("#bo-hint");
-  if (!coachEnabled()) { box.textContent = ""; box.className = "bo-coach"; return; }
+  const kidOwl = kidCoachEnabled();
+  if (!coachEnabled() && !kidOwl) { box.textContent = ""; box.className = "bo-coach"; return; }
   const offer = JSON.stringify(S.pending_offer);
   const from = S.players[S.pending_offer.from].name;
   box.className = "bo-coach";
   box.removeAttribute("title");
-  box.innerHTML = `<span class="tag">Coach</span><span class="muted">thinking…</span>`;
+  box.innerHTML = kidOwl
+    ? `<span class="tag">🦉 Owl</span><span class="muted">checking this swap…</span>`
+    : `<span class="tag">Coach</span><span class="muted">thinking…</span>`;
   try {
     const st = await api("hint");
     if (JSON.stringify(S.pending_offer) !== offer) return; // answered meanwhile
     const h = st.hint;
-    setObvious($("#dlg-botoffer"), h.accept ? $("#bo-yes") : $("#bo-no"));
+    if (!kidOwl) setObvious($("#dlg-botoffer"), h.accept ? $("#bo-yes") : $("#bo-no"));
+    if (kidOwl) {
+      const msg = h.accept
+        ? "Yay! This is a great swap for you!"
+        : S.players[S.pending_offer.from].fame >= (S.win_fame || 10) - 2
+          ? `Careful — ${from} is super close to winning!`
+          : "Hmm, better keep your cards this time!";
+      box.className = `bo-coach ${h.accept ? "yes" : "no"}`;
+      box.innerHTML = `<span class="tag">🦉 Owl</span><b>${h.accept ? "Good swap!" : "Keep your cards"}</b><span class="muted">${esc(msg)}</span>`;
+      speak(msg, { raw: true });
+      return;
+    }
     // the coach declines small gains (and anything that feeds a player on 8+): say which
     const fame = Math.abs(h.gain).toFixed(2);
     const why = h.accept ? `worth +${fame} fame to you`

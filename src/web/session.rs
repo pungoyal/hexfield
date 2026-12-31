@@ -1571,6 +1571,16 @@ impl JsonBody {
             .and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok())
     }
 
+    pub fn to_value(&self) -> Value {
+        let mut out = Map::with_capacity(self.fields.len());
+        for (k, raw) in &self.fields {
+            if let Ok(v) = serde_json::from_str::<Value>(raw.get()) {
+                out.insert(k.clone(), v);
+            }
+        }
+        Value::Object(out)
+    }
+
     pub fn get_str(&self, key: &str) -> Option<String> {
         self.get_value(key)
             .and_then(|v| v.as_str().map(str::to_owned))

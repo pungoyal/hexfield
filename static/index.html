@@ -55,7 +55,8 @@
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
       <button class="btn ghost icon-only" id="btn-sound" aria-pressed="true" aria-label="Mute tabletop sound effects" title="Mute tabletop sound effects"><svg><use href="#i-sound-on"/></svg></button>
-      <button class="btn ghost icon-only" id="btn-voice" aria-pressed="false" aria-label="Read prompts aloud" title="Read Kid Mode prompts aloud" hidden>🗣️</button>
+      <button class="btn ghost icon-only" id="btn-voice" aria-pressed="false" aria-label="Read prompts aloud" title="Read prompts aloud" hidden>🗣️</button>
+      <button class="btn ghost kid-coach-btn" id="btn-kid-coach" type="button" title="Ask Owl Helper for a fun tip!" hidden>🦉<span>Help</span></button>
       <button class="btn ghost icon-only" id="btn-notify" aria-pressed="false" aria-label="Enable background turn alerts" title="Notify me when it's my turn in a background tab" hidden>🔔</button>
       <div class="emote-wrap" id="emote-wrap" hidden>
         <button class="btn ghost icon-only" id="btn-emote" aria-expanded="false" aria-label="Send a table reaction" title="Send a quick reaction">😊</button>
@@ -125,6 +126,7 @@
     </div>
     <div class="recap" id="recap" role="status" aria-live="polite"></div>
     <div class="guide-card" id="guide-card" role="region" aria-label="Guided first game" hidden></div>
+    <div class="kid-coach-card" id="kid-coach-card" role="region" aria-label="Owl Coach helper" hidden></div>
     <div class="victims" id="victims" popover></div>
     <div class="tip" id="tip" role="tooltip"></div>
   </main>
@@ -205,8 +207,29 @@
       </div>
       <button class="btn ghost icon-only" type="button" id="new-open-prefs" aria-label="Open Preferences" title="Preferences — your piece color, emblem, sound &amp; defaults"><svg><use href="#i-prefs"/></svg></button>
     </div>
-    <div class="sec-kicker">Quick start presets</div>
-    <div class="presets" id="new-presets" role="group" aria-label="Quick presets">
+    <div class="kid-new-panel" id="kid-new-panel" hidden>
+      <div class="sec-kicker">Pick your adventure</div>
+      <div class="presets kid-presets" id="kid-presets" role="group" aria-label="Kid adventures">
+        <button class="preset preset-kid" type="button" data-preset="kid-quick">
+          <span class="pr-title">🌟 Quick Island</span>
+          <span class="pr-meta">First to 8 ★ · Gentle bots</span>
+        </button>
+        <button class="preset preset-kid" type="button" data-preset="kid-adventure">
+          <span class="pr-title">🏝️ Big Adventure</span>
+          <span class="pr-meta">First to 10 ★ · Friendly Bandit</span>
+        </button>
+        <button class="preset preset-kid" type="button" data-preset="kid-smart">
+          <span class="pr-title">⚡ Smart Bots</span>
+          <span class="pr-meta">Tricky bots · 10 ★</span>
+        </button>
+        <button class="preset preset-kid" type="button" data-preset="kid-family">
+          <span class="pr-title">👨‍👩‍👧 Play Together</span>
+          <span class="pr-meta">Pass &amp; play on one screen</span>
+        </button>
+      </div>
+    </div>
+    <div class="sec-kicker adult-only">Quick start presets</div>
+    <div class="presets adult-only" id="new-presets" role="group" aria-label="Quick presets">
       <button class="preset" type="button" data-preset="classic">
         <span class="pr-title">Classic 4P</span>
         <span class="pr-meta">3 Hard bots · 19 hexes</span>
@@ -228,7 +251,7 @@
         <span class="pr-meta">Gentle &amp; friendly</span>
       </button>
     </div>
-    <div class="sec-kicker">Table setup</div>
+    <div class="sec-kicker adult-only">Table setup</div>
     <div class="setup-bento">
       <div class="setup-card">
         <fieldset class="seg"><legend>Who plays</legend>
@@ -334,7 +357,7 @@
       </div>
       <div class="new-foot-r">
         <button class="btn ghost" value="cancel" id="new-cancel" data-key="Esc" formnovalidate>Cancel</button>
-        <button class="btn primary obvious" value="start" data-key="↵" autofocus>Start game →</button>
+        <button class="btn primary obvious" id="new-start-btn" value="start" data-key="↵" autofocus>Start game →</button>
       </div>
     </div>
   </form>
@@ -363,8 +386,18 @@
     </div>
   </div>
   <div class="prefs-sec">
-    <div class="sec-kicker">2. Experience &amp; coaching</div>
-    <div class="exp-cards" id="pref-exp-cards" role="radiogroup" aria-label="Experience mode">
+    <div class="sec-kicker">2. Profile &amp; coaching</div>
+    <div class="profile-cards" id="pref-profile-cards" role="radiogroup" aria-label="Profile mode">
+      <button type="button" class="exp-card" data-pref-profile="classic">
+        <div class="ec-top"><b>🧑 Classic Profile</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Full tabletop with strategy telemetry, all game modes, and optional Coach.</p>
+      </button>
+      <button type="button" class="exp-card exp-card-kid" data-pref-profile="kid">
+        <div class="ec-top"><b>🌟 Kid Profile</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Kid-only everywhere: simple Play screen, golden stars, Sticker Shelf, and optional Owl Helper.</p>
+      </button>
+    </div>
+    <div class="exp-cards" id="pref-exp-cards" role="radiogroup" aria-label="Coaching mode" style="margin-top:8px">
       <button type="button" class="exp-card" data-pref-exp="full">
         <div class="ec-top"><b>Full + Coach</b><span class="ec-check" aria-hidden="true"></span></div>
         <p>Live move reviews, hints, trade unlock pills, and progress analytics.</p>
@@ -374,16 +407,36 @@
         <p>Zero hints, zero pip ratings. Pure unassisted tabletop strategy.</p>
       </button>
       <button type="button" class="exp-card" data-pref-exp="minimal">
-        <div class="ec-top"><b>★ Kid Mode</b><span class="ec-check" aria-hidden="true"></span></div>
-        <p>Golden stars, big tactile buttons, friendly quips, and confetti.</p>
+        <div class="ec-top"><b>★ Quick Kid Mode</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Simple kid tabletop for this session without switching to Kid-Only profile.</p>
       </button>
     </div>
+    <label class="comfort-row kid-coach-toggle" id="pref-kid-coach-row" style="margin-top:8px">
+      <div>
+        <div>🦉 Fun Kid Coach (Helpful Owl)</div>
+        <small class="muted">Adds a friendly Help! button that highlights &amp; explains a fun move whenever you ask — zero unsolicited hints.</small>
+      </div>
+      <input type="checkbox" class="pill-toggle" id="pref-kid-coach">
+    </label>
   </div>
   <div class="prefs-sec">
-    <div class="sec-kicker">3. Table comfort &amp; accessibility</div>
+    <div class="sec-kicker">3. Voice &amp; table comfort</div>
     <div class="comfort-grid">
       <label class="comfort-row"><span>🔊 Tabletop Sound Effects</span><input type="checkbox" class="pill-toggle" id="pref-sound"></label>
-      <label class="comfort-row" id="pref-voice-row"><span>🗣️ Kid Read-Aloud Voice</span><input type="checkbox" class="pill-toggle" id="pref-voice"></label>
+      <label class="comfort-row" id="pref-voice-row"><span>🗣️ Read-Aloud Voice</span><input type="checkbox" class="pill-toggle" id="pref-voice"></label>
+      <div class="voice-studio comfort-span" id="pref-voice-studio">
+        <div class="vs-row">
+          <span class="vs-lbl">Voice style</span>
+          <div class="voice-styles" id="pref-voice-styles" role="radiogroup" aria-label="Voice style"></div>
+        </div>
+        <div class="vs-row">
+          <label class="vs-lbl" for="pref-voice-name">Narrator voice</label>
+          <div class="vs-pick">
+            <select id="pref-voice-name"></select>
+            <button type="button" class="btn ghost vs-test" id="pref-voice-test">🔊 Preview</button>
+          </div>
+        </div>
+      </div>
       <div class="comfort-row">
         <span>⚡ Bot Speed</span>
         <div class="mini-seg" id="pref-speed" role="radiogroup" aria-label="Bot speed">
@@ -399,7 +452,7 @@
     </div>
   </div>
   <div class="dlg-actions prefs-foot">
-    <span class="muted" style="font-size:12px">✓ Settings save automatically on this device</span>
+    <span class="muted" id="prefs-save-note" style="font-size:12px">✓ Settings save automatically on this device</span>
     <form method="dialog"><button class="btn primary obvious" data-key="↵">Done</button></form>
   </div>
 </dialog>

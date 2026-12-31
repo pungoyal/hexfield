@@ -2,7 +2,7 @@
 
 import { clearSpotlight, fitBoard, syncDrawerClearance } from "./board.js";
 import { renderDice } from "./panels.js";
-import { playSound } from "./sound.js";
+import { playSound, speakEvent } from "./sound.js";
 import { B, DESKTOP_MQ, G, S, els, prefs } from "./state.js";
 import { hexName } from "./text.js";
 import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./util.js";
@@ -82,7 +82,13 @@ export function effects(evs) {
       toast(prefs.minimal ? "Card taken!" : "Steal", e.msg.replace(/[()]/g, ""), "var(--coach)");
     }
   }
-  if (celebrateKind && prefs.minimal) celebrate(celebrateKind);
+  if (celebrateKind && prefs.minimal) {
+    celebrate(celebrateKind);
+    if (playedWin) speakEvent("win");
+    else if (playedAward) speakEvent("award");
+    else if (playedBuild === "town") speakEvent("town");
+    else if (playedBuild === "build") speakEvent("village");
+  }
   if (botQuip && prefs.minimal) botBubble(botQuip[0], botQuip[1]);
   if (playedWin) playSound("win");
   else if (playedAward) playSound("award");
