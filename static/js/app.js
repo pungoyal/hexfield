@@ -910,6 +910,7 @@ export function syncTakeback() {
 export let undoing = false;
 export async function undo() {
   if (!S?.can_undo || session.replay || undoing || $("#dlg-pass").open) return; // (nobody's turn while the screen changes hands)
+  const targetGid = S.gid;
   clearAutoRoll();
   undoing = true;
   if (S.mode === "hotseat") {
@@ -923,6 +924,11 @@ export async function undo() {
     G.stopPump = true;
     while (G.busy || G.pumping) await sleep(40);
     G.stopPump = false;
+  }
+  // If the table switched games (or undo is no longer valid) while waiting, bail out cleanly.
+  if (!S || S.gid !== targetGid || !S.can_undo || session.replay) {
+    undoing = false;
+    return;
   }
   // forced dialogs (discard, a bot's offer) and the game-over screen give way to the undo
   // (the trade dialog stays: taking back a bank trade leaves you where you made it)

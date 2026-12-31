@@ -310,8 +310,9 @@ try {
   await phone.eval(`document.querySelector("#dlg-trade").close()`);
   // On a phone, triggering Undo shows a toast that must NEVER cover the Undo button in the top bar.
   step = "phone undo toast";
+  await phone.eval(`document.querySelector("#toasts").replaceChildren()`);
   await phone.eval(`document.querySelector("#btn-undo").click()`);
-  await phone.waitFor(`document.querySelectorAll("#toasts .toast").length > 0`, 6000, "undo toast on phone");
+  await phone.waitFor(`[...document.querySelectorAll("#toasts .toast")].some((t) => /Undid/i.test(t.textContent))`, 6000, "undo toast on phone");
   const undoClear = await phone.eval(`(() => {
     const b = document.querySelector("#btn-undo").getBoundingClientRect();
     const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
