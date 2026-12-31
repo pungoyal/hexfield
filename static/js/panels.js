@@ -303,6 +303,11 @@ export function renderStatus(thinker) {
   if (session.replay) {
     text = `Replay${S.phase === "game_over" ? ` — ${name(S.winner)} won` : ""}`;
     p = S.phase === "game_over" ? S.winner : S.actor;
+  } else if (S.spectator) {
+    text = S.phase === "game_over" ? `Watching · ${name(S.winner)} wins`
+      : S.lobby ? "Watching · waiting for players to join"
+      : `Watching · ${name(S.actor)}'s turn`;
+    p = S.phase === "game_over" ? S.winner : S.actor;
   } else if (S.lobby) {
     text = "Waiting for players to join";
   } else if (S.takeback) {

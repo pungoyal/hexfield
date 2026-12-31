@@ -43,6 +43,9 @@ use crate::rng::{PyRandom, Seed, fill_secure_random, new_seed};
 use crate::store;
 
 pub const MODES: [&str; 3] = ["solo", "hotseat", "online"];
+pub const EMOTES: [&str; 6] = ["wave", "gg", "cheer", "sweat", "dice", "clap"];
+pub const EMOTE_COOLDOWN: f64 = 1.5;
+pub const EMOTE_TTL: f64 = 6.0;
 pub const COUNTER_TRIES: usize = 2;
 pub const OFFER_SECONDS: f64 = 30.0;
 pub const HEX_R: f64 = 60.0;
@@ -1156,6 +1159,156 @@ impl TableCore {
         Value::Object(out)
     }
 
+    /// Read-only spectator view: exposes only public board state and public events (never private hands or hidden landmarks until game over).
+    pub fn spectator_view(&self, since: usize) -> Value {
+        let s = &self.s;
+        let reveal_end = s.phase == Phase::Over;
+
+        let mut players = Vec::with_capacity(s.n);
+        for p in 0..s.n {
+            let info = &self.rec.seats[p];
+            players.push(json!({
+                "name": s.names[p],
+                "fame": if reveal_end { s.fame(p) } else { s.public_fame(p) },
+                "hidden_fame": if reveal_end { s.landmarks(p) } else { 0 },
+                "cards": s.hand_size(p),
+                "ventures": s.venture_count(p),
+                "rangers": s.rangers[p],
+                "trail": s.trail_len[p],
+                "left": {
+                    "trail": MAX_TRAILS - s.trails[p].len(),
+                    "village": MAX_VILLAGES - s.villages[p].len(),
+                    "town": MAX_TOWNS - s.towns[p].len(),
+                },
+                "bot": !info.is_human(),
+                "level": info.level,
+                "style": info.style,
+                "open": self.open.contains(&p),
+            }));
+        }
+
+        let events_slice = s.events.as_deref().unwrap_or(&[]);
+        let mut evs = Vec::new();
+        for (i, ev) in events_slice.iter().enumerate().skip(since) {
+            if ev.kind == "private" || ev.kind == "private_steal" {
+                continue;
+            }
+            let p_val = match ev.player {
+                Some(EventPlayer::Single(q)) => json!(q),
+                _ => Value::Null,
+            };
+            let mut item = json!({
+                "i": i,
+                "turn": ev.turn,
+                "p": p_val,
+                "kind": ev.kind,
+                "msg": ev.msg,
+            });
+            if let Some(why) = self.reasons.get(&i)
+                && let Some(obj) = item.as_object_mut()
+            {
+                obj.insert("why".to_string(), Value::String(why.clone()));
+            }
+            evs.push(item);
+        }
+
+        let discards_pending: BTreeMap<String, i32> = s
+            .discards
+            .iter()
+            .map(|(&q, &k)| (q.to_string(), k))
+            .collect();
+
+        let mut out = Map::with_capacity(48);
+        out.insert("gid".to_string(), json!(self.gid));
+        out.insert(
+            "seed".to_string(),
+            json!(if reveal_end {
+                Some(self.seed.to_decimal_string())
+            } else {
+                None
+            }),
+        );
+        out.insert("level".to_string(), json!(self.level()));
+        out.insert("human".to_string(), json!(-1));
+        out.insert("spectator".to_string(), json!(true));
+        out.insert("n".to_string(), json!(s.n));
+        out.insert("mode".to_string(), json!(self.mode));
+        out.insert("options".to_string(), json!(self.rec.options));
+        out.insert("win_fame".to_string(), json!(s.win_fame));
+        out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
+        out.insert("large".to_string(), json!(s.board.large));
+        out.insert("special_build".to_string(), json!(s.special_build));
+        out.insert("version".to_string(), json!(self.version));
+        out.insert("phase".to_string(), json!(s.phase));
+        out.insert(
+            "actor".to_string(),
+            json!(if reveal_end { s.current } else { s.actor() }),
+        );
+        out.insert("current".to_string(), json!(s.current));
+        out.insert("turn".to_string(), json!(s.turn));
+        out.insert("round".to_string(), json!(self.round()));
+        out.insert("last_roll".to_string(), json!(s.last_roll));
+        out.insert("bandit".to_string(), json!(s.bandit));
+        let v_owner: Vec<i64> = s
+            .v_owner
+            .iter()
+            .map(|o| o.map_or(-1, |p| p as i64))
+            .collect();
+        let e_owner: Vec<i64> = s
+            .e_owner
+            .iter()
+            .map(|o| o.map_or(-1, |p| p as i64))
+            .collect();
+        out.insert("v_owner".to_string(), json!(v_owner));
+        out.insert("v_level".to_string(), json!(s.v_level));
+        out.insert("e_owner".to_string(), json!(e_owner));
+        out.insert("players".to_string(), Value::Array(players));
+        out.insert(
+            "longest".to_string(),
+            json!(s.longest.map_or(-1, |p| p as i64)),
+        );
+        out.insert(
+            "patrol".to_string(),
+            json!(s.patrol.map_or(-1, |p| p as i64)),
+        );
+        out.insert("hand".to_string(), json!([0, 0, 0, 0, 0]));
+        out.insert("ventures".to_string(), json!([0, 0, 0, 0, 0]));
+        out.insert("new_ventures".to_string(), json!([0, 0, 0, 0, 0]));
+        out.insert("bank".to_string(), json!(s.bank));
+        out.insert("deck".to_string(), json!(s.deck_size()));
+        out.insert("venture_played".to_string(), json!(s.venture_played));
+        out.insert("free_trails".to_string(), json!(s.free_trails));
+        out.insert("discard_owed".to_string(), json!(0));
+        out.insert("discards_pending".to_string(), json!(discards_pending));
+        out.insert("ratios".to_string(), json!([4, 4, 4, 4, 4]));
+        out.insert("roll_hist".to_string(), json!(s.roll_hist));
+        out.insert("setup_idx".to_string(), json!(s.setup_idx));
+        out.insert("tracker".to_string(), json!({}));
+        out.insert("legal".to_string(), json!({}));
+        out.insert("events".to_string(), Value::Array(evs));
+        out.insert("ev_total".to_string(), json!(events_slice.len()));
+        out.insert("reviews".to_string(), json!([]));
+        out.insert("review_on".to_string(), json!(false));
+        out.insert("mute_offers".to_string(), json!(false));
+        out.insert("pending_offer".to_string(), Value::Null);
+        out.insert("my_offer".to_string(), Value::Null);
+        out.insert("waiting_on".to_string(), json!(self.waiting_on()));
+        out.insert("lobby".to_string(), json!(!self.open.is_empty()));
+        out.insert("can_undo".to_string(), json!(false));
+        out.insert(
+            "winner".to_string(),
+            json!(s.winner.map_or(-1, |p| p as i64)),
+        );
+        out.insert("epoch".to_string(), json!(self.epoch));
+        out.insert("takeback".to_string(), Value::Null);
+        out.insert("takeback_result".to_string(), Value::Null);
+        out.insert("reviewing".to_string(), json!(0));
+        if reveal_end {
+            out.insert("summary".to_string(), self.summary(0));
+        }
+        Value::Object(out)
+    }
+
     pub fn lobby(&self) -> Value {
         let players: Vec<Value> = (0..self.s.n)
             .map(|p| {
@@ -1789,6 +1942,13 @@ impl PendingTracker {
     }
 }
 
+struct EmoteEvent {
+    id: u64,
+    seat: usize,
+    kind: String,
+    at: MonotonicMark,
+}
+
 /// Mutable state of a live game protected by [`WebGame::inner`] (or owned by `LocalSession`).
 pub struct WebGameInner {
     pub table: TableCore,
@@ -1804,6 +1964,10 @@ pub struct WebGameInner {
     local_save_pending: bool,
     serial: u64,
     monotonic_epoch: MonotonicMark,
+    emote_seq: u64,
+    emote: Option<EmoteEvent>,
+    last_emote: HashMap<usize, MonotonicMark>,
+    pub rematch_gid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     version_tx: Option<watch::Sender<u64>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1889,6 +2053,10 @@ impl WebGameInner {
             local_save_pending: false,
             serial: 0,
             monotonic_epoch: monotonic_now(),
+            emote_seq: 0,
+            emote: None,
+            last_emote: HashMap::new(),
+            rematch_gid: None,
             #[cfg(not(target_arch = "wasm32"))]
             version_tx,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2000,6 +2168,12 @@ impl WebGameInner {
                     self.mute_offers(seat, body.get_truthy("mute_offers"));
                 }
             }
+            "emote" if post => {
+                let kind = body
+                    .get_str("kind")
+                    .ok_or_else(|| RouteError::bad("missing emote kind"))?;
+                self.send_emote(seat, &kind)?;
+            }
             _ => return Err(RouteError::not_found("unknown route")),
         }
         if let Some(ep) = ep
@@ -2083,8 +2257,55 @@ impl WebGameInner {
         Some(self.prepare_save_payload())
     }
 
+    pub fn send_emote(&mut self, seat: usize, kind: &str) -> Result<(), IllegalAction> {
+        if !EMOTES.contains(&kind) {
+            return Err(IllegalAction::new("unknown reaction"));
+        }
+        let now = monotonic_now();
+        if let Some(&prev) = self.last_emote.get(&seat)
+            && monotonic_elapsed(prev) < EMOTE_COOLDOWN
+        {
+            return Err(IllegalAction::new("wait a moment before reacting again"));
+        }
+        self.last_emote.insert(seat, now);
+        self.emote_seq += 1;
+        self.emote = Some(EmoteEvent {
+            id: self.emote_seq,
+            seat,
+            kind: kind.to_string(),
+            at: now,
+        });
+        self.bump();
+        Ok(())
+    }
+
+    fn attach_live_meta(&self, out: &mut Value) {
+        let Some(obj) = out.as_object_mut() else {
+            return;
+        };
+        if let Some(ref em) = self.emote
+            && monotonic_elapsed(em.at) < EMOTE_TTL
+        {
+            obj.insert(
+                "emote".to_string(),
+                json!({ "id": em.id, "seat": em.seat, "kind": em.kind }),
+            );
+        }
+        if let Some(ref next_gid) = self.rematch_gid {
+            obj.insert("rematch_gid".to_string(), Value::String(next_gid.clone()));
+        }
+    }
+
     pub fn view(&self, seat: Option<usize>, since: usize, reveal: bool) -> Value {
-        self.table.view(seat, since, reveal, self.reviewing())
+        let mut out = self.table.view(seat, since, reveal, self.reviewing());
+        self.attach_live_meta(&mut out);
+        out
+    }
+
+    pub fn spectator_view(&self, since: usize) -> Value {
+        let mut out = self.table.spectator_view(since);
+        self.attach_live_meta(&mut out);
+        out
     }
 
     pub fn lobby(&self) -> Value {
@@ -3107,6 +3328,56 @@ impl WebGame {
             opts.owner,
             opts.home_dir,
         )
+    }
+
+    /// Deal a fresh board for the exact same table (keeping seated human names and bearer keys).
+    pub fn rematch(&self) -> Result<Arc<Self>, IllegalAction> {
+        let (rec, saved, review, persist, owner, home_dir) = {
+            let guard = self.lock();
+            if guard.table.s.phase != Phase::Over {
+                return Err(IllegalAction::new("finish the game before a rematch"));
+            }
+            if let Some(ref existing) = guard.rematch_gid {
+                return Err(IllegalAction::new(format!(
+                    "rematch already started ({existing})"
+                )));
+            }
+            let mut seats = guard.table.rec.seats.clone();
+            rotate_bot_names(&mut seats);
+            let mut meta = Map::new();
+            meta.insert("mode".to_string(), Value::String(guard.table.mode.clone()));
+            let rec = Record::new(new_seed(), seats, guard.table.rec.options, meta, true);
+
+            let mut saved = Map::new();
+            let mut tok_map = Map::new();
+            for (t, &q) in &guard.tokens {
+                tok_map.insert(t.clone(), json!(q));
+            }
+            saved.insert("tokens".to_string(), Value::Object(tok_map));
+            saved.insert("open".to_string(), json!([]));
+            let review = guard
+                .table
+                .review_on
+                .get(&guard.table.human)
+                .copied()
+                .unwrap_or(true);
+            (
+                rec,
+                saved,
+                review,
+                guard.persist,
+                guard.owner.clone(),
+                guard.home_dir.clone(),
+            )
+        };
+        let next = Self::from_parts(rec, Some(saved), None, review, persist, owner, home_dir)?;
+        next.lock().save(true);
+        {
+            let mut guard = self.lock();
+            guard.rematch_gid = Some(next.gid.clone());
+            guard.bump();
+        }
+        Ok(next)
     }
 
     pub fn resume_in(

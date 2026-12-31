@@ -29,10 +29,13 @@ export const G = {
   lastRollGain: null,  // cards the human collected on the last roll
   readyVentures: new Set(), // ventures playable at the last render, so a card rises only as it becomes playable
   me: null,            // who this browser is on the server (account.js)
+  emoteSeen: 0,        // last table emote id already shown
+  wasMineOnline: false,
+  rematchFollowed: null,
 };
 export const prefs = { speed: store("speed", "normal"), autoroll: store("autoroll", true), reasons: store("reasons", true),
   marks: store("marks", false), mute: store("mute", false), sound: store("sound", true),
-  coach: store("coach", true), minimal: store("minimal", false) };
+  coach: store("coach", true), minimal: store("minimal", false), notify: store("notify", false) };
 export const coachEnabled = () => prefs.coach && !prefs.minimal;
 
 // Which game this browser is in, and the seats it may act for. A solo game has one
@@ -41,8 +44,9 @@ export const coachEnabled = () => prefs.coach && !prefs.minimal;
 // Online and offline sessions use separate localStorage keys so offline play never
 // overwrites seat tokens for an active online game.
 let sessionKey = "session";
-export const session = { gid: null, tokens: {}, seat: null, replay: null, ...store(sessionKey, {}) };
+export const session = { gid: null, tokens: {}, seat: null, replay: null, watch: false, ...store(sessionKey, {}) };
 session.replay = null;
+session.watch = false;
 export function useOfflineSession(on) {
   sessionKey = on ? "offlineSession" : "session";
   const saved = store(sessionKey, {});
@@ -51,13 +55,15 @@ export function useOfflineSession(on) {
   const seats = Object.keys(session.tokens).map(Number);
   session.seat = saved.seat ?? (seats[0] ?? null);
   session.replay = null;
+  session.watch = false;
 }
-export function setSession(gid, tokens, seat) {
+export function setSession(gid, tokens, seat, watch = false) {
   session.gid = gid;
   session.tokens = tokens || {};
+  session.watch = !!watch;
   const seats = Object.keys(session.tokens).map(Number);
   session.seat = seat ?? (seats.includes(session.seat) ? session.seat : seats[0] ?? null);
-  save(sessionKey, { gid: session.gid, tokens: session.tokens, seat: session.seat });
+  if (!session.watch) save(sessionKey, { gid: session.gid, tokens: session.tokens, seat: session.seat });
 }
 export const localSeats = () => Object.keys(session.tokens).map(Number);
 export const els = {};        // svg element caches
@@ -79,9 +85,10 @@ export function noteServerBuild(raw) {
 
 // ------------------------------------------------------------------ api
 export async function api(route, body, query = {}) {
-  const token = route === "new" ? null : session.tokens[session.seat] || null;
+  const token = route === "new" || session.watch ? null : session.tokens[session.seat] || null;
   const params = route === "new" ? {} : { since: String(G.evCount) };
   if (session.gid && route !== "new") params.g = session.gid;
+  if (session.watch && ["board", "state", "wait"].includes(route)) params.watch = "1";
   if (G.epoch !== null && G.evCount && route !== "new") params.ep = String(G.epoch);
   for (const [k, v] of Object.entries(query)) params[k] = String(v);
   if (offline.active) return offlineApi(route, body, params, token);

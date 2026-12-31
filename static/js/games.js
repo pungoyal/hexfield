@@ -366,6 +366,15 @@ export function openJoin(st) {
   $("#form-join").elements.name.closest("label").hidden = st.full || named;
   $("#join-ok").textContent = st.full ? "Start my own game" : named ? `Join as ${G.me.user.name}` : "Join";
   $("#form-join").elements.name.required = !st.full && !named;
+  const watchBtn = $("#join-watch");
+  if (watchBtn) {
+    watchBtn.hidden = false;
+    watchBtn.onclick = async () => {
+      dlg.close();
+      setSession(session.gid, {}, null, true);
+      try { enterLive(await api("board")); } catch (e) { toast("Couldn't watch", e.message, "var(--worst)"); }
+    };
+  }
   dlg.dataset.full = st.full ? "1" : "";
   modal(dlg);
 }
@@ -391,11 +400,12 @@ export function renderLobby() {
   const host = S.human === S.players.findIndex((p) => !p.bot);
   const origin = S.lan && onThisComputer() ? `http://${S.lan}:${location.port}` : location.origin;
   const link = `${origin}/?g=${S.gid}`;
+  const watchLink = `${origin}/?g=${S.gid}&watch=1`;
   const reach = onThisComputer() && !S.lan;
   setHTML(box, `<h2>Waiting for players</h2>
     <ul class="seat-list">${S.players.map((p, i) => `<li><span class="dot" style="background:${pc(i)}"></span>${p.open ? `<i class="muted">open seat…</i>` : esc(p.name)}${p.bot ? ` <span class="p-tag">bot</span>` : i === S.human ? ` <span class="p-tag">you</span>` : ""}</li>`).join("")}</ul>
-    <p class="muted">Send the others this link:</p>
-    <div class="invite"><input readonly value="${esc(link)}" aria-label="Invite link" id="invite-link"><button class="btn" id="invite-copy">Copy</button></div>
+    <p class="muted">Send players this invite link:</p>
+    <div class="invite"><input readonly value="${esc(link)}" aria-label="Invite link" id="invite-link"><button class="btn" id="invite-copy">Copy</button><button class="btn ghost" id="watch-copy" data-watch="${esc(watchLink)}" title="Copy a read-only spectator link (all hands stay hidden)">Watch link</button></div>
     ${reach ? `<p class="muted warn-note">Other devices can't reach this address. Stop the server and start it with <code>hexfield-web --lan</code>.</p>` : ""}
     ${host ? `<div class="dlg-actions"><button class="btn primary" id="lobby-start" title="Bots take the seats nobody has joined">Start now with bots in the open seats</button></div>` : `<p class="muted">The game starts when every seat is taken.</p>`}`);
 }
@@ -404,6 +414,9 @@ async function onLobbyClick(e) {
   if (e.target.id === "invite-copy") {
     const link = $("#invite-link").value;
     try { await navigator.clipboard.writeText(link); toast("Link copied", "", "var(--muted)", 1800); } catch { $("#invite-link").select(); }
+  } else if (e.target.id === "watch-copy") {
+    const link = e.target.dataset.watch;
+    try { await navigator.clipboard.writeText(link); toast("Spectator link copied", "Anyone with it can watch live (hands stay hidden).", "var(--muted)", 2400); } catch { /* ignore */ }
   } else if (e.target.id === "lobby-start") {
     try { apply(await api("start", {})); pump(); } catch (err) { toast("Couldn't start", err.message, "var(--worst)"); }
   }

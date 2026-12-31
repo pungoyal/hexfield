@@ -54,6 +54,18 @@
     <nav class="top-actions">
       <span class="seed" id="seed" title="Seed — deals this board again"></span>
       <button class="btn ghost icon-only" id="btn-sound" aria-pressed="true" aria-label="Mute tabletop sound effects" title="Mute tabletop sound effects"><svg><use href="#i-sound-on"/></svg></button>
+      <button class="btn ghost icon-only" id="btn-notify" aria-pressed="false" aria-label="Enable background turn alerts" title="Notify me when it's my turn in a background tab" hidden>🔔</button>
+      <div class="emote-wrap" id="emote-wrap" hidden>
+        <button class="btn ghost icon-only" id="btn-emote" aria-expanded="false" aria-label="Send a table reaction" title="Send a quick reaction">😊</button>
+        <div class="emote-pop" id="emote-pop" role="menu" hidden>
+          <button type="button" class="em-btn" data-emote="wave" title="Wave">👋</button>
+          <button type="button" class="em-btn" data-emote="gg" title="Good trade / GG">🤝</button>
+          <button type="button" class="em-btn" data-emote="cheer" title="Celebrate">🎉</button>
+          <button type="button" class="em-btn" data-emote="sweat" title="Whoa!">😅</button>
+          <button type="button" class="em-btn" data-emote="dice" title="Dice luck">🎲</button>
+          <button type="button" class="em-btn" data-emote="clap" title="Nice move!">👏</button>
+        </div>
+      </div>
       <button class="btn ghost speed-pill" id="btn-speed" title="Bot speed (click or Shift+F to cycle)"><svg><use href="#i-bolt"/></svg><span id="speed-label">Normal</span></button>
       <button class="btn ghost" id="btn-undo" data-key="U" title="Undo your last decision (U)"><svg><use href="#i-undo"/></svg><span>Undo</span></button>
       <button class="btn ghost" id="btn-stats" data-key="⇧S" title="Dice statistics (Shift+S)"><svg><use href="#i-dice"/></svg><span>Dice</span></button>
@@ -411,6 +423,7 @@
     <form method="dialog"><button class="btn ghost" data-key="Esc">See board</button></form>
     <button class="btn" id="over-watch" data-key="W" title="Step through this game move by move, with the coach's verdicts">Watch the replay</button>
     <button class="btn" id="over-replay" data-key="R" title="A new game on the same board, with new dice">Play this board again</button>
+    <button class="btn primary" id="over-rematch" title="Deal a fresh board with the exact same seated players" hidden>Rematch</button>
     <button class="btn primary obvious" id="over-new" data-key="N">New game</button>
   </div>
 </dialog>
@@ -436,7 +449,10 @@
     <h2 id="join-title">Join the game</h2>
     <div id="join-body"></div>
     <label class="field">Your name<input name="name" maxlength="14" autocomplete="nickname" required></label>
-    <div class="dlg-actions"><button class="btn primary obvious" value="join" data-key="↵" id="join-ok">Join</button></div>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" id="join-watch" title="Watch this online table live with private hands hidden" hidden>Watch live</button>
+      <button class="btn primary obvious" value="join" data-key="↵" id="join-ok">Join</button>
+    </div>
   </form>
 </dialog>
 

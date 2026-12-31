@@ -16,7 +16,7 @@ A hex-board settling and trading strategy game for 3–6 players with tough bots
 - **Offline bot play & PWA** — The exact same Rust engine compiles to WebAssembly (`hexfield.wasm`) with zero extra dependencies and runs in a Web Worker backed by IndexedDB and a Service Worker, including airplane mode.
 - **Fair dice, fair bots** — Rolls, steals, and venture draws come from the OS/browser CSPRNG on the fly; bots and the coach evaluate strictly from public card trackers.
 - **Saves, undo & replays** — Auto-saved after every decision (lossless v3 JSON shared across browser, offline, and terminal), with free solo undo, move-by-move replay, and branching from any position.
-- **Multiplayer & self-hosting** — Pass-and-play on one screen, LAN play, or a self-hosted server with WebAuthn passkey accounts.
+- **Multiplayer & self-hosting** — Pass-and-play on one screen, LAN/online play with one-click rematch, preset table emotes, opt-in background turn alerts, read-only spectator links, and WebAuthn passkey accounts.
 
 ## Quick Start
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Online multiplayer quality of life (Rematch, Preset Emotes, Background Turn Alerts & Spectator Mode):**
+  * **One-click Rematch (`POST /api/rematch`):** Hosts can deal a fresh board for the exact same table straight from the finish screen — preserving every seated player's name and bearer key so connected online guests and spectators transition automatically without re-sharing invite links.
+  * **Preset kid-safe table emotes (`POST /api/emote`):** Quick 6-reaction picker (`👋`, `🤝`, `🎉`, `😅`, `🎲`, `👏`) with per-seat cooldown and floating medallion bubbles (ephemeral, zero free-text moderation surface).
+  * **Background turn alerts:** Opt-in browser notification toggle (`🔔`) + subtle background turn chime when your turn arrives in an online game while the tab is hidden.
+  * **Read-only Spectator Mode (`?g=<id>&watch=1`):** Shareable watch link from the lobby (and **Watch live** button on full-table invite links) showing the live board and public log with all private hands, hidden landmarks, and private events strictly masked until game over.
 * **Tabletop tactile polish & end-of-game story:**
   * **Touch pinch-to-zoom & pan:** Added two-finger pinch-to-zoom, single-finger pan while zoomed, and a compact top-right reset pill on phones and tablets (great for 5–6 player 30-hex boards).
   * **Trade & steal card animations, mobile haptics, and Screen Wake Lock:** Extended flying-card animations to bank trades, player trades, and steals; added subtle `navigator.vibrate` tactile cues synced to the sound toggle; and kept mobile screens awake during active games via Screen Wake Lock.
