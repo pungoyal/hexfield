@@ -87,7 +87,8 @@ export function renderHand() {
       d.className = `rcard r-${r}`;
       d.dataset.res = r;
       d.dataset.r = i;
-      d.innerHTML = `${cardArt("card", r)}<span class="n"></span><span class="lbl">${r}</span>`;
+      const lbl = r[0].toUpperCase() + r.slice(1);
+      d.innerHTML = `${cardArt("card", r)}<span class="n"></span><span class="lbl">${lbl}</span>`;
       return d;
     }));
   }

@@ -430,8 +430,10 @@ export function wireCockpit(onChange) {
 export function syncDrawerState() {
   const dlg = openModal();
   const drawer = !!(dlg && dlg.matches(".trade, .botoffer"));
+  const changed = document.body.classList.contains("drawer-open") !== drawer;
   document.body.classList.toggle("drawer-open", drawer);
   syncDrawerClearance();
+  if (changed && DESKTOP_MQ.matches) fitBoard(true);
 }
 
 // a dialog that grows once its content arrives (the saved games list) may have run out of room for toasts

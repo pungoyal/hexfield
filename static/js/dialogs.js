@@ -188,9 +188,10 @@ function renderPickGrid(box, side, counts, live, withKeys = false) {
     box.replaceChildren(...RES.map((res, r) => {
       const wrap = document.createElement("div");
       wrap.className = `pick r-${res}`;
+      const label = res[0].toUpperCase() + res.slice(1);
       const keyAdd = withKeys ? ` data-key="${isGive ? "" : "⇧"}${r + 1}"` : "";
       const keySub = withKeys ? ` data-key="⌥${isGive ? "" : "⇧"}${r + 1}"` : "";
-      wrap.innerHTML = `<button class="pick-add" data-side="${side}" data-r="${r}"${keyAdd} aria-label="${isGive ? "give" : "ask for"} one more ${res}">${cardArt("card", res)}<span class="n" hidden></span><span class="have"></span><span class="pick-name">${res}</span></button><button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1"${keySub} hidden aria-label="one fewer ${res}">−</button>`;
+      wrap.innerHTML = `<button class="pick-add" data-side="${side}" data-r="${r}"${keyAdd} aria-label="${isGive ? "give" : "ask for"} one more ${res}">${cardArt("card", res)}<span class="n" hidden></span><span class="have"></span><span class="pick-name">${label}</span></button><button class="pick-sub" data-side="${side}" data-r="${r}" data-d="-1"${keySub} hidden aria-label="one fewer ${res}">−</button>`;
       return wrap;
     }));
   }
@@ -235,7 +236,7 @@ function renderCounter() {
   const same = JSON.stringify(counter.give) === JSON.stringify(po.get) && JSON.stringify(counter.get) === JSON.stringify(po.give);
   const ready = counter.give.some(Boolean) && counter.get.some(Boolean) && !same;
   const deltaHand = counter.get.map((n, r) => n - counter.give[r]);
-  const impact = ready ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
+  const impact = ready && coachEnabled() ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
   setHTML($("#boc-summary"), ready
     ? `<div class="boc-preview">${fmtMini(counter.give, "×")} <span class="muted">⇄</span> ${fmtMini(counter.get, "×")}</div>${impact ? `<div class="th-builds">${impact}</div>` : ""}`
     : `<span class="muted">${same ? (kid ? "Tap cards to suggest a different swap" : "Change the cards to make it your offer") : "Pick cards on both sides"}</span>`);
@@ -272,7 +273,7 @@ export function openTrade() {
 
 function stageCards(counts, side, emptyText) {
   const chips = counts.map((n, r) => (n
-    ? `<button class="ts-card r-${RES[r]}" type="button" data-side="${side}" data-r="${r}" data-d="-1" title="Remove 1 ${RES[r]}">${resIcon(r)}<span class="ts-name">${RES[r]}</span><span class="ts-qty">×${n}</span><span class="ts-rm" aria-hidden="true">−</span></button>`
+    ? `<button class="ts-card r-${RES[r]}" type="button" data-side="${side}" data-r="${r}" data-d="-1" title="Remove 1 ${RES[r]}">${resIcon(r)}<span class="ts-name">${RES[r][0].toUpperCase() + RES[r].slice(1)}</span><span class="ts-qty">×${n}</span><span class="ts-rm" aria-hidden="true">−</span></button>`
     : "")).join("");
   return chips || `<span class="ts-empty">${emptyText}</span>`;
 }
@@ -364,9 +365,9 @@ export function renderTrade() {
   renderPickGrid($("#offer-give"), "give", trade.give, live, true);
   renderPickGrid($("#offer-get"), "want", trade.want, live, true);
   const deltaHand = trade.want.map((n, r) => n - trade.give[r]);
-  const impact = ready ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
+  const impact = ready && coached ? buildChanges(S.hand, handPlus(S.hand, deltaHand)) : "";
   setHTML($("#offer-summary"), ready
-    ? `<div class="th-builds">${impact}</div>`
+    ? (impact ? `<div class="th-builds">${impact}</div>` : `<span class="muted">${kid ? "Ready — tap Ask table!" : "Ready to offer"}</span>`)
     : `<span class="muted">${hasGive ? (kid ? "Now tap what you want!" : "Pick what you want") : hasWant ? (kid ? "Now tap what you give!" : "Pick what you give") : (kid ? "Tap cards to give & get" : "Select cards to build an offer")}</span>`);
   $("#offer-send").disabled = !live || !ready || G.busy;
   $("#offer-clear").disabled = !hasGive && !hasWant;
