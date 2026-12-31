@@ -34,8 +34,26 @@ export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const onThisComputer = () => ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-export const pc = (p) => `var(--p${p})`;
+let lookHuman = -1;
+let lookColor = -1;
+let lookEmblem = "";
+export const EMBLEMS = ["", "🦊", "🦁", "🐢", "🦉", "🐘", "🐬", "🚀", "👑"];
+export function setPlayerLook(humanSeat, colorIdx, emblem) {
+  lookHuman = Number.isInteger(humanSeat) ? humanSeat : -1;
+  lookColor = Number.isInteger(colorIdx) && colorIdx >= 0 && colorIdx <= 5 ? colorIdx : -1;
+  lookEmblem = typeof emblem === "string" ? emblem : "";
+}
+// Map seat index to CSS color token, swapping cleanly if the player chose a favorite color.
+export const pc = (p) => {
+  let idx = p;
+  if (lookHuman >= 0 && lookColor >= 0 && lookHuman !== lookColor) {
+    if (p === lookHuman) idx = lookColor;
+    else if (p === lookColor) idx = lookHuman;
+  }
+  return `var(--p${idx})`;
+};
 export const playerInitial = (name, p) => (name.trim()[0] || String(p + 1)).toUpperCase();
+export const playerAvatar = (name, p) => (p === lookHuman && lookEmblem ? lookEmblem : playerInitial(name, p));
 export const icon = (id, cls = "") => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
 export const resIcon = (r, cls = "ri") => `<img class="${cls} r-${RES[r]}" src="art/card-${RES[r]}.webp" alt="" draggable="false">`;
 export const cardArt = (kind, name) => `<img class="card-art" src="art/${kind}-${name}.webp" alt="" draggable="false">`;

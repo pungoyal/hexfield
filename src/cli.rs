@@ -206,6 +206,10 @@ pub struct CliArgs {
     #[arg(long = "friendly-bandit")]
     pub friendly_bandit: bool,
 
+    /// cards safe on a 7 before discarding half (default 7; 0 disables 7-discards)
+    #[arg(long = "discard-limit", default_value_t = 7)]
+    pub discard_limit: i32,
+
     /// deals the same board and table again (the dice are always new)
     #[arg(long, allow_hyphen_values = true, value_parser = parse_seed)]
     pub seed: Option<Seed>,
@@ -273,6 +277,7 @@ impl Default for CliArgs {
             layout: "random".to_string(),
             target: 10,
             friendly_bandit: false,
+            discard_limit: 7,
             seed: None,
             seat: None,
             resume: None,
@@ -567,6 +572,7 @@ impl Game {
                         layout,
                         win_fame: args.target,
                         friendly_bandit: args.friendly_bandit,
+                        discard_limit: args.discard_limit,
                     },
                     meta,
                     true,

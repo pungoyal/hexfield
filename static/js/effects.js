@@ -11,6 +11,7 @@ import { $, RES, cardArt, delta, esc, flash, parseCards, pc, resIcon } from "./u
 export function effects(evs) {
   let playedRoll = false, playedGain = false, playedBuild = null, playedTrade = false, playedVenture = false, playedBandit = false, playedAward = false, playedWin = false;
   let celebrateKind = null;
+  let botQuip = null;
   for (const e of evs) {
     if (e.kind === "roll" && S.last_roll) {
       const total = S.last_roll[2];
@@ -20,6 +21,7 @@ export function effects(evs) {
       }
       renderDice(true);
       playedRoll = total === 7 ? "seven" : "roll";
+      if (total === 7 && e.p !== null && e.p !== S.human && S.players[e.p]?.bot) botQuip = [e.p, "Whoa, a 7!"];
       if (total !== 7) {
         B.hexes.forEach((h, i) => {
           if (h.num === total && i !== S.bandit) { flash(els.hex[i], "produce", 1300); flash(els.token[i], "produce", 1300); }
@@ -44,16 +46,19 @@ export function effects(evs) {
     if (e.kind === "build") {
       playedBuild = /town/.test(e.msg) ? "town" : playedBuild || "build";
       if (e.p === S.human && /village|town/.test(e.msg)) celebrateKind = celebrateKind || "build";
+      else if (e.p !== null && S.players[e.p]?.bot && /town/.test(e.msg)) botQuip = [e.p, "Big town!"];
     }
     if (e.kind === "trade") {
       playedTrade = true;
       flyTrade(e);
+      if (e.p !== null && S.players[e.p]?.bot && !/with the bank$/i.test(e.msg)) botQuip = [e.p, "Nice swap!"];
     }
     if (e.kind === "venture") playedVenture = true;
     if (e.kind === "bandit") playedBandit = true;
     if (e.kind === "win") {
       playedWin = true;
       if (e.p === S.human) celebrateKind = "win";
+      else if (e.p !== null && S.players[e.p]?.bot) botQuip = [e.p, "Good game!"];
     }
     if (e.kind === "steal" || e.kind === "private_steal") {
       playedBandit = true;
@@ -67,6 +72,7 @@ export function effects(evs) {
     if (e.kind === "award") {
       playedAward = true;
       if (e.p === S.human) celebrateKind = celebrateKind === "win" ? "win" : "award";
+      else if (e.p !== null && S.players[e.p]?.bot) botQuip = [e.p, "Woohoo!"];
       toast(e.msg, "", pc(e.p ?? 0));
     }
     if (e.kind === "private" && /you drew/.test(e.msg)) {
@@ -77,6 +83,7 @@ export function effects(evs) {
     }
   }
   if (celebrateKind && prefs.minimal) celebrate(celebrateKind);
+  if (botQuip && prefs.minimal) botBubble(botQuip[0], botQuip[1]);
   if (playedWin) playSound("win");
   else if (playedAward) playSound("award");
   else if (playedRoll) {
@@ -103,6 +110,23 @@ export function showEmote(seat, kind) {
   el.innerHTML = `<span class="ef-ico">${glyph}</span><span class="ef-who">${esc(S.players[seat]?.name || "")}</span>`;
   document.body.append(el);
   setTimeout(() => el.remove(), 2700);
+}
+
+let lastBubbleAt = 0;
+export function botBubble(seat, text) {
+  if (calm.matches || document.hidden) return;
+  const now = Date.now();
+  if (now - lastBubbleAt < 2600) return;
+  const card = $("#players")?.children[seat];
+  const box = card?.getBoundingClientRect();
+  if (!box || !box.width) return;
+  lastBubbleAt = now;
+  const el = document.createElement("div");
+  el.className = "bot-bubble";
+  el.style.cssText = `left:${Math.min(innerWidth - 140, box.right + 8)}px;top:${Math.max(48, box.top + 4)}px;--pc:${pc(seat)}`;
+  el.textContent = text;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2300);
 }
 
 // Joyful zero-dependency confetti & star bursts for Kid Mode milestones (respects reduced motion)

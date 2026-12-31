@@ -166,3 +166,29 @@ export function playSound(kind, allowHidden = false) {
       break;
   }
 }
+
+// Optional off-by-default Kid Mode read-aloud narration using built-in Web Speech API (zero deps, works offline).
+let lastSpoken = "";
+let lastSpokenAt = 0;
+export function speak(text) {
+  if (!prefs.voice || !prefs.minimal || document.hidden || !("speechSynthesis" in window)) return;
+  const clean = String(text || "").replace(/[^\p{L}\p{N}\s,!?.★'-]/gu, "").trim();
+  if (!clean) return;
+  const now = Date.now();
+  if (clean === lastSpoken && now - lastSpokenAt < 3500) return;
+  lastSpoken = clean;
+  lastSpokenAt = now;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 0.96;
+    u.pitch = 1.06;
+    window.speechSynthesis.speak(u);
+  } catch { /* unsupported browser speech engine */ }
+}
+
+export function stopSpeech() {
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
+}

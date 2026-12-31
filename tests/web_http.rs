@@ -3769,7 +3769,7 @@ async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
     let (code, st) = api_call(
         srv.port,
         "new",
-        Some(json!({ "opponents": 3, "win_fame": 8, "friendly_bandit": true })),
+        Some(json!({ "opponents": 3, "win_fame": 8, "friendly_bandit": true, "discard_limit": 9 })),
         None,
         &[],
     )
@@ -3777,8 +3777,10 @@ async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
     assert_eq!(code, 200);
     assert_eq!(st["win_fame"], 8);
     assert_eq!(st["friendly_bandit"], true);
+    assert_eq!(st["discard_limit"], 9);
     assert_eq!(st["options"]["win_fame"], 8);
     assert_eq!(st["options"]["friendly_bandit"], true);
+    assert_eq!(st["options"]["discard_limit"], 9);
 }
 
 #[tokio::test]

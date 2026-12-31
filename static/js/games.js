@@ -1,16 +1,17 @@
 // Beyond one live game: saved games, your progress, the replay viewer, online lobbies
 // and pass-and-play.
 
-import { apply, enter, enterLive, pump } from "./app.js";
+import { apply, enter, enterLive, pump, syncExperienceUI } from "./app.js";
 import { clearGlow, fitBoard, glowCompare } from "./board.js";
 import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { fmtWhen, replayStep, sparkPoints } from "./logic.js";
 import { offline } from "./offline.js";
-import { G, S, api, els, session, setSession } from "./state.js";
+import { G, S, api, els, prefs, session, setSession } from "./state.js";
 import { human, plain, short, symbol } from "./text.js";
-import { $, $$, esc, onThisComputer, pc, setHTML, sleep } from "./util.js";
+import { renderTrophyShelf } from "./trophies.js";
+import { $, $$, esc, onThisComputer, pc, save, setHTML, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ saved games
 let tab = "saved";
@@ -69,10 +70,11 @@ function savedHTML(games) {
   return `<div class="table-scroll"><table class="info-table games-table"><thead><tr><th>Last played</th><th>Players</th><th>State</th><th>Accuracy</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${tools}`;
 }
 
-// accuracy game by game, and where the points go
+// accuracy game by game, and where the points go (or the Kid Sticker Shelf in Kid Mode)
 function progressHTML(st) {
+  if (prefs.minimal) return renderTrophyShelf();
   const games = st.games;
-  if (!games.length) return `<p class="coach-note">Finish a game and your progress shows up here: accuracy over time, and which kinds of decision cost you the most.</p>`;
+  if (!games.length) return `<p class="coach-note">Finish a game and your progress shows up here: accuracy over time, and which kinds of decision cost you the most.</p><h3 style="margin-top:16px">Stickers &amp; Milestones</h3>${renderTrophyShelf()}`;
   const rated = games.filter((g) => g.accuracy !== null);
   const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
   const recent = rated.slice(-5), before = rated.slice(-10, -5);
@@ -103,7 +105,8 @@ function progressHTML(st) {
     </div>${focus}${chart}
     ${rows ? `<h3>Where the points go</h3>
     <div class="table-scroll"><table class="info-table"><thead><tr><th>Kind of decision</th><th>Decisions</th><th>Accuracy</th><th>Lost each</th><th>Lost in all</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="muted">Lost = the fame your choices gave up against the engine's best line (1.00 is about one village), summed over your finished solo games. The top row is where practice pays most.</p>` : ""}`;
+    <p class="muted">Lost = the fame your choices gave up against the engine's best line (1.00 is about one village), summed over your finished solo games. The top row is where practice pays most.</p>` : ""}
+    <h3 style="margin-top:18px">Stickers &amp; Milestones</h3>${renderTrophyShelf()}`;
 }
 
 async function onGamesClick(e) {
@@ -437,6 +440,13 @@ export async function passDevice(seat) {
   modal(dlg);
   await new Promise((resolve) => { $("#pass-ok").onclick = resolve; });
   setSession(session.gid, session.tokens, seat);
+  // Family Table: switch automatically between Kid Mode and Full Mode per human seat when configured
+  const fam = store("familySeats", {})?.[session.gid];
+  if (fam && typeof fam[seat] === "boolean") {
+    prefs.minimal = fam[seat];
+    save("minimal", prefs.minimal);
+    syncExperienceUI(false);
+  }
   try {
     G.evCount = 0;
     const st = await api("board");

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Kids & Family Magic:**
+  * **Piece color & explorer emblem picker:** Choose your favorite seat color (auto-swapping cleanly without duplicate colors on the board) and an explorer emblem (`🦊`, `🦁`, `🐢`, `🦉`, `🐘`, `🐬`, `🚀`, `👑`) in **Set the Table**.
+  * **Kid Trophy & Sticker Shelf (`static/js/trophies.js`):** 8 local collectible milestone stickers (*First Victory*, *3-Win Streak*, *Town Builder*, *Trailblazer*, *Island Guardian*, *Master Swapper*, *Star Collector*, *Grand Explorer*) with golden unlock celebrations on the finish screen and a dedicated **Sticker Shelf** in **Games → Your progress**.
+  * **Interactive 2-minute Guided First Game (`static/js/tutorial.js`):** Opt-in **Learn to play** button in **Set the Table** and **Help (`?`)** that launches a real beginner game with a floating 4-step guide card (zero unsolicited hints outside the guide).
+  * **Optional Kid Mode Read-Aloud Voice & friendly bot reaction bubbles:** Off-by-default Web Speech API voice helper (`🗣️`) for early readers, plus brief, non-hint reaction bubbles off bot medallions in Kid Mode.
+  * **Family Table pass-and-play & Safe Hands (`discard_limit`):** Per-seat `★ Kid` checkboxes in pass-and-play auto-switch between Kid Mode and Full Mode as the device changes hands; added optional **7-roll discard** rule (`Classic >7`, `Safe Hands >9`, or `Off`, CLI `--discard-limit`, omitted from saves when default; `Safe Hands >9` enabled in **★ Kid Mode** preset).
 * **Online multiplayer quality of life (Rematch, Preset Emotes, Background Turn Alerts & Spectator Mode):**
   * **One-click Rematch (`POST /api/rematch`):** Hosts can deal a fresh board for the exact same table straight from the finish screen — preserving every seated player's name and bearer key so connected online guests and spectators transition automatically without re-sharing invite links.
   * **Preset kid-safe table emotes (`POST /api/emote`):** Quick 6-reaction picker (`👋`, `🤝`, `🎉`, `😅`, `🎲`, `👏`) with per-seat cooldown and floating medallion bubbles (ephemeral, zero free-text moderation surface).

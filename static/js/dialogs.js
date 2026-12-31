@@ -9,7 +9,8 @@ import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.j
 import { offline } from "./offline.js";
 import { G, S, api, coachEnabled, myDecision, prefs } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, symbol } from "./text.js";
-import { $, $$, COSTS, RES, cardArt, esc, onThisComputer, pc, playerInitial, resIcon, save, setHTML, sleep, store } from "./util.js";
+import { recordGameTrophies } from "./trophies.js";
+import { $, $$, COSTS, EMBLEMS, RES, cardArt, esc, onThisComputer, pc, playerAvatar, resIcon, save, setHTML, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ dialogs
 export function stepperRow(r, max, onChange) {
@@ -49,9 +50,11 @@ export function handStrip(el, delta = [0, 0, 0, 0, 0], label = "Your hand") {
       : `<span class="th-builds"><span class="th-label">Can pay for</span>${buildChips(S.hand)}</span>`));
 }
 
-// card count, with the cost of a 7 once it's over seven
+// card count, with the cost of a 7 once it's over the game's discard limit
 export function handTotal(n) {
-  return `<span class="th-total ${n > 7 ? "over" : ""}">${n} card${n === 1 ? "" : "s"}${n > 7 ? ` · a 7 would cost you ${Math.floor(n / 2)}` : ""}</span>`;
+  const limit = S?.discard_limit ?? 7;
+  const over = limit > 0 && n > limit;
+  return `<span class="th-total ${over ? "over" : ""}">${n} card${n === 1 ? "" : "s"}${over ? ` · a 7 would cost you ${Math.floor(n / 2)}` : ""}</span>`;
 }
 
 export function openDiscard() {
@@ -112,7 +115,7 @@ export function openBotOffer() {
   dlg.dataset.offer = JSON.stringify([po.from, po.give, po.get]);
   const kid = !!prefs.minimal;
   const fromName = S.players[po.from].name;
-  const fromInitial = playerInitial(fromName, po.from);
+  const fromInitial = playerAvatar(fromName, po.from);
   $("#bo-title").innerHTML = `<span class="bo-avatar" id="bo-avatar" aria-hidden="true">${esc(fromInitial)}</span><span><span id="bo-name"></span> ${kid ? "wants to swap cards!" : "offers a trade"}</span>`;
   $("#bo-name").textContent = fromName;
   $("#bo-avatar").style.setProperty("--pc", pc(po.from));
@@ -543,6 +546,7 @@ export function showHelp() {
   const cost = (c) => c.flatMap((n, r) => Array.from({ length: n }, () => resIcon(r))).join("");
   openInfo("How to play", `<div class="help">
     <p>First to <b>10 fame</b> on their own turn wins. Villages are worth 1, towns 2, Great Trail (5+ trails) and Great Patrol (3+ rangers) 2 each, and hidden landmark 1.</p>
+    <p><button class="btn primary" type="button" id="help-learn">Start 2-minute guided first game</button></p>
     <p>Each roll pays every village next to a hex with that number 1 card (a town 2), unless the bandit sits on it. On a 7 everyone holding more than 7 cards discards half, then the bandit moves and steals a card. You can play one venture per turn, never on the turn you bought it — rangers may be played before rolling.</p>
     <h3>Build costs</h3>
     <div class="help-costs">
@@ -633,8 +637,13 @@ export function showGameOver() {
   $("#over-new").firstChild.nodeValue = kid ? "Play again!" : "New game";
   const won = S.winner === S.human;
   const goal = S.win_fame || 10;
-  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? `🏆 You win! ${goal} ★` : "♛ You win!") : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
+  const newlyUnlocked = recordGameTrophies(S);
+  const myEmblem = won && prefs.emblem ? `${prefs.emblem} ` : "";
+  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? `🏆 ${myEmblem}You win! ${goal} ★` : `♛ ${myEmblem}You win!`) : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
   $("#toasts").replaceChildren(); // news of the last moves would sit on the result
+  const unlockHtml = newlyUnlocked.length
+    ? `<div class="trophy-unlock"><span class="tu-lbl">★ New sticker${newlyUnlocked.length > 1 ? "s" : ""} unlocked!</span><div class="tu-list">${newlyUnlocked.map((t) => `<span class="tu-chip"><span>${t.ico}</span><b>${esc(t.name)}</b></span>`).join("")}</div></div>`
+    : "";
   const chartHtml = renderFameChart(sm.fame_history, goal);
   const awardsHtml = renderAwards(sm.awards);
   if (kid) {
@@ -656,7 +665,7 @@ export function showGameOver() {
         <span class="kr-score">${r.fame} <small>★</small></span>
       </div>`;
     }).join("");
-    $("#over-body").innerHTML = `<p class="kid-cheer">${cheer}</p><div class="kid-over">${list}</div>${awardsHtml}${chartHtml}`;
+    $("#over-body").innerHTML = `${unlockHtml}<p class="kid-cheer">${cheer}</p><div class="kid-over">${list}</div>${awardsHtml}${chartHtml}`;
     modal($("#dlg-over"));
     return;
   }
@@ -675,7 +684,7 @@ export function showGameOver() {
       <p class="fame-note muted">${ACCURACY_NOTE}</p>
       ${sm.worst.length ? `<h3>Biggest misses</h3><ul class="misses">${sm.worst.map((w) => `<li><span class="vd vd-${w.verdict}">−${w.delta.toFixed(2)}</span> ${w.turn ? `turn ${w.turn}` : "setup"}: ${esc(plain(w.label))}${S.own !== false && Number.isInteger(w.at) ? ` <button class="btn ghost miss-practice" data-branch-at="${w.at}">Retry here</button>` : ""}<br><span class="eng">better: ${esc(human(w.best))}</span></li>`).join("")}</ul>` : ""}`;
   }
-  $("#over-body").innerHTML = `<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${awardsHtml}${chartHtml}${rev}`;
+  $("#over-body").innerHTML = `${unlockHtml}<div class="table-x"><table class="info-table fame-table"><thead><tr><th>Player</th><th title="1 fame each">Villages</th><th title="2 fame each (count)">Towns</th><th title="2 fame">Great Trail</th><th title="2 fame">Great Patrol</th><th title="1 fame each">Landmarks</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>${awardsHtml}${chartHtml}${rev}`;
   modal($("#dlg-over"));
 }
 
@@ -689,6 +698,7 @@ export function openNewGame(cancellable = true) {
   for (const [k, v] of Object.entries(last || {})) {
     if (k === "name") f.elements.name.value = v;
     else if (k === "names") f.dataset.names = JSON.stringify(v);
+    else if (k === "seatKids") f.dataset.seatKids = JSON.stringify(v);
     else { const radio = f.querySelector(`[name="${k}"][value="${v}"]`); if (radio) radio.checked = true; }
   }
   const onlineRadio = f.querySelector('[name="mode"][value="online"]');
@@ -704,6 +714,7 @@ export function openNewGame(cancellable = true) {
   const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   const expRadio = f.querySelector(`[name="experience"][value="${expVal}"]`);
   if (expRadio) expRadio.checked = true;
+  renderLookPickers();
   // an account plays under its own name (the server holds it to that)
   const account = offline.active ? null : G.me?.user?.name;
   if (account) f.elements.name.value = account;
@@ -759,16 +770,22 @@ export function syncNewGame(e) {
   $("#new-layout").hidden = large;
   if (mode === "hotseat") {
     const saved = JSON.parse(f.dataset.names || "[]");
+    const savedKids = JSON.parse(f.dataset.seatKids || "[]");
     const box = $("#new-names");
-    const have = $$("input", box).map((i) => i.value);
+    const have = $$("input[type=text], input:not([type])", box).map((i) => i.value);
+    const haveKids = $$("input[type=checkbox]", box).map((i) => i.checked);
     const first = G.me?.user?.name; // the account holder sits first
-    box.innerHTML = Array.from({ length: humans }, (_, i) => i === 0 && first
-      ? `<label class="field">Player 1<input name="pname0" maxlength="14" value="${esc(first)}" readonly tabindex="-1" title="Your account's name"></label>`
-      : `<label class="field">Player ${i + 1}<input name="pname${i}" maxlength="14" value="${esc(have[i] ?? saved[i] ?? `Player ${i + 1}`)}" required></label>`).join("");
+    box.innerHTML = Array.from({ length: humans }, (_, i) => {
+      const kidOn = haveKids[i] ?? savedKids[i] ?? false;
+      const nameInput = i === 0 && first
+        ? `<input name="pname${i}" maxlength="14" value="${esc(first)}" readonly tabindex="-1" title="Your account's name">`
+        : `<input name="pname${i}" maxlength="14" value="${esc(have[i] ?? saved[i] ?? `Player ${i + 1}`)}" required>`;
+      return `<div class="seat-row"><label class="field">Player ${i + 1}${nameInput}</label><label class="kid-seat-toggle" title="Automatically switch to Kid Mode on ${esc(have[i] ?? saved[i] ?? `Player ${i + 1}`)}'s turn"><input type="checkbox" name="pkid${i}" ${kidOn ? "checked" : ""}><span>★ Kid</span></label></div>`;
+    }).join("");
   } else {
     $("#new-names").replaceChildren();
   }
-  $("#new-multi-note").textContent = mode === "hotseat" ? "One screen for everyone: a privacy screen hides the board between players, so nobody sees another hand."
+  $("#new-multi-note").textContent = mode === "hotseat" ? "One screen for everyone: a privacy screen hides the board between players, and ★ Kid switches automatically for child seats."
     : mode !== "online" ? ""
     : G.me?.accounts ? "You get a link to send the others. They sign in with a passkey to take their seat."
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."
@@ -782,26 +799,54 @@ export function syncNewGame(e) {
     layout: f.elements.layout.value,
     win: f.elements.win_fame?.value || "10",
     fb: f.elements.friendly_bandit?.value || "false",
+    dl: f.elements.discard_limit?.value || "7",
     exp: f.elements.experience?.value || "full",
   };
   for (const b of $$("#new-presets .preset")) {
     const p = b.dataset.preset;
-    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
-      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
-      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
-      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.exp === "minimal");
+    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
+      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
+      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.exp !== "minimal")
+      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.dl === "9" && cur.exp === "minimal");
     b.classList.toggle("on", match);
     b.setAttribute("aria-pressed", String(match));
+  }
+}
+
+const COLOR_NAMES = ["Coral", "Azure", "Amber Gold", "Orchid", "Mint", "Rose"];
+function renderLookPickers() {
+  const colors = $("#new-colors");
+  if (colors) {
+    colors.innerHTML = `<button type="button" class="swatch auto ${prefs.color < 0 ? "on" : ""}" data-color="-1" title="Auto (match seat color)">Auto</button>`
+      + COLOR_NAMES.map((nm, i) => `<button type="button" class="swatch ${prefs.color === i ? "on" : ""}" data-color="${i}" style="--sw:var(--p${i})" aria-label="${nm}" title="${nm}"></button>`).join("");
+    colors.onclick = (e) => {
+      const b = e.target.closest("[data-color]");
+      if (!b) return;
+      prefs.color = Number(b.dataset.color);
+      save("color", prefs.color);
+      renderLookPickers();
+    };
+  }
+  const embs = $("#new-emblems");
+  if (embs) {
+    embs.innerHTML = EMBLEMS.map((em) => `<button type="button" class="emblem-opt ${prefs.emblem === em ? "on" : ""}" data-emblem="${esc(em)}" title="${em ? `Use ${em} emblem` : "Use your initial"}">${em || "A"}</button>`).join("");
+    embs.onclick = (e) => {
+      const b = e.target.closest("[data-emblem]");
+      if (!b) return;
+      prefs.emblem = b.dataset.emblem;
+      save("emblem", prefs.emblem);
+      renderLookPickers();
+    };
   }
 }
 
 export function applyPreset(name) {
   const f = $("#form-new");
   const sets = {
-    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random", win_fame: "10", friendly_bandit: "false" },
-    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false" },
-    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false" },
-    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", experience: "minimal" },
+    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
+    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
+    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false", discard_limit: "7" },
+    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", discard_limit: "9", experience: "minimal" },
   }[name];
   if (!sets) return;
   if (name !== "kid" && f.elements.experience?.value === "minimal") sets.experience = "full";
@@ -828,19 +873,26 @@ export function newGameOptions() {
   syncExperienceUI(false);
   const winFame = Number(f.elements.win_fame?.value || 10);
   const friendlyBandit = f.elements.friendly_bandit?.value === "true";
+  const discardLimit = Number(f.elements.discard_limit?.value ?? 7);
   const opts = { mode, opponents: Number(f.elements.opponents.value), level: f.elements.level.value, name: f.elements.name.value,
     seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value,
-    win_fame: winFame, friendly_bandit: friendlyBandit, review: coachEnabled() };
+    win_fame: winFame, friendly_bandit: friendlyBandit, discard_limit: discardLimit, review: coachEnabled() };
   // on other people's screens "You" would be somebody else: the default name becomes "Host"
   const typed = opts.name; // (what is remembered for next time is what you typed)
   if (mode === "online" && /^you$/i.test(typed.trim())) opts.name = "Host";
+  let seatKids = [];
   if (mode === "solo") opts.seat = f.elements.seat.value;
   else {
     opts.humans = Number(f.elements.humans.value);
-    if (mode === "hotseat") opts.names = $$("#new-names input").map((i) => i.value);
+    if (mode === "hotseat") {
+      opts.names = $$("#new-names input[name^='pname']").map((i) => i.value);
+      seatKids = $$("#new-names input[name^='pkid']").map((i) => i.checked);
+      opts._seatKids = seatKids;
+    }
   }
   const name = G.me?.user ? store("newgame", {})?.name : typed; // remember the name you typed, not your account's
   save("newgame", { mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
-    styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit), names: opts.names ?? [] });
+    styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit),
+    discard_limit: String(discardLimit), names: opts.names ?? [], seatKids });
   return opts;
 }

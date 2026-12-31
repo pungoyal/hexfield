@@ -954,7 +954,7 @@ impl Evaluator {
                         0.0
                     };
             }
-            if hs > 7.0 {
+            if s.discard_limit > 0 && hs > s.discard_limit as f64 {
                 hv -= p7 * (hs / 2.0).floor() * p.seven_risk;
             }
 

@@ -44,6 +44,8 @@ pub const WIN_FAME: i32 = 10;
 pub const MIN_WIN_FAME: i32 = 6;
 pub const MAX_WIN_FAME: i32 = 15;
 pub const FRIENDLY_BANDIT_MAX_FAME: i32 = 2;
+pub const DEFAULT_DISCARD_LIMIT: i32 = 7;
+pub const MAX_DISCARD_LIMIT: i32 = 20;
 pub const LARGE_FROM: usize = 5;
 
 /// Standard 19-hex tile bag (exact order matters for MT19937 shuffles).
