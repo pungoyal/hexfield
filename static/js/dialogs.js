@@ -1,16 +1,18 @@
 // Dialogs: discard, offers, trading, ventures, help, game over, new game.
 
-import { act, apply, pump, render, syncExperienceUI } from "./app.js";
+import { act, apply, maybeAutoRoll, pump, render, syncExperienceUI, syncSoundBtn, syncSpeedUI, toggleNotify } from "./app.js";
 import { openAccount } from "./account.js";
+import { refreshPieceColors } from "./board.js";
 import { askCoachOffer } from "./coach.js";
 import { modal, passivateTrade, toast } from "./effects.js";
 import { setObvious } from "./keys.js";
 import { bestUnlockTrade, offerTemplateForBuild, windfallPicks } from "./logic.js";
 import { offline } from "./offline.js";
-import { G, S, api, coachEnabled, myDecision, prefs } from "./state.js";
+import { playSound, speak, stopSpeech, unlockAudio } from "./sound.js";
+import { G, S, api, coachEnabled, myDecision, prefs, session } from "./state.js";
 import { ACCURACY_NOTE, BUILD_NAMES, BUILD_ORDER, FAME_LOST, availableBuildOrder, buildChanges, buildChips, covers, handPlus, human, plain, production, symbol } from "./text.js";
 import { recordGameTrophies } from "./trophies.js";
-import { $, $$, COSTS, EMBLEMS, RES, cardArt, esc, onThisComputer, pc, playerAvatar, resIcon, save, setHTML, sleep, store } from "./util.js";
+import { $, $$, COSTS, EMBLEMS, RES, cardArt, esc, onThisComputer, pc, playerAvatar, playerInitial, resIcon, save, setHTML, setPlayerLook, sleep, store } from "./util.js";
 
 // ------------------------------------------------------------------ dialogs
 export function stepperRow(r, max, onChange) {
@@ -680,7 +682,7 @@ export function showHelp() {
     <p class="muted">Use <b>Coach</b> or <b>Log</b> in the top bar on desktop to open or close the Deep Study rail; hints and replays open it automatically.</p>
     <div class="help-grid">
       ${k(["H"], "Hint: the engine's top options")}${k(["⇧1–⇧5"], "Play hint option 1–5")}${k(["⇧V"], "Evaluate every player")}${k(["⇧A"], "All your moves, rated")}
-      ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
+      ${k(["U"], "Undo your last decision, on every screen and in every dialog (the dice stay the same)")}${k(["⇧P"], "Preferences (piece color, explorer emblem, coaching & table comfort)")}${k(["⇧S"], "Dice statistics")}${k(["⇧N"], "New game")}${k(["⇧G"], "Saved games, replays, progress")}${k(["?"], "This help")}
       ${k(["⇧C"], "Colour-blind marks: a safer palette and seat numbers on the pieces")}${k(["⇧M"], "No bot offers: bots stop asking you to trade (you can still offer to them)")}${k(["Tab", "↵"], "Every board spot is a button: Tab to it, Enter to build")}
       ${k(["⇧R"], "Turn move reviews on/off")}${k(["⇧B"], "Show/hide bot reasoning")}${k(["⇧F"], "Bot speed")}${k(["⇧O"], "Auto-roll on/off")}
       ${k(["⇧K"], "Switch coaching on/off")}${k(["⇧X"], "Kid Mode — simple, friendly tabletop (coach off)")}
@@ -823,7 +825,6 @@ export function openNewGame(cancellable = true) {
   const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
   const expRadio = f.querySelector(`[name="experience"][value="${expVal}"]`);
   if (expRadio) expRadio.checked = true;
-  renderLookPickers();
   // an account plays under its own name (the server holds it to that)
   const account = offline.active ? null : G.me?.user?.name;
   if (account) f.elements.name.value = account;
@@ -861,6 +862,17 @@ export function syncNewGame(e) {
   $("#new-multi").hidden = solo;
   $("#new-seat").hidden = !solo;
   $("#new-name-field").hidden = mode === "hotseat";
+  const timerBox = $("#new-timer");
+  if (timerBox) timerBox.hidden = mode !== "online";
+  const lvlNote = $("#new-level-note");
+  if (lvlNote) {
+    const lv = f.elements.level?.value || "hard";
+    lvlNote.textContent = lv === "easy"
+      ? "Easy plays relaxed moves — ideal for learning and kids."
+      : lv === "medium"
+        ? "Medium plays solid fundamentals without punishing every slip."
+        : "Hard searches 4 moves deep and never slips on purpose.";
+  }
   for (const lab of $$("#form-new .opp")) {
     const n = Number(lab.querySelector("input").value) + humans;
     lab.hidden = n < 3 || n > 6;
@@ -913,9 +925,24 @@ export function syncNewGame(e) {
     fb: f.elements.friendly_bandit?.value || "false",
     dl: f.elements.discard_limit?.value || "7",
     hm: f.elements.harbormaster?.value || "false",
+    ts: f.elements.turn_seconds?.value || "0",
     seed: (f.elements.seed?.value || "").trim(),
     exp: f.elements.experience?.value || "full",
   };
+  const rulesPill = $("#new-rules-pill");
+  if (rulesPill) {
+    const parts = [
+      cur.dice === "balanced" ? "Balanced Dice" : "Random Dice",
+      `${cur.win} ★`,
+      cur.fb === "true" ? "Friendly Bandit" : "Classic Bandit",
+    ];
+    if (cur.dl === "9") parts.push("Safe Hands");
+    else if (cur.dl === "0") parts.push("No 7-Discard");
+    if (cur.hm === "true") parts.push("⚓ Harbormaster");
+    if (!large && cur.layout === "beginner") parts.push("Beginner Board");
+    if (mode === "online" && Number(cur.ts) > 0) parts.push(`${cur.ts}s Clock`);
+    rulesPill.textContent = parts.join(" · ");
+  }
   for (const b of $$("#new-presets .preset")) {
     const p = b.dataset.preset;
     const match = (p === "classic" && !cur.seed && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.dl === "7" && cur.hm === "false" && cur.exp !== "minimal")
@@ -929,30 +956,187 @@ export function syncNewGame(e) {
 }
 
 const COLOR_NAMES = ["Coral", "Azure", "Amber Gold", "Orchid", "Mint", "Rose"];
-function renderLookPickers() {
-  const colors = $("#new-colors");
+const EMBLEM_NAMES = { "": "Initial", "🦊": "Fox", "🦁": "Lion", "🐢": "Turtle", "🦉": "Owl", "🐘": "Elephant", "🐬": "Dolphin", "🚀": "Rocket", "👑": "Crown" };
+
+function applyLiveLook() {
+  setPlayerLook(S && !S.spectator ? S.human : -1, prefs.color, prefs.emblem);
+  if (S) {
+    render();
+    refreshPieceColors();
+  }
+}
+
+export function renderPrefs() {
+  const dlg = $("#dlg-prefs");
+  if (!dlg) return;
+  const colorName = prefs.color >= 0 && prefs.color < COLOR_NAMES.length ? COLOR_NAMES[prefs.color] : "Auto";
+  const cnEl = $("#pref-color-name");
+  if (cnEl) cnEl.textContent = colorName;
+  const colors = $("#pref-colors");
   if (colors) {
-    colors.innerHTML = `<button type="button" class="swatch auto ${prefs.color < 0 ? "on" : ""}" data-color="-1" title="Auto (match seat color)">Auto</button>`
-      + COLOR_NAMES.map((nm, i) => `<button type="button" class="swatch ${prefs.color === i ? "on" : ""}" data-color="${i}" style="--sw:var(--p${i})" aria-label="${nm}" title="${nm}"></button>`).join("");
-    colors.onclick = (e) => {
-      const b = e.target.closest("[data-color]");
-      if (!b) return;
-      prefs.color = Number(b.dataset.color);
-      save("color", prefs.color);
-      renderLookPickers();
-    };
+    if (!colors.children.length) {
+      colors.innerHTML = `<button type="button" class="sw-item" role="radio" data-color="-1" title="Auto (match seat color)"><span class="sw-dot">✦</span><span>Auto</span></button>`
+        + COLOR_NAMES.map((nm, i) => `<button type="button" class="sw-item" role="radio" data-color="${i}" title="${nm}"><span class="sw-dot" style="--sw:var(--p${i})"></span><span>${nm.split(" ")[0]}</span></button>`).join("");
+    }
+    for (const b of colors.children) {
+      const on = Number(b.dataset.color) === (prefs.color < 0 ? -1 : prefs.color);
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
   }
-  const embs = $("#new-emblems");
+
+  const embName = EMBLEM_NAMES[prefs.emblem || ""] || "Emblem";
+  const enEl = $("#pref-emblem-name");
+  if (enEl) enEl.textContent = embName;
+  const previewName = (S && !S.spectator && S.players?.[S.human]?.name) || G.me?.user?.name || $("#form-new")?.elements?.name?.value || "You";
+  const initial = playerInitial(previewName, 0);
+  const embs = $("#pref-emblems");
   if (embs) {
-    embs.innerHTML = EMBLEMS.map((em) => `<button type="button" class="emblem-opt ${prefs.emblem === em ? "on" : ""}" data-emblem="${esc(em)}" title="${em ? `Use ${em} emblem` : "Use your initial"}">${em || "A"}</button>`).join("");
-    embs.onclick = (e) => {
-      const b = e.target.closest("[data-emblem]");
-      if (!b) return;
-      prefs.emblem = b.dataset.emblem;
-      save("emblem", prefs.emblem);
-      renderLookPickers();
-    };
+    if (!embs.children.length) {
+      embs.innerHTML = EMBLEMS.map((em) => `<button type="button" class="em-tile" role="radio" data-emblem="${esc(em)}" title="${esc(EMBLEM_NAMES[em] || em)}"><span>${em || esc(initial)}</span><small>${esc(EMBLEM_NAMES[em] || "")}</small></button>`).join("");
+    }
+    const initTile = embs.querySelector('[data-emblem=""] span');
+    if (initTile && initTile.textContent !== initial) initTile.textContent = initial;
+    for (const b of embs.children) {
+      const on = (prefs.emblem || "") === b.dataset.emblem;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
   }
+
+  const ring = $("#pv-ring");
+  if (ring) {
+    const colorVar = prefs.color >= 0 && prefs.color <= 5 ? `var(--p${prefs.color})` : S && !S.spectator ? pc(S.human) : "var(--p0)";
+    ring.style.setProperty("--pc", colorVar);
+  }
+  const glyph = $("#pv-glyph");
+  if (glyph) glyph.textContent = prefs.emblem || initial;
+  const pvName = $("#pv-name");
+  if (pvName) pvName.textContent = previewName;
+
+  const expVal = prefs.minimal ? "minimal" : prefs.coach ? "full" : "nocoach";
+  for (const card of $$("#pref-exp-cards [data-pref-exp]")) {
+    const on = card.dataset.prefExp === expVal;
+    card.classList.toggle("on", on);
+    card.setAttribute("aria-checked", String(on));
+  }
+
+  const sEl = $("#pref-sound");
+  if (sEl) sEl.checked = !!prefs.sound;
+  const vRow = $("#pref-voice-row");
+  if (vRow) vRow.hidden = !("speechSynthesis" in window);
+  const vEl = $("#pref-voice");
+  if (vEl) vEl.checked = !!prefs.voice;
+  for (const b of $$("#pref-speed [data-pref-speed]")) {
+    const on = b.dataset.prefSpeed === prefs.speed;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-checked", String(on));
+  }
+  const arEl = $("#pref-autoroll");
+  if (arEl) arEl.checked = !!prefs.autoroll;
+  const mEl = $("#pref-mute");
+  if (mEl) mEl.checked = !!prefs.mute;
+  const nRow = $("#pref-notify-row");
+  if (nRow) nRow.hidden = !("Notification" in window);
+  const nEl = $("#pref-notify");
+  if (nEl) nEl.checked = !!prefs.notify && "Notification" in window && Notification.permission === "granted";
+  const mkEl = $("#pref-marks");
+  if (mkEl) mkEl.checked = !!prefs.marks;
+}
+
+let prefsWired = false;
+function wirePrefs() {
+  if (prefsWired) return;
+  prefsWired = true;
+  $("#pref-colors")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-color]");
+    if (!b) return;
+    prefs.color = Number(b.dataset.color);
+    save("color", prefs.color);
+    applyLiveLook();
+    renderPrefs();
+  });
+  $("#pref-emblems")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-emblem]");
+    if (!b) return;
+    prefs.emblem = b.dataset.emblem;
+    save("emblem", prefs.emblem);
+    applyLiveLook();
+    renderPrefs();
+  });
+  $("#pref-exp-cards")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pref-exp]");
+    if (!b) return;
+    const exp = b.dataset.prefExp;
+    if (exp === "minimal") {
+      prefs.minimal = true;
+    } else {
+      prefs.minimal = false;
+      prefs.coach = exp === "full";
+    }
+    save("minimal", prefs.minimal);
+    save("coach", prefs.coach);
+    syncExperienceUI(true);
+    const nr = $(`#form-new [name="experience"][value="${exp}"]`);
+    if (nr) { nr.checked = true; syncNewGame(); }
+    renderPrefs();
+  });
+  $("#pref-sound")?.addEventListener("change", (e) => {
+    prefs.sound = e.target.checked;
+    save("sound", prefs.sound);
+    syncSoundBtn();
+    if (prefs.sound) unlockAudio().then((ok) => { if (ok) playSound("tick"); });
+  });
+  $("#pref-voice")?.addEventListener("change", (e) => {
+    prefs.voice = e.target.checked;
+    save("voice", prefs.voice);
+    if (!prefs.voice) stopSpeech();
+    else speak("Voice helper is on!");
+    if (S) render();
+  });
+  $("#pref-speed")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pref-speed]");
+    if (!b) return;
+    prefs.speed = b.dataset.prefSpeed;
+    save("speed", prefs.speed);
+    syncSpeedUI();
+    renderPrefs();
+  });
+  $("#pref-autoroll")?.addEventListener("change", (e) => {
+    prefs.autoroll = e.target.checked;
+    save("autoroll", prefs.autoroll);
+    const ar = $("#autoroll");
+    if (ar) ar.checked = prefs.autoroll;
+    maybeAutoRoll();
+  });
+  $("#pref-mute")?.addEventListener("change", async (e) => {
+    prefs.mute = e.target.checked;
+    save("mute", prefs.mute);
+    const mu = $("#mute-offers");
+    if (mu) mu.checked = prefs.mute;
+    if (!S || session.replay || S.spectator) return;
+    try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
+    pump();
+  });
+  $("#pref-notify")?.addEventListener("change", async () => {
+    await toggleNotify();
+    renderPrefs();
+  });
+  $("#pref-marks")?.addEventListener("change", (e) => {
+    prefs.marks = e.target.checked;
+    save("marks", prefs.marks);
+    const mk = $("#marks");
+    if (mk) mk.checked = prefs.marks;
+    document.body.classList.toggle("marks", prefs.marks);
+  });
+}
+
+export function openPrefs() {
+  const dlg = $("#dlg-prefs");
+  if (!dlg) return;
+  wirePrefs();
+  renderPrefs();
+  if (!dlg.open) modal(dlg);
 }
 
 export function applyPreset(name) {
@@ -992,9 +1176,10 @@ export function newGameOptions() {
   const friendlyBandit = f.elements.friendly_bandit?.value === "true";
   const discardLimit = Number(f.elements.discard_limit?.value ?? 7);
   const harbormaster = f.elements.harbormaster?.value === "true";
+  const turnSeconds = mode === "online" ? Number(f.elements.turn_seconds?.value || 0) : 0;
   const opts = { mode, opponents: Number(f.elements.opponents.value), level: f.elements.level.value, name: f.elements.name.value,
     seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value,
-    win_fame: winFame, friendly_bandit: friendlyBandit, discard_limit: discardLimit, harbormaster, review: coachEnabled() };
+    win_fame: winFame, friendly_bandit: friendlyBandit, discard_limit: discardLimit, harbormaster, turn_seconds: turnSeconds, review: coachEnabled() };
   // on other people's screens "You" would be somebody else: the default name becomes "Host"
   const typed = opts.name; // (what is remembered for next time is what you typed)
   if (mode === "online" && /^you$/i.test(typed.trim())) opts.name = "Host";
@@ -1011,6 +1196,6 @@ export function newGameOptions() {
   const name = G.me?.user ? store("newgame", {})?.name : typed; // remember the name you typed, not your account's
   save("newgame", { mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
     styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit),
-    discard_limit: String(discardLimit), harbormaster: String(harbormaster), names: opts.names ?? [], seatKids });
+    discard_limit: String(discardLimit), harbormaster: String(harbormaster), turn_seconds: String(f.elements.turn_seconds?.value || 0), names: opts.names ?? [], seatKids });
   return opts;
 }

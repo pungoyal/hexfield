@@ -7,7 +7,7 @@ import { setStudy } from "./coach.js";
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { fmtWhen, replayStep, sparkPoints } from "./logic.js";
-import { offline } from "./offline.js";
+import { listOfflineRecords, offline } from "./offline.js";
 import { G, S, api, els, prefs, session, setSession } from "./state.js";
 import { human, plain, short, symbol } from "./text.js";
 import { renderTrophyShelf } from "./trophies.js";
@@ -15,6 +15,23 @@ import { $, $$, esc, onThisComputer, pc, save, setHTML, sleep, store } from "./u
 
 // ------------------------------------------------------------------ saved games
 let tab = "saved";
+
+const syncedOfflineKey = () => `syncedOfflineIds.${G.me?.user?.id ?? G.me?.user?.name ?? "default"}`;
+
+async function offlineSyncBanner(serverGames) {
+  if (offline.active || !G.me?.accounts || !G.me?.host) return "";
+  try {
+    const local = await listOfflineRecords();
+    if (!local.length) return "";
+    const synced = new Set(store(syncedOfflineKey(), []));
+    const onServer = new Set((serverGames || []).map((g) => g.id));
+    const pending = local.filter((r) => typeof r?.text === "string" && r.text.trim().startsWith("{") && !synced.has(r.id) && !onServer.has(r.id));
+    if (!pending.length) return "";
+    return `<div class="sync-banner"><span><b>${pending.length}</b> offline game${pending.length === 1 ? "" : "s"} saved on this device</span><button class="btn primary" type="button" data-do="sync-offline">Sync to account</button></div>`;
+  } catch {
+    return "";
+  }
+}
 
 export async function openGames(which = tab) {
   tab = which;
@@ -27,7 +44,8 @@ export async function openGames(which = tab) {
     if (tab === "saved") {
       const res = await api("games"), n = res.other_versions || 0;
       const scope = offline.active ? `<p class="coach-note">Offline mode — games are saved locally on this device.</p>` : "";
-      body.innerHTML = scope + savedHTML(res.games) + (n ? `<p class="coach-note">${n} saved game${n === 1 ? " was" : "s were"} written by another version of Hexfield and can't be opened by this one. ${n === 1 ? "It is" : "They are"} still ${offline.active ? "in this browser" : "on the server's disk"}.</p>` : "");
+      const syncHtml = await offlineSyncBanner(res.games);
+      body.innerHTML = scope + syncHtml + savedHTML(res.games) + (n ? `<p class="coach-note">${n} saved game${n === 1 ? " was" : "s were"} written by another version of Hexfield and can't be opened by this one. ${n === 1 ? "It is" : "They are"} still ${offline.active ? "in this browser" : "on the server's disk"}.</p>` : "");
     } else body.innerHTML = progressHTML(await api("stats"));
   } catch (e) {
     body.innerHTML = `<p class="coach-note">${esc(e.message)}</p>`;
@@ -116,6 +134,38 @@ async function onGamesClick(e) {
   if (!b) return;
   const id = b.closest("tr")?.dataset.id;
   try {
+    if (b.dataset.do === "sync-offline") {
+      b.disabled = true;
+      b.textContent = "Syncing…";
+      const key = syncedOfflineKey();
+      const local = await listOfflineRecords();
+      const synced = new Set(store(key, []));
+      let ok = 0, failed = 0;
+      try {
+        for (const rec of local) {
+          if (synced.has(rec.id)) continue;
+          if (typeof rec?.text !== "string" || !rec.text.trim().startsWith("{")) { failed++; continue; }
+          try {
+            const res = await fetch("/api/import", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: `{"record":${rec.text}}`,
+            });
+            if (res.ok) { synced.add(rec.id); save(key, [...synced]); ok++; }
+            else failed++;
+          } catch {
+            failed++;
+          }
+        }
+      } finally {
+        save(key, [...synced]);
+      }
+      if (ok && !failed) toast(`Synced ${ok} offline game${ok === 1 ? "" : "s"}`, "Now available in your account saves.", "var(--good)", 2800);
+      else if (ok && failed) toast(`Synced ${ok} game${ok === 1 ? "" : "s"}`, `${failed} couldn't be imported.`, "var(--warn)", 3200);
+      else if (failed) toast("Couldn't sync offline games", `${failed} save${failed === 1 ? "" : "s"} failed to import.`, "var(--worst)", 3200);
+      else toast("Nothing new to sync", "", "var(--muted)", 2200);
+      return openGames("saved");
+    }
     if (b.dataset.do === "clear") {
       if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = `Really delete ${b.dataset.n} games?`; return; }
       b.disabled = true;

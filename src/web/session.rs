@@ -1713,6 +1713,7 @@ pub struct NewGameOptions {
     pub friendly_bandit: bool,
     pub discard_limit: i32,
     pub harbormaster: bool,
+    pub turn_seconds: u64,
     pub humans: Option<Vec<String>>,
     pub mode: String,
     pub persist: bool,
@@ -1737,6 +1738,7 @@ impl Default for NewGameOptions {
             friendly_bandit: false,
             discard_limit: DEFAULT_DISCARD_LIMIT,
             harbormaster: false,
+            turn_seconds: 0,
             humans: None,
             mode: "solo".to_string(),
             persist: true,
@@ -1861,6 +1863,12 @@ impl NewGameOptions {
             )));
         }
         let harbormaster = body.get_truthy("harbormaster");
+        let turn_seconds = body.get_num("turn_seconds", Some(0))?.unwrap_or(0) as u64;
+        if !matches!(turn_seconds, 0 | 60 | 90 | 120) {
+            return Err(IllegalAction::new(
+                "turn timer must be 0, 60, 90, or 120 seconds",
+            ));
+        }
 
         Ok(Self {
             opponents: opp as usize,
@@ -1876,6 +1884,7 @@ impl NewGameOptions {
             friendly_bandit,
             discard_limit,
             harbormaster,
+            turn_seconds,
             humans,
             mode,
             ..Self::default()
@@ -1918,6 +1927,9 @@ pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalA
     rotate_bot_names(&mut seats);
     let mut meta = Map::new();
     meta.insert("mode".to_string(), Value::String(opts.mode.clone()));
+    if opts.turn_seconds > 0 && opts.mode == "online" {
+        meta.insert("turn_seconds".to_string(), json!(opts.turn_seconds));
+    }
     if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame)
         || (opts.discard_limit != 0 && !(5..=MAX_DISCARD_LIMIT).contains(&opts.discard_limit))
     {
@@ -2038,6 +2050,8 @@ pub struct WebGameInner {
     emote_seq: u64,
     emote: Option<EmoteEvent>,
     last_emote: HashMap<usize, MonotonicMark>,
+    turn_clock_key: (bool, usize, usize, usize),
+    turn_started: MonotonicMark,
     pub rematch_gid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     version_tx: Option<watch::Sender<u64>>,
@@ -2127,6 +2141,8 @@ impl WebGameInner {
             emote_seq: 0,
             emote: None,
             last_emote: HashMap::new(),
+            turn_clock_key: (false, 0, 0, 0),
+            turn_started: monotonic_now(),
             rematch_gid: None,
             #[cfg(not(target_arch = "wasm32"))]
             version_tx,
@@ -2148,6 +2164,8 @@ impl WebGameInner {
                 }
             }
         }
+        inner.turn_clock_key = inner.current_clock_key();
+        inner.turn_started = monotonic_now();
         Ok(inner)
     }
 
@@ -2248,6 +2266,20 @@ impl WebGameInner {
                     .ok_or_else(|| RouteError::bad("missing emote kind"))?;
                 self.send_emote(seat, &kind)?;
             }
+            "replace_bot" if post => {
+                if self.table.humans.first().copied() != Some(seat) {
+                    return Err(RouteError::forbidden(
+                        "only the host can replace a player with a bot",
+                    ));
+                }
+                let target = body
+                    .get_num("seat", None)?
+                    .ok_or_else(|| RouteError::bad("missing seat"))?;
+                if target < 0 {
+                    return Err(RouteError::bad("invalid seat"));
+                }
+                self.replace_with_bot(target as usize)?;
+            }
             _ => return Err(RouteError::not_found("unknown route")),
         }
         if let Some(ep) = ep
@@ -2269,9 +2301,23 @@ impl WebGameInner {
         AIPlayer::new(Arc::clone(board), level, Some(&bot_seed), style, None).ok()
     }
 
+    fn current_clock_key(&self) -> (bool, usize, usize, usize) {
+        (
+            self.table.open.is_empty(),
+            self.table.s.turn,
+            self.table.s.actor(),
+            self.table.s.setup_idx,
+        )
+    }
+
     pub fn bump(&mut self) {
         self.table.version += 1;
         self.dirty = true;
+        let key = self.current_clock_key();
+        if key != self.turn_clock_key {
+            self.turn_clock_key = key;
+            self.turn_started = monotonic_now();
+        }
         self.touched
             .store(now_unix_f64().to_bits(), Ordering::Relaxed);
         #[cfg(not(target_arch = "wasm32"))]
@@ -2367,6 +2413,27 @@ impl WebGameInner {
         }
         if let Some(ref next_gid) = self.rematch_gid {
             obj.insert("rematch_gid".to_string(), Value::String(next_gid.clone()));
+        }
+        if self.table.mode == "online"
+            && let Some(&host) = self.table.humans.first()
+        {
+            obj.insert("host_seat".to_string(), json!(host));
+        }
+        let ts = self
+            .table
+            .rec
+            .meta
+            .get("turn_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if ts > 0 {
+            obj.insert("turn_seconds".to_string(), json!(ts));
+            if self.table.s.phase != Phase::Over && self.table.open.is_empty() {
+                let left = (ts as f64 - monotonic_elapsed(self.turn_started))
+                    .max(0.0)
+                    .ceil() as u64;
+                obj.insert("turn_left".to_string(), json!(left));
+            }
         }
     }
 
@@ -2540,6 +2607,70 @@ impl WebGameInner {
             .collect();
         self.bump();
         self.save(true);
+    }
+
+    /// Host-only online resilience: convert a disconnected or absent human seat into a bot mid-game.
+    pub fn replace_with_bot(&mut self, seat: usize) -> Result<(), IllegalAction> {
+        if self.table.mode != "online" {
+            return Err(IllegalAction::new(
+                "bot takeover is only available in online games",
+            ));
+        }
+        if !self.table.open.is_empty() {
+            return Err(IllegalAction::new(
+                "wait until the lobby starts (or fill open seats with bots)",
+            ));
+        }
+        if self.table.s.phase == Phase::Over {
+            return Err(IllegalAction::new("the game is already over"));
+        }
+        if seat >= self.table.s.n || self.table.is_bot(seat) {
+            return Err(IllegalAction::new("that seat is not a human player"));
+        }
+        if self.table.humans.first().copied() == Some(seat) {
+            return Err(IllegalAction::new("the host cannot replace themselves"));
+        }
+        let old_name = self.table.s.names[seat].clone();
+        let bot_name = if old_name.ends_with(" (bot)") {
+            old_name.clone()
+        } else {
+            format!("{old_name} (bot)")
+        };
+        let lvl = self.table.level().to_string();
+        self.table.rec.seats[seat] = Seat::bot(&bot_name, &lvl, "balanced");
+        self.table.s.names[seat] = bot_name;
+        self.agents[seat] = Self::make_agent(
+            &self.table.s.board,
+            &self.table.seed,
+            &self.table.rec.seats[seat],
+            seat,
+        );
+        self.tokens.retain(|_, &mut q| q != seat);
+        self.table.open.remove(&seat);
+        self.table.humans = self.table.rec.humans();
+        self.table.review_on.remove(&seat);
+        self.table.muted.remove(&seat);
+        if self
+            .table
+            .offer
+            .as_ref()
+            .is_some_and(|o| o.from == seat || o.answers.contains_key(&seat))
+        {
+            self.table.offer = None;
+        }
+        if self.table.takeback.is_some() {
+            self.table.takeback = None;
+        }
+        self.table.history.clear();
+        self.note(
+            "info",
+            Some(seat),
+            format!("{old_name} stepped away — bot takes over"),
+            None,
+        );
+        self.bump();
+        self.save(true);
+        Ok(())
     }
 
     fn apply_action(&mut self, a: &Action, why: Option<String>) -> Result<(), IllegalAction> {
@@ -3420,6 +3551,9 @@ impl WebGame {
             rotate_bot_names(&mut seats);
             let mut meta = Map::new();
             meta.insert("mode".to_string(), Value::String(guard.table.mode.clone()));
+            if let Some(ts) = guard.table.rec.meta.get("turn_seconds").cloned() {
+                meta.insert("turn_seconds".to_string(), ts);
+            }
             let rec = Record::new(new_seed(), seats, guard.table.rec.options, meta, true);
 
             let mut saved = Map::new();

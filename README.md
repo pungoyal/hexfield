@@ -16,7 +16,7 @@ A hex-board settling and trading strategy game for 3–6 players with tough bots
 - **Offline bot play & PWA** — The exact same Rust engine compiles to WebAssembly (`hexfield.wasm`) with zero extra dependencies and runs in a Web Worker backed by IndexedDB and a Service Worker, including airplane mode.
 - **Fair dice, fair bots** — Rolls, steals, and venture draws come from the OS/browser CSPRNG on the fly; bots and the coach evaluate strictly from public card trackers.
 - **Saves, undo & replays** — Auto-saved after every decision (lossless v3 JSON shared across browser, offline, and terminal), with free solo undo, move-by-move replay, and branching from any position.
-- **Multiplayer & self-hosting** — Pass-and-play on one screen, LAN/online play with one-click rematch, preset table emotes, opt-in background turn alerts, read-only spectator links, and WebAuthn passkey accounts.
+- **Multiplayer & self-hosting** — Pass-and-play on one screen, LAN/online play with one-click rematch, friendly turn clocks, mid-game bot takeover for absent seats, preset table emotes, opt-in background turn alerts, read-only spectator links, and WebAuthn passkey accounts with one-click offline-save sync.
 
 ## Quick Start
 
@@ -46,7 +46,7 @@ hexfield --resume | --games | --stats      # resume, browse/replay saves, or vie
 
 ## Controls & Modes
 
-- **Browser shortcuts:** `R` roll · `1`/`2`/`3` trail/village/town · `D` venture · `T` trade · `E` end turn · `H` hint · `U` undo · `Space` spot codes / obvious move · `Shift+G` games & replays · `Shift+K` coach on/off · `Shift+X` Kid Mode · `Shift+Z` full screen · `Shift+C` colour-blind marks · `?` help.
+- **Browser shortcuts:** `R` roll · `1`/`2`/`3` trail/village/town · `D` venture · `T` trade · `E` end turn · `H` hint · `U` undo · `Space` spot codes / obvious move · `Shift+P` preferences · `Shift+G` games & replays · `Shift+K` coach on/off · `Shift+X` Kid Mode · `Shift+Z` full screen · `Shift+C` colour-blind marks · `?` help.
 - **Offline mode:** Visiting while offline (or clicking **Play offline against bots** on an `--accounts` server) switches seamlessly to the in-browser WASM engine with local IndexedDB saves and portable JSON export/import.
 
 <details>

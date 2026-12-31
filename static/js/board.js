@@ -452,6 +452,18 @@ export function renderPieces() {
   els.token.forEach((t, i) => t?.classList.toggle("blocked", i === S.bandit));
 }
 
+export function refreshPieceColors() {
+  if (!S) return;
+  for (const [e, el] of Object.entries(els.trailEls || {})) {
+    const o = S.e_owner[Number(e)];
+    if (o !== -1) el.style.setProperty("--pc", pc(o));
+  }
+  for (const [v, el] of Object.entries(els.pieceEls || {})) {
+    const o = S.v_owner[Number(v)];
+    if (o !== -1) el.style.setProperty("--pc", pc(o));
+  }
+}
+
 // Everything you can build right now is clickable on the board; the build buttons
 // only narrow the highlights down to one kind.
 export function targetsNow() {

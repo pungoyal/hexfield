@@ -39,6 +39,7 @@
   <symbol id="i-fs-enter" viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3H4zm14-3h-3V4h5v5h-2V6zM6 15v3h3v2H4v-5h2zm12 3v-3h2v5h-5v-2h3z"/></symbol>
   <symbol id="i-fs-exit" viewBox="0 0 24 24"><path d="M9 4v5H4V7h3V4h2zm6 0h2v3h3v2h-5V4zM4 15h5v5H7v-3H4v-2zm11 5v-5h5v2h-3v3h-2z"/></symbol>
   <symbol id="i-minimal" viewBox="0 0 24 24"><path d="M12 2.4l2.9 5.9 6.5.95-4.7 4.58 1.1 6.47L12 17.25 6.2 20.3l1.1-6.47-4.7-4.58 6.5-.95z"/></symbol>
+  <symbol id="i-prefs" viewBox="0 0 24 24"><path d="M4 6h9v2H4V6zm11 0h5v2h-5V6zM4 11h4v2H4v-2zm6 0h10v2H10v-2zM4 16h11v2H4v-2zm13 0h3v2h-3v-2z"/><circle cx="14" cy="7" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="16" cy="17" r="2.2"/></symbol>
 </svg>
 
 <div class="app">
@@ -75,6 +76,7 @@
       <button class="btn ghost" id="btn-games" data-key="⇧G" title="Saved games, replays and your progress (Shift+G)"><svg><use href="#i-chart"/></svg><span>Games</span></button>
       <button class="btn ghost offline-pill" id="btn-offline" title="Playing offline on this device — click to reconnect" hidden><span>Offline</span></button>
       <button class="btn ghost" id="btn-account" title="Your account" hidden><svg><use href="#i-user"/></svg><span></span></button>
+      <button class="btn ghost icon-only" id="btn-prefs" data-key="⇧P" aria-label="Preferences" title="Preferences — color, emblem, coaching, sound &amp; comfort (Shift+P)"><svg><use href="#i-prefs"/></svg></button>
       <button class="btn ghost" id="btn-help" data-key="?" title="Rules and shortcuts (?)"><svg><use href="#i-help"/></svg><span>Help</span></button>
       <button class="btn ghost minimal-toggle" id="btn-minimal" data-key="⇧X" aria-pressed="false" aria-label="Switch to Kid Mode" title="Kid Mode — simple, friendly tabletop with coach off (Shift+X)"><svg><use href="#i-minimal"/></svg><span>Kid</span></button>
       <button class="btn ghost icon-only fullscreen-btn" id="btn-fullscreen" data-key="⇧Z" aria-pressed="false" aria-label="Enter full screen" title="Full screen tabletop (Shift+Z)"><svg><use href="#i-fs-enter"/></svg></button>
@@ -193,15 +195,17 @@
 </div>
 
 <!-- ============ dialogs ============ -->
-<dialog id="dlg-new" aria-labelledby="new-title" closedby="none">
+<dialog id="dlg-new" class="dlg-table" aria-labelledby="new-title" closedby="none">
   <form method="dialog" id="form-new">
     <div class="new-head">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2l12 7v14l-12 7-12-7V9z"/></svg>
-      <div>
+      <div class="new-head-txt">
         <h2 id="new-title">Set the Table</h2>
         <p class="muted" id="new-intro"></p>
       </div>
+      <button class="btn ghost icon-only" type="button" id="new-open-prefs" aria-label="Open Preferences" title="Preferences — your piece color, emblem, sound &amp; defaults"><svg><use href="#i-prefs"/></svg></button>
     </div>
+    <div class="sec-kicker">Quick start presets</div>
     <div class="presets" id="new-presets" role="group" aria-label="Quick presets">
       <button class="preset" type="button" data-preset="classic">
         <span class="pr-title">Classic 4P</span>
@@ -209,7 +213,7 @@
       </button>
       <button class="preset" type="button" data-preset="practice">
         <span class="pr-title">Chill Practice</span>
-        <span class="pr-meta">3 Medium · Balanced dice</span>
+        <span class="pr-meta">3 Medium · Balanced</span>
       </button>
       <button class="preset" type="button" data-preset="grand">
         <span class="pr-title">6P Grand Island</span>
@@ -221,112 +225,183 @@
       </button>
       <button class="preset preset-kid" type="button" data-preset="kid">
         <span class="pr-title">★ Kid Mode</span>
-        <span class="pr-meta">3 Easy bots · Simple UI</span>
+        <span class="pr-meta">Gentle &amp; friendly</span>
       </button>
     </div>
-    <fieldset class="seg"><legend>Who plays</legend>
-      <label><input type="radio" name="mode" value="solo" checked>Just me</label>
-      <label title="Several people share this device and pass it around"><input type="radio" name="mode" value="hotseat">Pass and play</label>
-      <label title="Each player uses their own device"><input type="radio" name="mode" value="online">Online</label>
-    </fieldset>
-    <div class="multi" id="new-multi" hidden>
-      <fieldset class="seg"><legend>Human players</legend>
-        <label><input type="radio" name="humans" value="2" checked>2</label>
-        <label><input type="radio" name="humans" value="3">3</label>
-        <label><input type="radio" name="humans" value="4">4</label>
-        <label><input type="radio" name="humans" value="5">5</label>
-        <label><input type="radio" name="humans" value="6">6</label>
-      </fieldset>
-      <div class="names" id="new-names"></div>
-      <p class="seg-note muted" id="new-multi-note"></p>
-    </div>
-    <div class="seg-row2">
-      <fieldset class="seg"><legend>Bots</legend>
-        <label class="opp" data-key="0"><input type="radio" name="opponents" value="0">None</label>
-        <label class="opp" data-key="1"><input type="radio" name="opponents" value="1">1</label>
-        <label class="opp" data-key="2"><input type="radio" name="opponents" value="2">2</label>
-        <label class="opp" data-key="3"><input type="radio" name="opponents" value="3" checked>3</label>
-        <label class="opp" data-key="4"><input type="radio" name="opponents" value="4">4</label>
-        <label class="opp" data-key="5"><input type="radio" name="opponents" value="5">5</label>
-      </fieldset>
-      <fieldset class="seg"><legend>Bot strength</legend>
-        <label data-key="E"><input type="radio" name="level" value="easy">Easy</label>
-        <label data-key="M"><input type="radio" name="level" value="medium">Medium</label>
-        <label data-key="H"><input type="radio" name="level" value="hard" checked>Hard</label>
-      </fieldset>
-    </div>
-    <p class="seg-note muted" id="new-size-note"></p>
-    <p class="seg-note muted">Easy plays its first idea and slips often · Medium looks two moves ahead · Hard searches four moves deep and never slips on purpose.</p>
-    <fieldset class="seg" id="new-seat"><legend>Your seat</legend>
-      <label data-key="⇧0"><input type="radio" name="seat" value="" checked>Random</label>
-      <label data-key="⇧1"><input type="radio" name="seat" value="1">1st</label>
-      <label data-key="⇧2"><input type="radio" name="seat" value="2">2nd</label>
-      <label data-key="⇧3"><input type="radio" name="seat" value="3">3rd</label>
-      <label class="seat4" data-key="⇧4"><input type="radio" name="seat" value="4">4th</label>
-      <label class="seat5" data-key="⇧5"><input type="radio" name="seat" value="5">5th</label>
-      <label class="seat6" data-key="⇧6"><input type="radio" name="seat" value="6">6th</label>
-    </fieldset>
-    <fieldset class="seg"><legend>Table &amp; coach</legend>
-      <label title="Full telemetry with live coach reviews, hints, and trade advice"><input type="radio" name="experience" value="full" checked>Full + Coach</label>
-      <label title="Full table telemetry with all coaching switched off"><input type="radio" name="experience" value="nocoach">No Coach</label>
-      <label title="Simple, friendly kid mode — big buttons, golden stars, confetti, and no distractions"><input type="radio" name="experience" value="minimal">Kid Mode</label>
-    </fieldset>
-    <details class="more-opts">
-      <summary>More options</summary>
-      <fieldset class="seg"><legend>Bot styles</legend>
-        <label title="Each bot gets its own taste: a trail builder, a town builder, a card buyer, a trader or an all-rounder"><input type="radio" name="styles" value="mixed" checked>Mixed</label>
-        <label title="Every bot simply plays the position"><input type="radio" name="styles" value="balanced">All-rounders</label>
-      </fieldset>
-      <fieldset class="seg"><legend>Dice</legend>
-        <label><input type="radio" name="dice" value="random" checked>Random</label>
-        <label title="The 36 combinations are dealt from a shuffled deck, so every number comes up about as often as it should"><input type="radio" name="dice" value="balanced">Balanced</label>
-      </fieldset>
-      <fieldset class="seg" id="new-layout"><legend>Board</legend>
-        <label><input type="radio" name="layout" value="random" checked>Random</label>
-        <label title="A fixed, balanced starting map (up to 4 players)"><input type="radio" name="layout" value="beginner">Beginner</label>
-      </fieldset>
-      <fieldset class="seg"><legend>Play to</legend>
-        <label title="Brisk game to 8 fame"><input type="radio" name="win_fame" value="8">8 · Quick</label>
-        <label title="Standard game to 10 fame"><input type="radio" name="win_fame" value="10" checked>10 · Classic</label>
-        <label title="Longer game to 12 fame"><input type="radio" name="win_fame" value="12">12 · Long</label>
-      </fieldset>
-      <fieldset class="seg"><legend>Bandit</legend>
-        <label title="Standard bandit rules"><input type="radio" name="friendly_bandit" value="false" checked>Classic</label>
-        <label title="Players with 2 or fewer visible fame cannot be blocked or stolen from"><input type="radio" name="friendly_bandit" value="true">Friendly (≤2 ★ safe)</label>
-      </fieldset>
-      <fieldset class="seg"><legend>7-roll discard</legend>
-        <label title="Standard rules: hands over 7 cards discard half on a 7"><input type="radio" name="discard_limit" value="7" checked>Classic (&gt;7)</label>
-        <label title="Safe Hands: hold up to 9 cards safely on a 7"><input type="radio" name="discard_limit" value="9">Safe Hands (&gt;9)</label>
-        <label title="No cards are discarded when a 7 is rolled"><input type="radio" name="discard_limit" value="0">Off</label>
-      </fieldset>
-      <fieldset class="seg"><legend>Harbormaster</legend>
-        <label title="Standard awards: Great Trail &amp; Great Patrol"><input type="radio" name="harbormaster" value="false" checked>Off</label>
-        <label title="Adds Harbormaster (+2 fame for 3+ dock points: 1 per village, 2 per town on a dock)"><input type="radio" name="harbormaster" value="true">On (⚓ +2 ★)</label>
-      </fieldset>
-      <div class="look-picker">
-        <div class="look-group">
-          <span class="look-lbl">Your piece color</span>
-          <div class="swatches" id="new-colors" role="radiogroup" aria-label="Piece color"></div>
+    <div class="sec-kicker">Table setup</div>
+    <div class="setup-bento">
+      <div class="setup-card">
+        <fieldset class="seg"><legend>Who plays</legend>
+          <label><input type="radio" name="mode" value="solo" checked>Just me</label>
+          <label title="Several people share this device and pass it around"><input type="radio" name="mode" value="hotseat">Pass and play</label>
+          <label title="Each player uses their own device"><input type="radio" name="mode" value="online">Online</label>
+        </fieldset>
+        <div class="multi" id="new-multi" hidden>
+          <fieldset class="seg"><legend>Human players</legend>
+            <label><input type="radio" name="humans" value="2" checked>2</label>
+            <label><input type="radio" name="humans" value="3">3</label>
+            <label><input type="radio" name="humans" value="4">4</label>
+            <label><input type="radio" name="humans" value="5">5</label>
+            <label><input type="radio" name="humans" value="6">6</label>
+          </fieldset>
+          <div class="names" id="new-names"></div>
+          <p class="seg-note muted" id="new-multi-note"></p>
         </div>
-        <div class="look-group">
-          <span class="look-lbl">Explorer emblem</span>
-          <div class="emblems" id="new-emblems" role="radiogroup" aria-label="Explorer emblem"></div>
+        <fieldset class="seg"><legend>Bots</legend>
+          <label class="opp" data-key="0"><input type="radio" name="opponents" value="0">None</label>
+          <label class="opp" data-key="1"><input type="radio" name="opponents" value="1">1</label>
+          <label class="opp" data-key="2"><input type="radio" name="opponents" value="2">2</label>
+          <label class="opp" data-key="3"><input type="radio" name="opponents" value="3" checked>3</label>
+          <label class="opp" data-key="4"><input type="radio" name="opponents" value="4">4</label>
+          <label class="opp" data-key="5"><input type="radio" name="opponents" value="5">5</label>
+        </fieldset>
+        <p class="seg-note muted" id="new-size-note"></p>
+      </div>
+      <div class="setup-card">
+        <fieldset class="seg"><legend>Bot strength</legend>
+          <label data-key="E"><input type="radio" name="level" value="easy">Easy</label>
+          <label data-key="M"><input type="radio" name="level" value="medium">Medium</label>
+          <label data-key="H"><input type="radio" name="level" value="hard" checked>Hard</label>
+        </fieldset>
+        <p class="seg-note muted" id="new-level-note">Hard searches 4 moves deep and never slips on purpose.</p>
+        <fieldset class="seg" id="new-seat"><legend>Your seat</legend>
+          <label data-key="⇧0"><input type="radio" name="seat" value="" checked>Random</label>
+          <label data-key="⇧1"><input type="radio" name="seat" value="1">1st</label>
+          <label data-key="⇧2"><input type="radio" name="seat" value="2">2nd</label>
+          <label data-key="⇧3"><input type="radio" name="seat" value="3">3rd</label>
+          <label class="seat4" data-key="⇧4"><input type="radio" name="seat" value="4">4th</label>
+          <label class="seat5" data-key="⇧5"><input type="radio" name="seat" value="5">5th</label>
+          <label class="seat6" data-key="⇧6"><input type="radio" name="seat" value="6">6th</label>
+        </fieldset>
+        <fieldset class="seg"><legend>Table &amp; coach</legend>
+          <label title="Full telemetry with live coach reviews, hints, and trade advice"><input type="radio" name="experience" value="full" checked>Full + Coach</label>
+          <label title="Full table telemetry with all coaching switched off"><input type="radio" name="experience" value="nocoach">No Coach</label>
+          <label title="Simple, friendly kid mode — big buttons, golden stars, confetti, and no distractions"><input type="radio" name="experience" value="minimal">Kid Mode</label>
+        </fieldset>
+        <div class="row2">
+          <label class="field" id="new-name-field">Your name<input name="name" value="You" maxlength="14" autocomplete="nickname"></label>
+          <label class="field"><span class="nowrap">Seed <span class="muted">(optional)</span></span><input name="seed" inputmode="numeric" pattern="[0-9]*" placeholder="random"></label>
         </div>
       </div>
-    </details>
-    <div class="row2">
-      <label class="field" id="new-name-field">Your name<input name="name" value="You" maxlength="14" autocomplete="nickname"></label>
-      <label class="field"><span class="nowrap">Seed <span class="muted">(optional)</span></span><input name="seed" inputmode="numeric" pattern="[0-9]*" placeholder="random"></label>
     </div>
-    <div class="dlg-actions">
-      <button class="btn ghost" type="button" id="new-account" title="Your account" hidden></button>
-      <button class="btn ghost" type="button" id="new-learn" title="2-minute interactive guided first game">Learn to play</button>
-      <button class="btn ghost" type="button" id="new-drill" title="Practice opening placements and get an instant coach report card">Opening drill</button>
-      <button class="btn ghost" type="button" id="new-saved" data-key="G" title="Resume or replay a saved game">Saved games…</button>
-      <button class="btn ghost" value="cancel" id="new-cancel" data-key="Esc" formnovalidate>Cancel</button>
-      <button class="btn primary obvious" value="start" data-key="↵" autofocus>Start game</button>
+    <details class="more-opts">
+      <summary><span class="mo-title">Table rules</span><span class="rules-pill" id="new-rules-pill"></span></summary>
+      <div class="rules-grid">
+        <fieldset class="seg"><legend>Bot styles</legend>
+          <label title="Each bot gets its own taste: a trail builder, a town builder, a card buyer, a trader or an all-rounder"><input type="radio" name="styles" value="mixed" checked>Mixed</label>
+          <label title="Every bot simply plays the position"><input type="radio" name="styles" value="balanced">All-rounders</label>
+        </fieldset>
+        <fieldset class="seg"><legend>Dice</legend>
+          <label><input type="radio" name="dice" value="random" checked>Random</label>
+          <label title="The 36 combinations are dealt from a shuffled deck, so every number comes up about as often as it should"><input type="radio" name="dice" value="balanced">Balanced</label>
+        </fieldset>
+        <fieldset class="seg" id="new-layout"><legend>Board</legend>
+          <label><input type="radio" name="layout" value="random" checked>Random</label>
+          <label title="A fixed, balanced starting map (up to 4 players)"><input type="radio" name="layout" value="beginner">Beginner</label>
+        </fieldset>
+        <fieldset class="seg"><legend>Play to</legend>
+          <label title="Brisk game to 8 fame"><input type="radio" name="win_fame" value="8">8 · Quick</label>
+          <label title="Standard game to 10 fame"><input type="radio" name="win_fame" value="10" checked>10 · Classic</label>
+          <label title="Longer game to 12 fame"><input type="radio" name="win_fame" value="12">12 · Long</label>
+        </fieldset>
+        <fieldset class="seg"><legend>Bandit</legend>
+          <label title="Standard bandit rules"><input type="radio" name="friendly_bandit" value="false" checked>Classic</label>
+          <label title="Players with 2 or fewer visible fame cannot be blocked or stolen from"><input type="radio" name="friendly_bandit" value="true">Friendly (≤2 ★)</label>
+        </fieldset>
+        <fieldset class="seg"><legend>7-roll discard</legend>
+          <label title="Standard rules: hands over 7 cards discard half on a 7"><input type="radio" name="discard_limit" value="7" checked>Classic (&gt;7)</label>
+          <label title="Safe Hands: hold up to 9 cards safely on a 7"><input type="radio" name="discard_limit" value="9">Safe (&gt;9)</label>
+          <label title="No cards are discarded when a 7 is rolled"><input type="radio" name="discard_limit" value="0">Off</label>
+        </fieldset>
+        <fieldset class="seg"><legend>Harbormaster</legend>
+          <label title="Standard awards: Great Trail &amp; Great Patrol"><input type="radio" name="harbormaster" value="false" checked>Off</label>
+          <label title="Adds Harbormaster (+2 fame for 3+ dock points: 1 per village, 2 per town on a dock)"><input type="radio" name="harbormaster" value="true">On (⚓ +2 ★)</label>
+        </fieldset>
+        <fieldset class="seg" id="new-timer" hidden><legend>Online turn clock</legend>
+          <label title="No turn countdown"><input type="radio" name="turn_seconds" value="0" checked>Off</label>
+          <label title="60-second friendly turn clock"><input type="radio" name="turn_seconds" value="60">60s</label>
+          <label title="90-second friendly turn clock"><input type="radio" name="turn_seconds" value="90">90s</label>
+          <label title="2-minute friendly turn clock"><input type="radio" name="turn_seconds" value="120">2m</label>
+        </fieldset>
+      </div>
+    </details>
+    <div class="dlg-actions new-foot">
+      <div class="new-foot-l">
+        <button class="btn ghost" type="button" id="new-account" title="Your account" hidden></button>
+        <button class="btn ghost" type="button" id="new-learn" title="2-minute interactive guided first game">Learn to play</button>
+        <button class="btn ghost" type="button" id="new-drill" title="Practice opening placements and get an instant coach report card">Opening drill</button>
+        <button class="btn ghost" type="button" id="new-saved" data-key="G" title="Resume or replay a saved game">Saved games…</button>
+      </div>
+      <div class="new-foot-r">
+        <button class="btn ghost" value="cancel" id="new-cancel" data-key="Esc" formnovalidate>Cancel</button>
+        <button class="btn primary obvious" value="start" data-key="↵" autofocus>Start game →</button>
+      </div>
     </div>
   </form>
+</dialog>
+
+<dialog id="dlg-prefs" class="dlg-prefs" aria-labelledby="prefs-title" closedby="any">
+  <div class="dlg-head prefs-head">
+    <h2 id="prefs-title"><svg aria-hidden="true"><use href="#i-prefs"/></svg>Preferences</h2>
+    <form method="dialog"><button class="btn ghost icon-only" aria-label="Close" data-key="Esc">✕</button></form>
+  </div>
+  <div class="prefs-sec">
+    <div class="sec-kicker">1. Your identity</div>
+    <div class="prefs-id-grid">
+      <div class="prefs-card">
+        <div class="pref-row-head"><span>Piece Color</span><b id="pref-color-name">Auto</b></div>
+        <div class="swatches pref-swatches" id="pref-colors" role="radiogroup" aria-label="Piece color"></div>
+        <div class="pref-row-head" style="margin-top:14px"><span>Explorer Emblem</span><b id="pref-emblem-name">Initial</b></div>
+        <div class="emblems pref-emblems" id="pref-emblems" role="radiogroup" aria-label="Explorer emblem"></div>
+      </div>
+      <div class="prefs-card prefs-preview">
+        <span class="sec-kicker" style="margin:0">Table preview</span>
+        <div class="pv-ring" id="pv-ring"><span class="pv-glyph" id="pv-glyph">Y</span><span class="pv-vp">★ 8</span></div>
+        <div class="pv-name" id="pv-name">You</div>
+        <div class="muted" style="font-size:11.5px">Active Turn Medallion</div>
+      </div>
+    </div>
+  </div>
+  <div class="prefs-sec">
+    <div class="sec-kicker">2. Experience &amp; coaching</div>
+    <div class="exp-cards" id="pref-exp-cards" role="radiogroup" aria-label="Experience mode">
+      <button type="button" class="exp-card" data-pref-exp="full">
+        <div class="ec-top"><b>Full + Coach</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Live move reviews, hints, trade unlock pills, and progress analytics.</p>
+      </button>
+      <button type="button" class="exp-card" data-pref-exp="nocoach">
+        <div class="ec-top"><b>No Coach</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Zero hints, zero pip ratings. Pure unassisted tabletop strategy.</p>
+      </button>
+      <button type="button" class="exp-card" data-pref-exp="minimal">
+        <div class="ec-top"><b>★ Kid Mode</b><span class="ec-check" aria-hidden="true"></span></div>
+        <p>Golden stars, big tactile buttons, friendly quips, and confetti.</p>
+      </button>
+    </div>
+  </div>
+  <div class="prefs-sec">
+    <div class="sec-kicker">3. Table comfort &amp; accessibility</div>
+    <div class="comfort-grid">
+      <label class="comfort-row"><span>🔊 Tabletop Sound Effects</span><input type="checkbox" class="pill-toggle" id="pref-sound"></label>
+      <label class="comfort-row" id="pref-voice-row"><span>🗣️ Kid Read-Aloud Voice</span><input type="checkbox" class="pill-toggle" id="pref-voice"></label>
+      <div class="comfort-row">
+        <span>⚡ Bot Speed</span>
+        <div class="mini-seg" id="pref-speed" role="radiogroup" aria-label="Bot speed">
+          <button type="button" data-pref-speed="slow">Slow</button>
+          <button type="button" data-pref-speed="normal">Normal</button>
+          <button type="button" data-pref-speed="fast">Fast</button>
+        </div>
+      </div>
+      <label class="comfort-row"><span>🎲 Auto-Roll Dice</span><input type="checkbox" class="pill-toggle" id="pref-autoroll"></label>
+      <label class="comfort-row"><span>🔕 Mute Bot Trade Offers</span><input type="checkbox" class="pill-toggle" id="pref-mute"></label>
+      <label class="comfort-row" id="pref-notify-row"><span>🔔 Online Turn Alerts</span><input type="checkbox" class="pill-toggle" id="pref-notify"></label>
+      <label class="comfort-row comfort-span"><span>◐ Colour-Blind Marks (safer palette + seat numbers on pieces)</span><input type="checkbox" class="pill-toggle" id="pref-marks"></label>
+    </div>
+  </div>
+  <div class="dlg-actions prefs-foot">
+    <span class="muted" style="font-size:12px">✓ Settings save automatically on this device</span>
+    <form method="dialog"><button class="btn primary obvious" data-key="↵">Done</button></form>
+  </div>
 </dialog>
 
 <dialog id="dlg-discard" aria-labelledby="discard-title" closedby="none">
