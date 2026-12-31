@@ -22,10 +22,14 @@ export function renderPlayers() {
   S.players.forEach((pl, p) => {
     const el = box.children[p];
     el.dataset.p = p;
+    el.style.setProperty("--pc", pc(p));
     el.classList.toggle("active", p === turn && S.phase !== "game_over");
     el.classList.toggle("me", p === S.human);
     const wait = S.mode !== "solo" && due.includes(p);
     el.classList.toggle("awaited", wait);
+    const canReplace = S.mode === "online" && S.host_seat === S.human && !S.lobby && !session.replay && S.phase !== "game_over" && !pl.bot && p !== S.human;
+    const clockChip = p === S.actor && S.turn_seconds > 0 && S.turn_left != null && S.phase !== "game_over" && !S.lobby
+      ? `<span class="turn-clock" data-clock-seat="${p}" title="Friendly turn clock"></span>` : "";
     const tag = kid
       ? (pl.open ? "open" : p === turn && S.phase !== "game_over" ? (p === S.human ? "Your turn!" : "Playing") : p === S.human ? "You" : "")
       : (pl.open ? "open" : pl.bot ? esc(pl.style || pl.level)
@@ -56,7 +60,7 @@ export function renderPlayers() {
       <span class="p-avatar" aria-hidden="true">${esc(avatar)}</span>
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
-        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards ? `<span class="p-awards">${awards}</span>` : ""}
+        ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${clockChip}${awards ? `<span class="p-awards">${awards}</span>` : ""}
         <span class="p-fame" title="${pl.fame} of ${goal} ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : `<span class="p-star full-star" aria-hidden="true">★</span>${hid}`}<b>${pl.fame}</b><small>/ ${goal}</small></span>
       </div>
       <div class="p-race" title="${pl.fame} of ${goal} fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
@@ -68,7 +72,7 @@ export function renderPlayers() {
         <span class="st-inc ${inc > 0 ? "has" : ""}" title="Income: ${inc} pips — about ${(inc / 36).toFixed(2)} cards per roll${p === S.human ? "" : " (from their buildings)"}"><b>${perRoll}</b><small>/roll</small></span>
         ${kid && awards ? `<div class="p-kid-awards">${awards}</div>` : ""}
       </div>
-      ${badges.length || owe ? `<div class="p-badges">${badges.join("")}${owe ? `<span class="muted" style="font-size:12px">${owe}</span>` : ""}</div>` : ""}
+      ${badges.length || owe || canReplace ? `<div class="p-badges">${badges.join("")}${owe ? `<span class="muted" style="font-size:12px">${owe}</span>` : ""}${canReplace ? `<button type="button" class="btn ghost p-bot-btn" data-replace-bot="${p}" title="If ${esc(pl.name)} stepped away, replace their seat with a bot">Replace with bot</button>` : ""}</div>` : ""}
       ${pl.hand ? `<div class="p-open" title="This player's cards (replay with all cards shown)">${pl.hand.map((n, r) => (n ? `<span>${resIcon(r)}${n}</span>` : "")).join("") || `<span class="muted">no cards</span>`}${pl.venture_cards.some(Boolean) ? `<span class="muted">· ${pl.venture_cards.map((n, k) => (n ? `${n} ${VENTURES[k].name.toLowerCase()}` : "")).filter(Boolean).join(", ")}</span>` : ""}</div>` : ""}
       <div class="p-think">${wait ? `<i class="p-due"></i>` : `<div class="spinner" style="--pc:${pc(p)}"></div>`}</div>`;
     setHTML(el, html);

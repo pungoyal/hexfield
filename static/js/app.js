@@ -8,8 +8,8 @@ import {
   renderEvalBar, renderReviews, restoreReviewGlow, selectOpt, setStudy, showEval, showFullReview, showHint,
 } from "./coach.js";
 import {
-  applyPreset, clearOffer, copyMatchSummary, dailyKey, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
-  renderTrade, showGameOver, showHelp, showOpeningReport, showStats, syncNewGame, trade,
+  applyPreset, clearOffer, copyMatchSummary, dailyKey, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openPrefs, openTrade,
+  renderPrefs, renderTrade, showGameOver, showHelp, showOpeningReport, showStats, syncNewGame, trade,
 } from "./dialogs.js";
 import { effects, handGains, isWideCockpit, isWideMonitor, modal, notifyUpdate, passivateTrade, recapTurn, setCockpitCollapsed, showEmote, syncCockpit, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
@@ -29,8 +29,73 @@ const TITLE = document.title;
 
 export let pollTimer = null;
 let autoRollTimer = null;
+let clockAnchor = null;
+let clockWarnedKey = "";
 function clearAutoRoll() {
   if (autoRollTimer) { clearTimeout(autoRollTimer); autoRollTimer = null; }
+}
+
+function updateTurnClock() {
+  if (!S || !S.turn_seconds || S.lobby || S.phase === "game_over" || session.replay || !clockAnchor || clockAnchor.gid !== S.gid) return;
+  const elapsed = Math.floor((Date.now() - clockAnchor.at) / 1000);
+  const left = Math.max(0, clockAnchor.left - elapsed);
+  const m = Math.floor(left / 60), s = left % 60;
+  const txt = `${m}:${String(s).padStart(2, "0")}`;
+  for (const el of $$("#players .turn-clock")) {
+    if (el.textContent !== txt) el.textContent = txt;
+    el.classList.toggle("warn", left > 0 && left <= 15);
+    el.classList.toggle("over", left === 0);
+  }
+  if (left > 0 && left <= 15 && myDecision()) {
+    const key = `${S.gid}:${S.turn}:${S.actor}`;
+    if (clockWarnedKey !== key) {
+      clockWarnedKey = key;
+      playSound("tick");
+    }
+  }
+}
+setInterval(updateTurnClock, 1000);
+
+export function syncSoundBtn() {
+  const btn = $("#btn-sound");
+  if (!btn) return;
+  const label = prefs.sound ? "Mute tabletop sound effects" : "Enable tabletop sound effects";
+  btn.setAttribute("aria-pressed", String(prefs.sound));
+  btn.setAttribute("aria-label", label);
+  btn.title = label;
+  btn.querySelector("use")?.setAttribute("href", prefs.sound ? "#i-sound-on" : "#i-sound-off");
+  if ($("#dlg-prefs")?.open) renderPrefs();
+}
+
+export function syncSpeedUI() {
+  const sp = $("#speed");
+  if (sp) sp.value = prefs.speed;
+  const lbl = $("#speed-label");
+  if (lbl) lbl.textContent = prefs.speed[0].toUpperCase() + prefs.speed.slice(1);
+  if ($("#dlg-prefs")?.open) renderPrefs();
+}
+
+export async function toggleNotify() {
+  if (!("Notification" in window)) return;
+  if (prefs.notify && Notification.permission === "granted") {
+    prefs.notify = false;
+    save("notify", false);
+    if (S) render();
+    toast("Turn alerts off", "", "var(--muted)", 1800);
+    return;
+  }
+  let perm = Notification.permission;
+  if (perm === "default") {
+    try { perm = await Notification.requestPermission(); } catch { perm = "denied"; }
+  }
+  if (perm === "granted") {
+    prefs.notify = true;
+    save("notify", true);
+    if (S) render();
+    toast("Turn alerts on", "We'll ping you when your move arrives in a background tab.", "var(--good)", 2600);
+  } else {
+    toast("Notifications blocked", "Allow notifications for this site in your browser settings.", "var(--muted)", 3200);
+  }
 }
 export async function act(action) {
   if (G.busy) return false;
@@ -321,6 +386,11 @@ export function apply(st, initial = false) {
   setS(st);
   G.evCount = st.ev_total;
   G.epoch = st.epoch ?? null;
+  if (st.turn_seconds > 0 && st.turn_left != null && !st.lobby && st.phase !== "game_over") {
+    clockAnchor = { gid: st.gid, left: st.turn_left, at: Date.now() };
+  } else {
+    clockAnchor = null;
+  }
   appendLog(fresh);
   const wasMyTurn = !initial && G.prev && (G.prev.actor === G.prev.human && G.prev.phase === "pre_roll");
   const isNowMyTurn = !initial && S && S.actor === S.human && S.phase === "pre_roll" && !session.replay;
@@ -527,6 +597,7 @@ export function render() {
   renderTargets();
   renderKeys();
   renderPlayers();
+  updateTurnClock();
   renderHand();
   renderActions();
   renderStatus(G.pumping ? S.actor : null);
@@ -637,6 +708,8 @@ export function wireUI() {
   for (const b of $$(".dlg-undo")) b.onclick = undo;
   $("#btn-stats").onclick = showStats;
   $("#btn-help").onclick = showHelp;
+  $("#btn-prefs")?.addEventListener("click", () => openPrefs());
+  $("#new-open-prefs")?.addEventListener("click", () => openPrefs());
   $("#btn-new").onclick = () => openNewGame(true);
   $("#status").addEventListener("click", async (e) => {
     if (e.target.closest("#show-over")) showGameOver();
@@ -651,15 +724,6 @@ export function wireUI() {
   });
 
   // Tactile audio toggle + unlock on first valid user activation
-  const syncSoundBtn = () => {
-    const btn = $("#btn-sound");
-    if (!btn) return;
-    const label = prefs.sound ? "Mute tabletop sound effects" : "Enable tabletop sound effects";
-    btn.setAttribute("aria-pressed", String(prefs.sound));
-    btn.setAttribute("aria-label", label);
-    btn.title = label;
-    btn.querySelector("use")?.setAttribute("href", prefs.sound ? "#i-sound-on" : "#i-sound-off");
-  };
   syncSoundBtn();
   const tryUnlockAudio = () => {
     if (!prefs.sound) return;
@@ -776,7 +840,29 @@ export function wireUI() {
   // phones size the board to what the tray leaves (it grows with ventures and warnings)
   new ResizeObserver(() => document.documentElement.style.setProperty("--tray-h", `${$(".tray").offsetHeight}px`)).observe($(".tray"));
   // phones show the players as a strip of counters: a tap opens the full cards, another or outside click closes them
-  $("#players").addEventListener("click", () => { if (innerWidth < 900) $("#players").classList.toggle("open"); });
+  $("#players").addEventListener("click", async (e) => {
+    const rep = e.target.closest("[data-replace-bot]");
+    if (rep) {
+      e.stopPropagation();
+      const seat = Number(rep.dataset.replaceBot);
+      if (rep.dataset.sure !== "1") {
+        rep.dataset.sure = "1";
+        rep.textContent = "Confirm bot?";
+        return;
+      }
+      rep.disabled = true;
+      try {
+        apply(await api("replace_bot", { seat }));
+        toast("Seat replaced with bot", "The game continues smoothly!", "var(--good)", 2800);
+        pump();
+      } catch (err) {
+        toast("Couldn't replace player", err.message, "var(--worst)");
+        renderPlayers();
+      }
+      return;
+    }
+    if (innerWidth < 900) $("#players").classList.toggle("open");
+  });
   document.addEventListener("pointerdown", (e) => {
     const pl = $("#players");
     if (pl?.classList.contains("open") && !e.target.closest("#players")) pl.classList.remove("open");
@@ -876,11 +962,6 @@ export function wireUI() {
   $("#log").classList.toggle("no-why", !prefs.reasons);
   reasons.onchange = () => { prefs.reasons = reasons.checked; save("reasons", prefs.reasons); $("#log").classList.toggle("no-why", !prefs.reasons); };
 
-  const syncSpeedUI = () => {
-    $("#speed").value = prefs.speed;
-    const lbl = $("#speed-label");
-    if (lbl) lbl.textContent = prefs.speed[0].toUpperCase() + prefs.speed.slice(1);
-  };
   syncSpeedUI();
   $("#speed").onchange = (e) => { prefs.speed = e.target.value; save("speed", prefs.speed); syncSpeedUI(); e.target.blur(); };
   $("#btn-speed")?.addEventListener("click", () => {
@@ -891,14 +972,15 @@ export function wireUI() {
     toast(`Bot speed: ${prefs.speed}`, "", "var(--muted)", 1200);
   });
   $("#autoroll").checked = prefs.autoroll;
-  $("#autoroll").onchange = (e) => { prefs.autoroll = e.target.checked; save("autoroll", prefs.autoroll); maybeAutoRoll(); };
+  $("#autoroll").onchange = (e) => { prefs.autoroll = e.target.checked; save("autoroll", prefs.autoroll); maybeAutoRoll(); if ($("#dlg-prefs")?.open) renderPrefs(); };
 
   // no trade offers from bots: kept in this browser, and told to each game you play
   $("#mute-offers").checked = prefs.mute;
   $("#mute-offers").onchange = async (e) => {
     prefs.mute = e.target.checked;
     save("mute", prefs.mute);
-    if (!S || session.replay) return;
+    if ($("#dlg-prefs")?.open) renderPrefs();
+    if (!S || session.replay || S.spectator) return;
     try { apply(await api("settings", { mute_offers: prefs.mute })); } catch (err) { toast(err.message, "", "var(--worst)"); }
     pump();
   };
@@ -961,32 +1043,11 @@ export function wireUI() {
       $("#btn-emote")?.setAttribute("aria-expanded", "false");
     }
   });
-  $("#btn-notify")?.addEventListener("click", async () => {
-    if (!("Notification" in window)) return;
-    if (prefs.notify && Notification.permission === "granted") {
-      prefs.notify = false;
-      save("notify", false);
-      render();
-      toast("Turn alerts off", "", "var(--muted)", 1800);
-      return;
-    }
-    let perm = Notification.permission;
-    if (perm === "default") {
-      try { perm = await Notification.requestPermission(); } catch { perm = "denied"; }
-    }
-    if (perm === "granted") {
-      prefs.notify = true;
-      save("notify", true);
-      render();
-      toast("Turn alerts on", "We'll ping you when your move arrives in a background tab.", "var(--good)", 2600);
-    } else {
-      toast("Notifications blocked", "Allow notifications for this site in your browser settings.", "var(--muted)", 3200);
-    }
-  });
+  $("#btn-notify")?.addEventListener("click", toggleNotify);
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, harbormaster: !!S.harbormaster_on, review: coachEnabled() };
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, discard_limit: S.discard_limit ?? 7, harbormaster: !!S.harbormaster_on, turn_seconds: S.turn_seconds || 0, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
     else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }
@@ -1001,7 +1062,7 @@ export function wireUI() {
   const marks = $("#marks");
   marks.checked = prefs.marks;
   document.body.classList.toggle("marks", prefs.marks);
-  marks.onchange = () => { prefs.marks = marks.checked; save("marks", prefs.marks); document.body.classList.toggle("marks", prefs.marks); };
+  marks.onchange = () => { prefs.marks = marks.checked; save("marks", prefs.marks); document.body.classList.toggle("marks", prefs.marks); if ($("#dlg-prefs")?.open) renderPrefs(); };
 
   // Mouse clicks on chrome buttons & switches should never trap focus (while preserving keyboard Tab + Space)
   for (const sel of [".topbar", ".camera-hud", ".log-opts", ".coach-head"]) {
@@ -1089,7 +1150,8 @@ export function syncExperienceUI(animate = false) {
     }
   }
   syncCockpit(() => { if (S && B) render(); }, animate);
-  if (S && !session.replay && !S.lobby && S.review_on !== coached) {
+  if ($("#dlg-prefs")?.open) renderPrefs();
+  if (S && !session.replay && !S.lobby && !S.spectator && S.review_on !== coached) {
     api("settings", { review: coached }).then((st) => apply(st), () => {});
   }
 }

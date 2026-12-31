@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Preferences Panel (`Shift+P`), Redesigned Set the Table & Online Resilience:**
+  * **User Preferences modal (`#dlg-prefs`, `Shift+P`):** Dedicated settings dialog accessible from the top bar and **Set the Table** featuring live Piece Color & Explorer Emblem pickers with a real-time **Table Preview** medallion (instant board & player recoloring), selectable **Experience & Coaching** cards (*Full + Coach*, *No Coach*, *★ Kid Mode*), and **Table Comfort & Accessibility** toggles (sound effects, Kid read-aloud voice, bot speed, auto-roll, mute bot trade offers, online turn alerts, and colour-blind marks) that save automatically.
+  * **Redesigned Set the Table (`#dlg-new`):** Streamlined 5-card **Quick Start** strip, 2-column **Table Setup** bento with live bot-strength descriptions, and a collapsible **Table Rules** accordion with a live summary pill (keeping per-game rules separated from persistent user preferences).
+  * **Mid-game bot takeover (`POST /api/replace_bot`):** Online hosts can convert an absent human seat to a bot mid-game with a two-tap confirm on that player's medallion, revoking the absent seat's bearer key and continuing smoothly.
+  * **Friendly online turn clock (`turn_seconds`):** Optional `60s` / `90s` / `2m` per-turn countdown for online games (preserved across rematches) rendered on the active player's medallion with a subtle 15-second chime.
+  * **Offline → Account save sync:** When signed into an `--accounts` server, **Games → Saved games** detects unsynced local IndexedDB offline saves and offers a one-click **Sync to account** banner.
 * **Strategy & Replayability (Daily Island, Opening Drill, Dice Luck Stats, Harbormaster & Match Share):**
   * **Daily Island (`YYYYMMDD` global seed):** One-tap **🗓️ Daily Island** preset in **Set the Table** (works identically online and offline via WASM) with local streak tracking and completion status.
   * **Opening Setup Drill ("Draft Trainer"):** One-click **Opening drill** button in **Set the Table** that grades your 2 opening village placements (`S`/`A`/`B`/`C`) against the engine's top choices, breaks down your starting resource pip spread, and lets you deal the next board in one click or play the game out.

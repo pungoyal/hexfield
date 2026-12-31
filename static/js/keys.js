@@ -3,7 +3,7 @@
 import { act, render, toggleCoach, toggleFullscreen, toggleMinimal, undo } from "./app.js";
 import { moveBandit, banditHits, resetBoardCamera, targetsNow, zoomBoard } from "./board.js";
 import { clearPinnedReview, closeCoach, setStudy } from "./coach.js";
-import { openNewGame, showHelp, showStats } from "./dialogs.js";
+import { openNewGame, openPrefs, showHelp, showStats } from "./dialogs.js";
 import { activeDialog, passivateTrade, toast } from "./effects.js";
 import { openGames, replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
@@ -236,6 +236,12 @@ function runGlobalShortcut(e, label, dlg) {
     e.preventDefault();
     if (dlg.id === "dlg-info" && $("#info-title").textContent === "Dice") dlg.close();
     else { closeSwitchable(dlg); showStats(); }
+    return true;
+  }
+  if (label === "⇧P") {
+    e.preventDefault();
+    if (dlg.id === "dlg-prefs") dlg.close();
+    else { if (dlg.id !== "dlg-new") closeSwitchable(dlg); openPrefs(); }
     return true;
   }
   if (label === "⇧G" && !$("#btn-games")?.hidden) {

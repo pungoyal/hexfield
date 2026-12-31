@@ -64,3 +64,30 @@ export function setOfflineMode(on, reason = null) {
     else sessionStorage.removeItem(MANUAL_KEY);
   } catch { /* ignore private browsing storage errors */ }
 }
+
+// Read saved offline records directly from IndexedDB so signed-in users can sync them to their account.
+export function listOfflineRecords() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") return resolve([]);
+    try {
+      const req = indexedDB.open("hexfield-offline-v1", 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("games")) db.createObjectStore("games", { keyPath: "id" });
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        try {
+          if (!db.objectStoreNames.contains("games")) { db.close(); return resolve([]); }
+          const tx = db.transaction("games", "readonly");
+          tx.onabort = () => { db.close(); resolve([]); };
+          const g = tx.objectStore("games").getAll();
+          g.onsuccess = () => { db.close(); resolve(Array.isArray(g.result) ? g.result : []); };
+          g.onerror = () => { db.close(); resolve([]); };
+        } catch { db.close(); resolve([]); }
+      };
+      req.onerror = () => resolve([]);
+      req.onblocked = () => resolve([]);
+    } catch { resolve([]); }
+  });
+}

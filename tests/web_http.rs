@@ -4014,3 +4014,169 @@ async fn online_spectator_emotes_and_rematch_preserve_keys_and_privacy() {
     assert_eq!(new_guest_view["human"], guest_seat);
     assert_eq!(new_guest_view["lobby"], false);
 }
+
+#[tokio::test]
+async fn online_turn_timer_and_midgame_bot_takeover() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    // Invalid turn timer rejected cleanly.
+    let (bad_t, _) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "turn_seconds": 45 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(bad_t, 400);
+
+    // Valid 90s turn timer appears in view once lobby fills, and host can replace absent guest with a bot.
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "seed": 88, "name": "Host", "turn_seconds": 90 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    let gid = st["gid"].as_str().unwrap().to_string();
+    assert_eq!(st["turn_seconds"], 90);
+    let (host_seat, host_key) = st["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+    assert_eq!(st["host_seat"], host_seat);
+
+    // Cannot replace an unjoined seat while the lobby is still open.
+    let other_seat = (host_seat + 1) % 3;
+    let (early_rep, _) = api_call(
+        srv.port,
+        &format!("replace_bot?g={gid}"),
+        Some(json!({ "seat": other_seat })),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(early_rep, 400);
+
+    let (jc, jst) = api_call(
+        srv.port,
+        &format!("join?g={gid}"),
+        Some(json!({ "name": "Guest" })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(jc, 200);
+    let (guest_seat, guest_key) = jst["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+    assert_eq!(jst["host_seat"], host_seat);
+    assert!(jst["turn_left"].as_u64().unwrap() > 0 && jst["turn_left"].as_u64().unwrap() <= 90);
+
+    // Play until at least one human decision has been recorded in undo history.
+    for _ in 0..8 {
+        let (_, cur) = api_call(
+            srv.port,
+            &format!("state?g={gid}"),
+            None,
+            Some(&host_key),
+            &[],
+        )
+        .await;
+        let actor = cur["actor"].as_u64().unwrap() as usize;
+        if actor == host_seat {
+            let v = cur["legal"]["settle"][0].as_u64().unwrap();
+            let (ac, _) = api_call(
+                srv.port,
+                &format!("act?g={gid}"),
+                Some(json!({ "action": ["settle", v] })),
+                Some(&host_key),
+                &[],
+            )
+            .await;
+            assert_eq!(ac, 200);
+            break;
+        } else if actor == guest_seat {
+            let (_, gcur) = api_call(
+                srv.port,
+                &format!("state?g={gid}"),
+                None,
+                Some(&guest_key),
+                &[],
+            )
+            .await;
+            let v = gcur["legal"]["settle"][0].as_u64().unwrap();
+            let (ac, _) = api_call(
+                srv.port,
+                &format!("act?g={gid}"),
+                Some(json!({ "action": ["settle", v] })),
+                Some(&guest_key),
+                &[],
+            )
+            .await;
+            assert_eq!(ac, 200);
+            break;
+        } else {
+            let (sc, _) = api_call(
+                srv.port,
+                &format!("step?g={gid}"),
+                Some(json!({})),
+                Some(&host_key),
+                &[],
+            )
+            .await;
+            assert_eq!(sc, 200);
+        }
+    }
+
+    // Non-host cannot replace anyone; host cannot replace themselves.
+    let (forb, _) = api_call(
+        srv.port,
+        &format!("replace_bot?g={gid}"),
+        Some(json!({ "seat": host_seat })),
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(forb, 403);
+    let (self_rep, _) = api_call(
+        srv.port,
+        &format!("replace_bot?g={gid}"),
+        Some(json!({ "seat": host_seat })),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(self_rep, 400);
+
+    // Host replaces guest mid-game -> seat becomes bot, pre-takeover history cleared, old guest key revoked.
+    let (rc, rst) = api_call(
+        srv.port,
+        &format!("replace_bot?g={gid}"),
+        Some(json!({ "seat": guest_seat })),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(rc, 200);
+    assert_eq!(rst["players"][guest_seat]["bot"], true);
+    assert_eq!(rst["can_undo"], false);
+    let (revoked, _) = api_call(
+        srv.port,
+        &format!("state?g={gid}"),
+        None,
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(revoked, 403);
+}

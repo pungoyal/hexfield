@@ -242,6 +242,17 @@ try {
   check(await other.eval(`document.querySelectorAll("#log li").length > 0`), "the other screen has its log redrawn");
   check(guest.errors.length === 0, "guest page errors: " + guest.errors.join(" | "));
 
+  step = "preferences";
+  await page.eval(`document.querySelector("#btn-prefs").click()`);
+  await page.waitFor(`document.querySelector("#dlg-prefs").open`, 5000, "preferences modal opens");
+  await page.eval(`document.querySelector('#pref-colors [data-color="2"]').click()`);
+  await page.eval(`document.querySelector('#pref-emblems [data-emblem="🦊"]').click()`);
+  check(await page.eval(`document.querySelector("#pv-glyph").textContent === "🦊"`), "preferences preview updated emblem");
+  await page.eval(`document.querySelector('#pref-colors [data-color="-1"]').click()`);
+  await page.eval(`document.querySelector('#pref-emblems [data-emblem=""]').click()`);
+  await page.eval(`document.querySelector("#dlg-prefs").close()`);
+  await page.waitFor(`!document.querySelector("#dlg-prefs").open`, 5000, "preferences modal closes");
+
   step = "no bot offers";
   await page.eval(`document.querySelector("#mute-offers").click()`);
   await newGame(page, { mode: "solo", opponents: "3", level: "easy", seed: "8" });
