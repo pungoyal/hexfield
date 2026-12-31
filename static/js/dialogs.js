@@ -628,6 +628,8 @@ export function showGameOver() {
   if (!sm) return;
   const kid = !!prefs.minimal;
   $("#over-watch").hidden = kid || S.own === false; // a game you were invited to is saved by its host
+  const rematchBtn = $("#over-rematch");
+  if (rematchBtn) rematchBtn.hidden = S.mode === "solo" || S.own === false || offline.active || !!S.spectator;
   $("#over-new").firstChild.nodeValue = kid ? "Play again!" : "New game";
   const won = S.winner === S.human;
   const goal = S.win_fame || 10;

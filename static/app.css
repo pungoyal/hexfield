@@ -1245,6 +1245,40 @@ kbd { font: 700 11px var(--mono); background: var(--bg); border: 1px solid var(-
 .oa-ico { font-size: 18px; line-height: 1; flex: none; }
 .oa-title { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .oa-who { font-size: 12.5px; line-height: 1.25; }
+
+.emote-wrap { position: relative; display: inline-flex; align-items: center; }
+.emote-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
+  display: inline-flex; align-items: center; gap: 2px; padding: 4px;
+  border-radius: 999px; background: var(--glass-strong); backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border); box-shadow: var(--glass-shadow);
+}
+.emote-pop[hidden] { display: none; }
+.em-btn {
+  width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent;
+  font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+  transition: transform .12s ease, background-color .12s ease;
+}
+.em-btn:hover { background: var(--bg-2); transform: scale(1.18); }
+.emote-float {
+  position: fixed; z-index: 45; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px;
+  border-radius: 999px; background: var(--glass-strong); backdrop-filter: blur(12px);
+  border: 1.5px solid var(--pc, var(--accent)); box-shadow: 0 8px 24px rgb(0 0 0 / .38);
+  animation: emote-rise 2.6s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+.emote-float .ef-ico { font-size: 20px; line-height: 1; }
+.emote-float .ef-who { font: 700 12px/1 var(--font); color: var(--text); }
+@keyframes emote-rise {
+  0% { opacity: 0; transform: translate(-10%, 10px) scale(.6); }
+  14% { opacity: 1; transform: translate(0, -4px) scale(1.06); }
+  22% { opacity: 1; transform: translate(0, -6px) scale(1); }
+  80% { opacity: 1; transform: translate(0, -14px) scale(1); }
+  100% { opacity: 0; transform: translate(0, -28px) scale(.92); }
+}
+body.spectating .hand-stage,
+body.spectating .craft-stage { opacity: .45; pointer-events: none; }
+#btn-notify[aria-pressed="true"] { background: var(--coach-soft); color: var(--accent); }
 .fame-table th, .fame-table td.num { text-align: center; }
 .fame-table th:first-child { text-align: left; }
 .fame-table th { font-size: 10.5px; line-height: 1.2; }

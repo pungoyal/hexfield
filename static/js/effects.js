@@ -89,6 +89,22 @@ export function effects(evs) {
   else if (playedGain) playSound("produce");
 }
 
+const EMOTE_GLYPHS = { wave: "👋", gg: "🤝", cheer: "🎉", sweat: "😅", dice: "🎲", clap: "👏" };
+
+export function showEmote(seat, kind) {
+  const glyph = EMOTE_GLYPHS[kind];
+  const card = $("#players")?.children[seat];
+  if (!glyph || !card) return;
+  const box = card.getBoundingClientRect();
+  if (!box.width) return;
+  const el = document.createElement("div");
+  el.className = "emote-float";
+  el.style.cssText = `left:${Math.min(innerWidth - 48, box.right - 12)}px;top:${Math.max(48, box.top + 8)}px;--pc:${pc(seat)}`;
+  el.innerHTML = `<span class="ef-ico">${glyph}</span><span class="ef-who">${esc(S.players[seat]?.name || "")}</span>`;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 2700);
+}
+
 // Joyful zero-dependency confetti & star bursts for Kid Mode milestones (respects reduced motion)
 const CONFETTI_COLORS = ["#e05336", "#f2b705", "#22a06b", "#2d7dd2", "#a855f7", "#f97316"];
 export function celebrate(kind = "build") {

@@ -11,7 +11,7 @@ import {
   applyPreset, clearOffer, newGameOptions, onTradeClick, openBotOffer, openDiscard, openNewGame, openPick, openTrade,
   renderTrade, showGameOver, showHelp, showStats, syncNewGame, trade,
 } from "./dialogs.js";
-import { effects, handGains, isWideCockpit, isWideMonitor, modal, notifyUpdate, passivateTrade, recapTurn, setCockpitCollapsed, syncCockpit, toast, wireCockpit } from "./effects.js";
+import { effects, handGains, isWideCockpit, isWideMonitor, modal, notifyUpdate, passivateTrade, recapTurn, setCockpitCollapsed, showEmote, syncCockpit, toast, wireCockpit } from "./effects.js";
 import { leaveReplay, openJoin, openReplay, passDevice, renderLobby, renderReplay, wireGames } from "./games.js";
 import { decorateKeys, onKey, renderKeys } from "./keys.js";
 import {
@@ -167,8 +167,11 @@ export async function boot() {
   if (navigator.onLine !== false) await hostLogin();
   addEventListener("hashchange", async () => { if (!offline.active && await hostLogin()) location.reload(); });
   const me = await loadMe();
-  const want = offline.active ? null : new URLSearchParams(location.search).get("g");
-  if (want && want !== session.gid) setSession(want, {}, null); // an invite link to another game
+  const qs = new URLSearchParams(location.search);
+  const want = offline.active ? null : qs.get("g");
+  const wantWatch = !offline.active && want && qs.get("watch") === "1";
+  if (wantWatch) setSession(want, {}, null, true);
+  else if (want && want !== session.gid) setSession(want, {}, null, false); // an invite link to another game
   try {
     const st = await api("board");
     if (st.nogame) return openNewGame(false);
@@ -182,13 +185,13 @@ export async function boot() {
 
 // Show a game from scratch: a new one, a resumed one, another seat's view, or a replay.
 export function enter(st) {
-  if (st.tokens) setSession(st.gid, { ...(st.gid === session.gid ? session.tokens : {}), ...st.tokens }, null);
-  else if (!session.replay && st.gid !== session.gid) setSession(st.gid, {}, null);
+  if (st.tokens) setSession(st.gid, { ...(st.gid === session.gid ? session.tokens : {}), ...st.tokens }, null, false);
+  else if (!session.replay && !st.spectator && st.gid !== session.gid) setSession(st.gid, {}, null, false);
   if (!session.replay) {
     if (offline.active) {
       if (location.search) history.replaceState(null, "", location.pathname);
     } else {
-      history.replaceState(null, "", `?g=${st.gid}`);
+      history.replaceState(null, "", `?g=${st.gid}${st.spectator ? "&watch=1" : ""}`);
     }
   }
   clearAutoRoll();
@@ -203,6 +206,9 @@ export function enter(st) {
   G.hintKey = null;
   G.lastRoller = null;
   G.lastRollGain = null;
+  G.emoteSeen = st.emote?.id || 0;
+  G.wasMineOnline = false;
+  G.rematchFollowed = null;
   clearSpotlight();
   previewHandCost(null);
   clearPinnedReview();
@@ -255,7 +261,30 @@ export function apply(st, initial = false) {
   const wasMyTurn = !initial && G.prev && (G.prev.actor === G.prev.human && G.prev.phase === "pre_roll");
   const isNowMyTurn = !initial && S && S.actor === S.human && S.phase === "pre_roll" && !session.replay;
   if (isNowMyTurn && !wasMyTurn && (!G.prev || G.prev.turn !== S.turn)) playSound("turn");
+  // Background turn alert for online games when your decision arrives while the tab is hidden
+  if (S.mode === "online" && !S.spectator && !session.replay && !S.lobby && S.phase !== "game_over") {
+    const mineNow = (S.waiting_on || []).includes(S.human);
+    if (!initial && mineNow && !G.wasMineOnline && document.hidden) {
+      playSound("turn", true);
+      if (prefs.notify && "Notification" in window && Notification.permission === "granted") {
+        try {
+          const n = new Notification("Hexfield — Your move!", {
+            body: S.pending_offer ? `${S.players[S.pending_offer.from]?.name || "Someone"} offered you a trade.` : "It's your turn at the table.",
+            tag: "hexfield-turn",
+          });
+          n.onclick = () => { window.focus(); n.close(); };
+        } catch { /* ignore notification errors */ }
+      }
+    }
+    G.wasMineOnline = mineNow;
+  } else {
+    G.wasMineOnline = false;
+  }
   if (!initial) { effects(fresh); handGains(fresh); }
+  if (S.emote && S.emote.id !== G.emoteSeen) {
+    G.emoteSeen = S.emote.id;
+    showEmote(S.emote.seat, S.emote.kind);
+  }
   recapTurn(fresh, initial);
   if (G.mode && !(S.legal[G.mode] || []).length) G.mode = null;
   if (G.hintKey && G.hintKey !== decisionKey()) closeCoach();
@@ -266,10 +295,32 @@ export function apply(st, initial = false) {
   renderLobby();
   renderReplay();
   syncTakeback();
+  if (S.rematch_gid && S.rematch_gid !== S.gid && G.rematchFollowed !== S.rematch_gid && !session.replay) {
+    followRematch(S.rematch_gid);
+  }
   if (S.phase === "game_over" && G.overShown !== S.gid && !session.replay) {
     G.overShown = S.gid;
     syncWakeLock();
     setTimeout(showGameOver, initial ? 0 : 900);
+  }
+}
+
+async function followRematch(nextGid) {
+  G.rematchFollowed = nextGid;
+  if ($("#dlg-over")?.open) $("#dlg-over").close();
+  if (session.watch || S?.spectator) {
+    setSession(nextGid, {}, null, true);
+  } else {
+    const seat = S?.human;
+    const tok = seat !== undefined && seat >= 0 ? session.tokens[seat] : null;
+    setSession(nextGid, tok ? { [seat]: tok } : {}, seat, false);
+  }
+  try {
+    const st = await api("board");
+    enterLive(st);
+    toast("Rematch!", "Fresh board with the same table.", "var(--good)", 3000);
+  } catch (e) {
+    toast("Couldn't join rematch", e.message, "var(--worst)");
   }
 }
 
@@ -282,7 +333,7 @@ export async function pump() {
   G.pumping = true;
   try {
     // sync browser-level preferences (no bot offers, coaching) to the live game before stepping
-    if (!S.lobby) {
+    if (!S.lobby && !S.spectator) {
       const patch = {};
       if (S.mute_offers !== undefined && S.mute_offers !== prefs.mute) patch.mute_offers = prefs.mute;
       if (!coachEnabled() && S.review_on) patch.review = false;
@@ -291,6 +342,11 @@ export async function pump() {
       }
     }
     while (S && !session.replay && !G.stopPump && S.phase !== "game_over" && !$("#dlg-new").open) {
+      if (S.spectator) {
+        setThinking(S.actor);
+        try { apply(await api("wait", undefined, { v: S.version })); } catch { await sleep(1500); }
+        continue;
+      }
       const waiting = S.waiting_on || [];
       if (waiting.includes(S.human)) break;
       const local = waiting.find((q) => localSeats().includes(q));
@@ -328,7 +384,8 @@ export async function pump() {
 // While it is your move the screen still needs news: reviews being worked out, and in
 // a shared game the other players' answers to your offer.
 export function pollReviews() {
-  if (pollTimer || !S || session.replay || !(S.reviewing || (S.mode !== "solo" && S.phase !== "game_over"))) return;
+  const watchRematch = S?.mode === "online" && S.phase === "game_over" && !S.rematch_gid;
+  if (pollTimer || !S || session.replay || !(S.reviewing || (S.mode !== "solo" && S.phase !== "game_over") || watchRematch)) return;
   pollTimer = setTimeout(async () => {
     pollTimer = null;
     if (G.busy || G.pumping || undoing || $("#dlg-pass").open) return pollReviews();
@@ -336,7 +393,7 @@ export function pollReviews() {
       const st = await api("state");
       if (!G.busy && !undoing && st.gid === S?.gid) { apply(st); pump(); }
     } catch { /* next action will refresh */ }
-  }, S.reviewing ? 900 : 1500);
+  }, S.reviewing ? 900 : watchRematch ? 2200 : 1500);
 }
 
 export function maybeAutoRoll() {
@@ -405,7 +462,18 @@ export function render() {
   $("#btn-undo").hidden = !!session.replay || (shared && !S.can_undo);
   $("#btn-undo").title = !shared ? "Undo your last decision (U)" : S.mode === "online" ? "Ask the others to let you take back your last decision (U)" : "Take back your last decision, if the table agrees (U)";
   document.body.classList.toggle("many", S.n > 4);
+  document.body.classList.toggle("spectating", !!S.spectator);
   document.body.classList.toggle("my-turn", !!myDecision() || !!S.pending_offer);
+  const emoteWrap = $("#emote-wrap");
+  if (emoteWrap) emoteWrap.hidden = S.mode === "solo" || !!S.spectator || !!session.replay || !!S.lobby;
+  const notifyBtn = $("#btn-notify");
+  if (notifyBtn) {
+    const showNotify = S.mode === "online" && !S.spectator && !session.replay && "Notification" in window;
+    notifyBtn.hidden = !showNotify;
+    const on = prefs.notify && Notification.permission === "granted";
+    notifyBtn.setAttribute("aria-pressed", String(on));
+    notifyBtn.title = on ? "Turn notifications on — click to disable" : "Notify me when it's my turn in a background tab";
+  }
   const title = (S.mode === "online" && awaited().includes(S.human) ? "● Your move · " : "") + TITLE;
   if (document.title !== title) document.title = title;
   $("#btn-undo").disabled = !S.can_undo;
@@ -758,6 +826,57 @@ export function wireUI() {
     }
   });
   $("#over-watch").onclick = () => { $("#dlg-over").close(); openReplay(S.gid); };
+  $("#over-rematch")?.addEventListener("click", async () => {
+    $("#dlg-over").close();
+    try {
+      const st = await api("rematch", {});
+      enterLive(st);
+      toast("Rematch!", "Fresh board dealt for the same table.", "var(--good)", 3000);
+    } catch (e) { toast("Couldn't start rematch", e.message, "var(--worst)"); }
+  });
+  $("#btn-emote")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $("#emote-pop");
+    const open = pop.hidden;
+    pop.hidden = !open;
+    $("#btn-emote").setAttribute("aria-expanded", String(open));
+  });
+  $("#emote-pop")?.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-emote]");
+    if (!b) return;
+    $("#emote-pop").hidden = true;
+    $("#btn-emote")?.setAttribute("aria-expanded", "false");
+    try { apply(await api("emote", { kind: b.dataset.emote })); } catch (err) { toast(err.message, "", "var(--muted)", 1800); }
+  });
+  document.addEventListener("click", (e) => {
+    const pop = $("#emote-pop");
+    if (pop && !pop.hidden && !e.target.closest("#emote-wrap")) {
+      pop.hidden = true;
+      $("#btn-emote")?.setAttribute("aria-expanded", "false");
+    }
+  });
+  $("#btn-notify")?.addEventListener("click", async () => {
+    if (!("Notification" in window)) return;
+    if (prefs.notify && Notification.permission === "granted") {
+      prefs.notify = false;
+      save("notify", false);
+      render();
+      toast("Turn alerts off", "", "var(--muted)", 1800);
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === "default") {
+      try { perm = await Notification.requestPermission(); } catch { perm = "denied"; }
+    }
+    if (perm === "granted") {
+      prefs.notify = true;
+      save("notify", true);
+      render();
+      toast("Turn alerts on", "We'll ping you when your move arrives in a background tab.", "var(--good)", 2600);
+    } else {
+      toast("Notifications blocked", "Allow notifications for this site in your browser settings.", "var(--muted)", 3200);
+    }
+  });
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;

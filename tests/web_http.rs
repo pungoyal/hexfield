@@ -3780,3 +3780,223 @@ async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
     assert_eq!(st["options"]["win_fame"], 8);
     assert_eq!(st["options"]["friendly_bandit"], true);
 }
+
+#[tokio::test]
+async fn online_spectator_emotes_and_rematch_preserve_keys_and_privacy() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    // 1. Create a 2-human + 1-bot online game and seat both players.
+    let (c, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "mode": "online", "humans": 2, "opponents": 1, "seed": 77, "name": "Host", "win_fame": 6 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(c, 200);
+    let gid = st["gid"].as_str().unwrap().to_string();
+    let (host_seat, host_key) = st["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+
+    let (jc, jst) = api_call(
+        srv.port,
+        &format!("join?g={gid}"),
+        Some(json!({ "name": "Guest" })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(jc, 200);
+    let (guest_seat, guest_key) = jst["tokens"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.parse::<usize>().unwrap(), v.as_str().unwrap().to_string()))
+        .next()
+        .unwrap();
+    assert_ne!(host_seat, guest_seat);
+
+    // 2. Spectator mode (?watch=1) exposes public board without leaking hands/legal/tokens,
+    // and rejects POST mutations.
+    let (wc, wst) = api_call(srv.port, &format!("board?g={gid}&watch=1"), None, None, &[]).await;
+    assert_eq!(wc, 200);
+    assert_eq!(wst["spectator"], true);
+    assert_eq!(wst["human"], -1);
+    assert_eq!(wst["hand"], json!([0, 0, 0, 0, 0]));
+    assert_eq!(wst["legal"], json!({}));
+    assert!(wst.get("tokens").is_none());
+    let (bad_post, _) = api_call(
+        srv.port,
+        &format!("act?g={gid}&watch=1"),
+        Some(json!({ "action": ["end"] })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(bad_post, 403);
+
+    // 3. Preset emotes broadcast to players & spectators and enforce allowlist + cooldown.
+    let (bad_em, _) = api_call(
+        srv.port,
+        &format!("emote?g={gid}"),
+        Some(json!({ "kind": "invalid_script" })),
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(bad_em, 400);
+
+    let (ec, est) = api_call(
+        srv.port,
+        &format!("emote?g={gid}"),
+        Some(json!({ "kind": "wave" })),
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(ec, 200);
+    assert_eq!(est["emote"]["kind"], "wave");
+    assert_eq!(est["emote"]["seat"], guest_seat);
+
+    let (cd_code, _) = api_call(
+        srv.port,
+        &format!("emote?g={gid}"),
+        Some(json!({ "kind": "gg" })),
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        cd_code, 400,
+        "cooldown should reject immediate second emote"
+    );
+
+    let (_, wst2) = api_call(srv.port, &format!("state?g={gid}&watch=1"), None, None, &[]).await;
+    assert_eq!(wst2["emote"]["kind"], "wave");
+
+    // 4. Rematch is rejected before game over, and rejected for non-hosts.
+    let (early_rm, _) = api_call(
+        srv.port,
+        &format!("rematch?g={gid}"),
+        Some(json!({})),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(early_rm, 400);
+
+    // Finish the game quickly by muting bot offers and advancing via AI hints for both humans + step for bot.
+    for key in [&host_key, &guest_key] {
+        let _ = api_call(
+            srv.port,
+            &format!("settings?g={gid}"),
+            Some(json!({ "mute_offers": true, "review": false })),
+            Some(key),
+            &[],
+        )
+        .await;
+    }
+    let game = srv.app.get(Some(&gid), Some("")).unwrap();
+    let mut pilot = hexfield::ai::AIPlayer::new(
+        Arc::clone(&game.lock().table.s.board),
+        "medium",
+        Some(&hexfield::rng::Seed::from_u64(1)),
+        "balanced",
+        None,
+    )
+    .unwrap();
+    for _ in 0..800 {
+        let (phase, actor, action_opt) = {
+            let g = game.lock();
+            let ph = g.table.s.phase;
+            let ac = g.table.s.actor();
+            if ph == hexfield::game::Phase::Over {
+                (ph, ac, None)
+            } else if ac == host_seat || ac == guest_seat {
+                let (dec, _) = pilot.decide(&g.table.s);
+                let act = match dec {
+                    hexfield::ai::Decision::Propose { .. } => {
+                        hexfield::game::Action::End.to_json_value()
+                    }
+                    hexfield::ai::Decision::Action(a) => a.to_json_value(),
+                };
+                (ph, ac, Some(act))
+            } else {
+                (ph, ac, None)
+            }
+        };
+        if phase == hexfield::game::Phase::Over {
+            break;
+        }
+        if let Some(act) = action_opt {
+            let key = if actor == host_seat {
+                &host_key
+            } else {
+                &guest_key
+            };
+            let (ac, resp) = api_call(
+                srv.port,
+                &format!("act?g={gid}"),
+                Some(json!({ "action": act })),
+                Some(key),
+                &[],
+            )
+            .await;
+            assert_eq!(ac, 200, "act {act} failed: {resp}");
+        } else {
+            let _ = api_call(
+                srv.port,
+                &format!("step?g={gid}"),
+                Some(json!({})),
+                Some(&host_key),
+                &[],
+            )
+            .await;
+        }
+    }
+    assert_eq!(game.lock().table.s.phase, hexfield::game::Phase::Over);
+
+    // Host starts rematch -> returns fresh game gid, sets rematch_gid on old game,
+    // and preserves guest's existing bearer token without re-joining!
+    let (rmc, rmst) = api_call(
+        srv.port,
+        &format!("rematch?g={gid}"),
+        Some(json!({})),
+        Some(&host_key),
+        &[],
+    )
+    .await;
+    assert_eq!(rmc, 200);
+    let new_gid = rmst["gid"].as_str().unwrap().to_string();
+    assert_ne!(new_gid, gid);
+    assert_eq!(rmst["lobby"], false);
+    assert_eq!(rmst["win_fame"], 6);
+
+    let (_, old_guest_view) = api_call(
+        srv.port,
+        &format!("state?g={gid}"),
+        None,
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(old_guest_view["rematch_gid"], new_gid);
+
+    let (gc, new_guest_view) = api_call(
+        srv.port,
+        &format!("board?g={new_gid}"),
+        None,
+        Some(&guest_key),
+        &[],
+    )
+    .await;
+    assert_eq!(gc, 200);
+    assert_eq!(new_guest_view["human"], guest_seat);
+    assert_eq!(new_guest_view["lobby"], false);
+}

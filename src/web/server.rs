@@ -2174,8 +2174,74 @@ fn execute_game_route(
     mut since: usize,
 ) -> Response {
     let post = ctx.method == Method::POST;
+
+    // One-click rematch: host deals a fresh board keeping all seated humans and their bearer keys.
+    if route == "rematch" && post {
+        if owner != Some(g.owner.as_str()) {
+            return send_error(
+                &ctx.method,
+                StatusCode::FORBIDDEN,
+                "only the host can start a rematch",
+                &[],
+            );
+        }
+        let next = match g.rematch() {
+            Ok(ng) => ctx.app.add(ng),
+            Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+        };
+        let guard = next.lock();
+        let only_host = guard.table.mode == "online";
+        let mut out = match guard.open_view(only_host, 0) {
+            Ok(v) => v,
+            Err(e) => return send_error(&ctx.method, StatusCode::BAD_REQUEST, e.to_string(), &[]),
+        };
+        if let Some(obj) = out.as_object_mut() {
+            if let Some(lan) = ctx.app.lan() {
+                obj.insert("lan".to_string(), Value::String(lan));
+            }
+            obj.insert("own".to_string(), Value::Bool(true));
+        }
+        return send_json(&ctx.method, StatusCode::OK, &out, &[]);
+    }
+
     let mut guard = g.lock();
     guard.expire_offer(None);
+
+    // Read-only spectator mode for live online tables (?watch=1): exposes only public state.
+    if query_first(query, "watch") == Some("1") {
+        if post || !matches!(route, "board" | "state" | "wait") {
+            return send_error(
+                &ctx.method,
+                StatusCode::FORBIDDEN,
+                "spectators cannot act in this game",
+                &[],
+            );
+        }
+        if guard.table.mode != "online" {
+            return send_error(
+                &ctx.method,
+                StatusCode::FORBIDDEN,
+                "spectator mode is only available for online games",
+                &[],
+            );
+        }
+        if let Some(ep) = query_first(query, "ep")
+            && ep != guard.table.epoch.to_string()
+        {
+            since = 0;
+        }
+        let mut out = guard.spectator_view(since);
+        if let Some(obj) = out.as_object_mut() {
+            if route == "board" {
+                obj.insert("board".to_string(), guard.table.geometry.clone());
+            }
+            if query_first(query, "ep").is_some_and(|ep| ep != guard.table.epoch.to_string()) {
+                obj.insert("reset_log".to_string(), Value::Bool(true));
+            }
+            obj.insert("own".to_string(), Value::Bool(false));
+        }
+        return send_json(&ctx.method, StatusCode::OK, &out, &[]);
+    }
 
     let mut extra = Map::new();
     let seat: usize;

@@ -6,8 +6,8 @@ import { prefs } from "./state.js";
 let ctx = null;
 let noiseBuf = null;
 
-function audio() {
-  if (!prefs.sound || document.hidden) return null;
+function audio(allowHidden = false) {
+  if (!prefs.sound || (document.hidden && !allowHidden)) return null;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   if (!ctx) {
@@ -92,9 +92,9 @@ function haptic(kind) {
   if (pat) { try { navigator.vibrate(pat); } catch { /* ignore */ } }
 }
 
-export function playSound(kind) {
+export function playSound(kind, allowHidden = false) {
   haptic(kind);
-  const ac = audio();
+  const ac = audio(allowHidden);
   if (!ac) return;
   switch (kind) {
     case "roll":
