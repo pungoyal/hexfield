@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
+use crate::constants::{MAX_WIN_FAME, MIN_WIN_FAME, WIN_FAME};
 use crate::game::{
     Action, DiceMode, EventPlayer, GameOptions, GameState, IllegalAction, Layout, Luck, SharedLuck,
 };
@@ -78,13 +79,43 @@ impl Seat {
     }
 }
 
+fn default_win_fame() -> i32 {
+    WIN_FAME
+}
+
+fn is_default_win_fame(v: &i32) -> bool {
+    *v == WIN_FAME
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Game options stored in a record.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordOptions {
     #[serde(default)]
     pub dice: DiceMode,
     #[serde(default)]
     pub layout: Layout,
+    #[serde(
+        default = "default_win_fame",
+        skip_serializing_if = "is_default_win_fame"
+    )]
+    pub win_fame: i32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub friendly_bandit: bool,
+}
+
+impl Default for RecordOptions {
+    fn default() -> Self {
+        Self {
+            dice: DiceMode::default(),
+            layout: Layout::default(),
+            win_fame: WIN_FAME,
+            friendly_bandit: false,
+        }
+    }
 }
 
 /// One entry in a record's `entries` array:
@@ -320,6 +351,8 @@ impl Record {
                 .names(self.names())
                 .dice(self.options.dice)
                 .layout(self.options.layout)
+                .win_fame(self.options.win_fame)
+                .friendly_bandit(self.options.friendly_bandit)
                 .maybe_luck(self.luck.clone()),
         )
     }
@@ -711,7 +744,31 @@ impl RawRecordFile {
                         .map_err(|_| RecordError::new("unknown game option"))?,
                     _ => return Err(RecordError::new("unknown game option")),
                 };
-                RecordOptions { dice, layout }
+                let win_fame = match obj.get("win_fame") {
+                    None | Some(Value::Null) => WIN_FAME,
+                    Some(Value::Number(n)) => {
+                        let w = n
+                            .as_i64()
+                            .and_then(|x| i32::try_from(x).ok())
+                            .ok_or_else(|| RecordError::new("unknown game option"))?;
+                        if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&w) {
+                            return Err(RecordError::new("unknown game option"));
+                        }
+                        w
+                    }
+                    _ => return Err(RecordError::new("unknown game option")),
+                };
+                let friendly_bandit = match obj.get("friendly_bandit") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(b)) => *b,
+                    _ => return Err(RecordError::new("unknown game option")),
+                };
+                RecordOptions {
+                    dice,
+                    layout,
+                    win_fame,
+                    friendly_bandit,
+                }
             }
         };
 

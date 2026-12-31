@@ -18,7 +18,7 @@ use crate::board::Board;
 use crate::constants::{
     BADLANDS, COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DockKind, HOARD, LANDMARK,
     MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, NUM_RESOURCES, PATHFINDER, RANGER, RES_NAMES,
-    UNKNOWN_VENTURE, WIN_FAME, WINDFALL,
+    UNKNOWN_VENTURE, WINDFALL,
 };
 use crate::game::{Action, GameState, Phase, fmt_cards};
 use crate::rng::{PyRandom, Seed};
@@ -821,7 +821,8 @@ impl Evaluator {
             }
         }
         let top = est_fame.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let horizon = ((WIN_FAME as f64 - top) / 8.0).clamp(0.2, 1.0);
+        let span = (s.win_fame - 2).max(4) as f64;
+        let horizon = ((s.win_fame as f64 - top) / span).clamp(0.2, 1.0);
 
         let v_count = b.vertex_count();
         let free: Vec<bool> = (0..v_count).map(|v| s.vertex_free(v)).collect();
@@ -1049,10 +1050,10 @@ impl Evaluator {
                 wgt += pr.opp_lead;
             }
             let pv = s.public_fame(q);
-            if pv >= 8 {
+            if pv >= s.win_fame - 2 {
                 wgt += pr.opp_8;
             }
-            if pv >= 9 {
+            if pv >= s.win_fame - 1 {
                 wgt += pr.opp_9;
             }
             sc -= wgt * vals[q];
@@ -1196,7 +1197,7 @@ impl AIPlayer {
             );
         }
         if matches!(ph, Phase::PreRoll | Phase::Main | Phase::FreeTrails)
-            && real.fame(p) >= WIN_FAME - 3
+            && real.fame(p) >= real.win_fame - 3
             && let Some(line) = self.win_line(&s, p)
             && !line.is_empty()
         {
@@ -1736,7 +1737,7 @@ impl AIPlayer {
             sc += 0.03 * blocked;
             let mut t = s.clone_sim();
             t.apply(&Action::PlayRanger).expect("playable ranger");
-            if t.patrol == Some(p) && t.fame(p) >= WIN_FAME {
+            if t.patrol == Some(p) && t.fame(p) >= t.win_fame {
                 sc = sc.max(base + Self::WIN_BONUS);
                 why = "takes Great Patrol and wins".to_string();
             }
@@ -1958,7 +1959,7 @@ impl AIPlayer {
     }
 
     fn win_possible(&self, s: &GameState, p: usize) -> bool {
-        let need = WIN_FAME - s.fame(p);
+        let need = s.win_fame - s.fame(p);
         if need <= 0 {
             return true;
         }
@@ -2100,7 +2101,7 @@ impl AIPlayer {
         }
         if s.current != p
             || !matches!(s.phase, Phase::PreRoll | Phase::Main | Phase::FreeTrails)
-            || s.fame(p) < WIN_FAME - 3
+            || s.fame(p) < s.win_fame - 3
         {
             return None;
         }
@@ -2278,7 +2279,7 @@ impl AIPlayer {
     // ========================================================= coach analysis
 
     fn coach_win(&mut self, s: &GameState, p: usize) -> Option<(f64, Vec<Action>)> {
-        if !matches!(s.phase, Phase::Main | Phase::FreeTrails) || s.fame(p) < WIN_FAME - 3 {
+        if !matches!(s.phase, Phase::Main | Phase::FreeTrails) || s.fame(p) < s.win_fame - 3 {
             return None;
         }
         let line = self.win_line(s, p)?;
@@ -2705,7 +2706,7 @@ impl AIPlayer {
         };
         let gain = self.ev.score(&with_, responder) - self.ev.score(&without, responder);
         let mut margin = self.params.trade_margin;
-        if sv.public_fame(proposer) >= 8 {
+        if sv.public_fame(proposer) >= sv.win_fame - 2 {
             margin += 0.5;
         }
         (gain > margin, gain)
@@ -2720,7 +2721,7 @@ impl AIPlayer {
         give: [i32; 5],
         get: [i32; 5],
     ) -> Option<CounterOffer> {
-        if real.public_fame(proposer) >= 8 || !real.can_afford(responder, &get) {
+        if real.public_fame(proposer) >= real.win_fame - 2 || !real.can_afford(responder, &get) {
             return None;
         }
         let (_, base) = self.evaluate_offer(real, responder, proposer, give, get);

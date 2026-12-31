@@ -1499,6 +1499,7 @@ fn record_partial_replay_copy_truncate_and_validation() {
         RecordOptions {
             dice: DiceMode::Balanced,
             layout: Layout::Beginner,
+            ..RecordOptions::default()
         },
         Map::new(),
         true,
@@ -2090,4 +2091,123 @@ fn test_do_bandit_rejects_victim_when_no_targets() {
         })
         .is_ok()
     );
+}
+
+#[test]
+fn friendly_bandit_protects_low_fame_and_custom_win_fame_roundtrips() {
+    // Default RecordOptions omit win_fame and friendly_bandit for rollback compatibility.
+    let def_json = serde_json::to_value(RecordOptions::default()).unwrap();
+    assert!(def_json.get("win_fame").is_none());
+    assert!(def_json.get("friendly_bandit").is_none());
+
+    // Friendly bandit blocks placing on or stealing from any opponent with <= 2 public fame.
+    let mut s = GameState::with_options(
+        GameOptions::new(3)
+            .seed(42)
+            .win_fame(8)
+            .friendly_bandit(true),
+    )
+    .unwrap();
+    // Place one village for opponent 1 (public fame = 1 <= 2) and three villages for opponent 2 (public fame = 3 > 2).
+    let opp1_v = 0usize;
+    s.v_owner[opp1_v] = Some(1);
+    s.v_level[opp1_v] = 1;
+    s.villages[1].push(opp1_v);
+    s.hands[1] = [1, 0, 0, 0, 0];
+
+    let mut placed2 = 0usize;
+    for v in 0..s.board.vertex_count() {
+        if s.v_owner[v].is_none()
+            && !s.board.vertex_hexes[v]
+                .iter()
+                .any(|h| s.board.vertex_hexes[opp1_v].contains(h))
+        {
+            s.v_owner[v] = Some(2);
+            s.v_level[v] = 1;
+            s.villages[2].push(v);
+            placed2 += 1;
+            if placed2 == 3 {
+                break;
+            }
+        }
+    }
+    s.hands[2] = [0, 1, 0, 0, 0];
+
+    s.phase = Phase::Bandit;
+    s.bandit_return = Phase::Main;
+    s.current = 0;
+
+    let opp1_hex = s.board.vertex_hexes[opp1_v]
+        .iter()
+        .copied()
+        .find(|&h| h != s.bandit)
+        .expect("hex adjacent to opp1");
+    let opp2_hex = s.board.vertex_hexes[s.villages[2][0]]
+        .iter()
+        .copied()
+        .find(|&h| h != s.bandit && !s.hex_hits_protected(0, h))
+        .expect("hex adjacent to opp2");
+
+    assert!(s.bandit_targets(0, opp1_hex).is_empty());
+    assert!(!s.legal_bandit_hexes(0).contains(&opp1_hex));
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: opp1_hex,
+            victim: Some(1),
+        })
+        .is_err()
+    );
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: opp1_hex,
+            victim: None,
+        })
+        .is_err()
+    );
+    assert_eq!(s.bandit_targets(0, opp2_hex), vec![2]);
+    assert!(
+        s.apply(&Action::Bandit {
+            hex: opp2_hex,
+            victim: Some(2),
+        })
+        .is_ok()
+    );
+
+    // Custom win_fame = 8 triggers victory at 8 fame on the player's own turn.
+    s.phase = Phase::Main;
+    s.current = 0;
+    s.villages[0] = vec![10, 11, 12];
+    s.towns[0] = vec![13, 14];
+    // 3 villages + 2 towns = 7 fame; upgrading or gaining 1 more reaches 8.
+    assert_eq!(s.fame(0), 7);
+    assert_eq!(s.winner, None);
+    s.hands[0] = [0, 0, 0, 2, 3];
+    let upgrade_v = s.villages[0][0];
+    s.v_owner[upgrade_v] = Some(0);
+    s.v_level[upgrade_v] = 1;
+    s.apply(&Action::Town(upgrade_v)).unwrap();
+    assert_eq!(s.fame(0), 8);
+    assert_eq!(s.winner, Some(0));
+    assert_eq!(s.phase, Phase::Over);
+
+    // Record roundtrip preserves non-default options.
+    let rec = Record::new(
+        Seed::from_u64(42),
+        bot_seats(3),
+        RecordOptions {
+            dice: DiceMode::Random,
+            layout: Layout::Random,
+            win_fame: 8,
+            friendly_bandit: true,
+        },
+        Map::new(),
+        true,
+    );
+    let saved = rec.dumps();
+    let loaded = Record::loads(&saved).unwrap();
+    assert_eq!(loaded.options.win_fame, 8);
+    assert!(loaded.options.friendly_bandit);
+    let replayed = loaded.new_state().unwrap();
+    assert_eq!(replayed.win_fame, 8);
+    assert!(replayed.friendly_bandit);
 }

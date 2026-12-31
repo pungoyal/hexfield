@@ -267,6 +267,15 @@
         <label><input type="radio" name="layout" value="random" checked>Random</label>
         <label title="A fixed, balanced starting map (up to 4 players)"><input type="radio" name="layout" value="beginner">Beginner</label>
       </fieldset>
+      <fieldset class="seg"><legend>Play to</legend>
+        <label title="Brisk game to 8 fame"><input type="radio" name="win_fame" value="8">8 · Quick</label>
+        <label title="Standard game to 10 fame"><input type="radio" name="win_fame" value="10" checked>10 · Classic</label>
+        <label title="Longer game to 12 fame"><input type="radio" name="win_fame" value="12">12 · Long</label>
+      </fieldset>
+      <fieldset class="seg"><legend>Bandit</legend>
+        <label title="Standard bandit rules"><input type="radio" name="friendly_bandit" value="false" checked>Classic</label>
+        <label title="Players with 2 or fewer visible fame cannot be blocked or stolen from"><input type="radio" name="friendly_bandit" value="true">Friendly (≤2 ★ safe)</label>
+      </fieldset>
     </details>
     <div class="row2">
       <label class="field" id="new-name-field">Your name<input name="name" value="You" maxlength="14" autocomplete="nickname"></label>

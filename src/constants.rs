@@ -41,6 +41,9 @@ pub const MAX_TRAILS: usize = 15;
 pub const BANK_START: i32 = 19;
 pub const LARGE_BANK_START: i32 = 24;
 pub const WIN_FAME: i32 = 10;
+pub const MIN_WIN_FAME: i32 = 6;
+pub const MAX_WIN_FAME: i32 = 15;
+pub const FRIENDLY_BANDIT_MAX_FAME: i32 = 2;
 pub const LARGE_FROM: usize = 5;
 
 /// Standard 19-hex tile bag (exact order matters for MT19937 shuffles).

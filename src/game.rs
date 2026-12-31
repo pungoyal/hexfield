@@ -10,10 +10,11 @@ use serde_json::Value;
 
 use crate::board::Board;
 use crate::constants::{
-    BADLANDS, BANK_START, COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DockKind, HOARD,
-    LANDMARK, LARGE_BANK_START, LARGE_FROM, LARGE_VENTURE_DECK_COUNTS, MAX_TOWNS, MAX_TRAILS,
-    MAX_VILLAGES, NUM_RESOURCES, PATHFINDER, RANGER, RES_NAMES, UNKNOWN_VENTURE,
-    VENTURE_DECK_COUNTS, VENTURE_NAMES, WIN_FAME, WINDFALL,
+    BADLANDS, BANK_START, COST_TOWN, COST_TRAIL, COST_VENTURE, COST_VILLAGE, DockKind,
+    FRIENDLY_BANDIT_MAX_FAME, HOARD, LANDMARK, LARGE_BANK_START, LARGE_FROM,
+    LARGE_VENTURE_DECK_COUNTS, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, MAX_WIN_FAME, MIN_WIN_FAME,
+    NUM_RESOURCES, PATHFINDER, RANGER, RES_NAMES, UNKNOWN_VENTURE, VENTURE_DECK_COUNTS,
+    VENTURE_NAMES, WIN_FAME, WINDFALL,
 };
 use crate::rng::{PyRandom, Seed, WIDE_SEED, rand_u64};
 
@@ -549,6 +550,8 @@ pub struct GameOptions {
     pub dice: DiceMode,
     pub layout: Layout,
     pub special_build: Option<bool>,
+    pub win_fame: i32,
+    pub friendly_bandit: bool,
     pub luck: Option<SharedLuck>,
 }
 
@@ -562,6 +565,8 @@ impl GameOptions {
             dice: DiceMode::Random,
             layout: Layout::Random,
             special_build: None,
+            win_fame: WIN_FAME,
+            friendly_bandit: false,
             luck: None,
         }
     }
@@ -601,6 +606,16 @@ impl GameOptions {
         self
     }
 
+    pub fn win_fame(mut self, win_fame: i32) -> Self {
+        self.win_fame = win_fame;
+        self
+    }
+
+    pub fn friendly_bandit(mut self, friendly_bandit: bool) -> Self {
+        self.friendly_bandit = friendly_bandit;
+        self
+    }
+
     pub fn luck(mut self, luck: SharedLuck) -> Self {
         self.luck = Some(luck);
         self
@@ -620,6 +635,8 @@ pub struct GameState {
     pub dice_mode: DiceMode,
     pub dice_bag: Option<Vec<(u8, u8)>>,
     pub special_build: bool,
+    pub win_fame: i32,
+    pub friendly_bandit: bool,
     pub special_queue: Vec<usize>,
     pub venture_counts: [usize; 5],
     pub bank_start: i32,
@@ -674,6 +691,11 @@ impl GameState {
         let n_players = opts.n_players;
         if !(2..=6).contains(&n_players) {
             return Err("2 to 6 players".to_string());
+        }
+        if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame) {
+            return Err(format!(
+                "victory target must be {MIN_WIN_FAME} to {MAX_WIN_FAME} fame"
+            ));
         }
         let names = match opts.names {
             Some(ns) => {
@@ -743,6 +765,8 @@ impl GameState {
             dice_mode: opts.dice,
             dice_bag,
             special_build,
+            win_fame: opts.win_fame,
+            friendly_bandit: opts.friendly_bandit,
             special_queue: Vec::new(),
             venture_counts,
             bank_start,
@@ -805,6 +829,8 @@ impl GameState {
             dice_mode: self.dice_mode,
             dice_bag: self.dice_bag.clone(),
             special_build: self.special_build,
+            win_fame: self.win_fame,
+            friendly_bandit: self.friendly_bandit,
             special_queue: self.special_queue.clone(),
             venture_counts: self.venture_counts,
             bank_start: self.bank_start,
@@ -1123,11 +1149,38 @@ impl GameState {
         self.villages[p].clone()
     }
 
+    pub fn bandit_protected(&self, o: usize) -> bool {
+        self.friendly_bandit && self.public_fame(o) <= FRIENDLY_BANDIT_MAX_FAME
+    }
+
+    pub fn hex_hits_protected(&self, p: usize, h: usize) -> bool {
+        if !self.friendly_bandit {
+            return false;
+        }
+        self.board.hex_vertices[h]
+            .iter()
+            .any(|&v| self.v_owner[v].is_some_and(|o| o != p && self.bandit_protected(o)))
+    }
+
+    /// Hexes the bandit may legally move to (respects Friendly Bandit with deadlock fallback).
+    pub fn legal_bandit_hexes(&self, p: usize) -> Vec<usize> {
+        let mut hexes: Vec<usize> = (0..self.board.hex_count())
+            .filter(|&h| h != self.bandit && !self.hex_hits_protected(p, h))
+            .collect();
+        if hexes.is_empty() {
+            hexes = (0..self.board.hex_count())
+                .filter(|&h| h != self.bandit)
+                .collect();
+        }
+        hexes
+    }
+
     pub fn bandit_targets(&self, p: usize, h: usize) -> Vec<usize> {
         let mut vics = BTreeSet::new();
         for &v in &self.board.hex_vertices[h] {
             if let Some(o) = self.v_owner[v]
                 && o != p
+                && !self.bandit_protected(o)
                 && self.hand_size_f64(o) > 0.0
             {
                 vics.insert(o);
@@ -1165,10 +1218,7 @@ impl GameState {
                 .collect(),
             Phase::Bandit => {
                 let mut acts = Vec::new();
-                for h in 0..self.board.hex_count() {
-                    if h == self.bandit {
-                        continue;
-                    }
+                for h in self.legal_bandit_hexes(p) {
                     let vics = self.bandit_targets(p, h);
                     if vics.is_empty() {
                         acts.push(Action::Bandit {
@@ -1390,7 +1440,7 @@ impl GameState {
     }
 
     fn check_win(&mut self, p: usize) {
-        if self.fame(p) >= WIN_FAME {
+        if self.fame(p) >= self.win_fame {
             self.winner = Some(p);
             self.phase = Phase::Over;
             let msg = format!("{} WINS with {} fame!", self.names[p], self.fame(p));
@@ -1745,6 +1795,11 @@ impl GameState {
         }
         if h == self.bandit {
             return Err(IllegalAction::new("bandit must move to a different hex"));
+        }
+        if !self.legal_bandit_hexes(p).contains(&h) {
+            return Err(IllegalAction::new(
+                "friendly bandit protects players with 2 or fewer fame",
+            ));
         }
         let vics = self.bandit_targets(p, h);
         if vics.is_empty() {

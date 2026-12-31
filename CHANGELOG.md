@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* **Friendly Bandit & configurable victory target (`win_fame`):** Added optional **Friendly bandit** (protects players at ≤2 public fame from being blocked or stolen from; on by default in the **★ Kid Mode** preset) and **Play to** (`8 · Quick` / `10 · Classic` / `12 · Long`) options across browser, offline WASM, and terminal (`--friendly-bandit`, `--target`). Both remain off/default in standard games so existing v2/v3 saves and seeds stay bit-for-bit compatible.
 * **Offline browser bot play & installable PWA (WebAssembly + Service Worker + IndexedDB):**
   * **Zero-dependency Rust → WebAssembly engine (`wasm/` & `src/web/local.rs`):** Compiles the exact same Rust rules engine, bots, coach, replay engine, and lossless v3 save format (`Record`) to `wasm32-unknown-unknown` (`hexfield.wasm`, served gzipped with `application/wasm` and `'wasm-unsafe-eval'` CSP) without `wasm-bindgen` or any new Cargo/npm dependencies.
   * **Full offline experience in a Web Worker (`static/js/offline-worker.js`, `static/js/offline.js`):** Solo vs. bots, pass-and-play, coach hints/evaluations, non-blocking background post-move reviews, undo, replays, cross-game progress stats, and lossless JSON import/export all run offline in the browser with saves persisted in IndexedDB (separate from online seat tokens).
