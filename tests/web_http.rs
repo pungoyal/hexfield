@@ -3742,3 +3742,34 @@ async fn server_emits_build_header_and_healthz_build_when_configured() {
         }
     }
 }
+
+#[tokio::test]
+async fn new_game_supports_custom_win_fame_and_friendly_bandit() {
+    let srv = TestServer::start(ServerConfig::default()).await;
+
+    // Out-of-range win_fame is rejected cleanly.
+    let (bad_code, _) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": 3, "win_fame": 25 })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(bad_code, 400);
+
+    // Valid custom options appear in view and persist across reload.
+    let (code, st) = api_call(
+        srv.port,
+        "new",
+        Some(json!({ "opponents": 3, "win_fame": 8, "friendly_bandit": true })),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert_eq!(st["win_fame"], 8);
+    assert_eq!(st["friendly_bandit"], true);
+    assert_eq!(st["options"]["win_fame"], 8);
+    assert_eq!(st["options"]["friendly_bandit"], true);
+}

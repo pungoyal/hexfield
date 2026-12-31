@@ -37,25 +37,26 @@ export function renderPlayers() {
     const awards = (S.longest === p ? `<span class="badge award" title="Great Trail: 2 fame">${icon("i-longest")}${kid ? `<span>Great Trail</span>` : ""}</span>` : "") +
       (S.patrol === p ? `<span class="badge award" title="Great Patrol: 2 fame">${icon("i-patrol")}${kid ? `<span>Great Patrol</span>` : ""}</span>` : "");
     // a player within two points of winning is the one to stop (bots may also hold hidden Landmarks)
-    const close = S.phase !== "game_over" && pl.fame >= 8;
+    const goal = S.win_fame || 10;
+    const close = S.phase !== "game_over" && pl.fame >= goal - 2;
     el.classList.toggle("threat", close && p !== S.human);
     if (close) badges.push(kid
-      ? `<span class="badge near">${10 - pl.fame} ★ to win!</span>`
-      : `<span class="badge near">${10 - pl.fame} fame from winning${pl.bot ? " (or fewer)" : ""}</span>`);
+      ? `<span class="badge near">${Math.max(1, goal - pl.fame)} ★ to win!</span>`
+      : `<span class="badge near">${Math.max(1, goal - pl.fame)} fame from winning${pl.bot ? " (or fewer)" : ""}</span>`);
     const owe = S.discards_pending[p] ? ` · discarding ${S.discards_pending[p]}` : "";
     const inc = production(p).total;
     const perRoll = (inc / 36).toFixed(1);
     const leftTip = pl.left ? `Pieces left: ${pl.left.trail} trails · ${pl.left.village} villages · ${pl.left.town} towns` : "";
-    const race = Array.from({ length: 10 }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
+    const race = Array.from({ length: goal }, (_, k) => `<i class="${k < pl.fame ? "on" : ""}"></i>`).join("");
     const initial = playerInitial(pl.name, p);
     const html = `
       <span class="p-avatar" aria-hidden="true">${esc(initial)}</span>
       <div class="p-head">
         <span class="p-seat" title="Seat ${p + 1}">${p + 1}</span><span class="p-name" title="${esc(leftTip)}">${esc(pl.name)}</span>
         ${tag ? `<span class="p-tag" ${!kid && pl.bot && pl.style ? `title="${esc(pl.level)} bot, ${esc(pl.style)}: ${esc(STYLE_NOTES[pl.style] || "")}"` : ""}>${tag}</span>` : ""}${awards ? `<span class="p-awards">${awards}</span>` : ""}
-        <span class="p-fame" title="${pl.fame} of 10 ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : `<span class="p-star full-star" aria-hidden="true">★</span>${hid}`}<b>${pl.fame}</b><small>/ 10</small></span>
+        <span class="p-fame" title="${pl.fame} of ${goal} ${kid ? "stars" : "fame"}${leftTip ? ` · ${leftTip}` : ""}">${kid ? `<span class="p-star" aria-hidden="true">★</span>` : `<span class="p-star full-star" aria-hidden="true">★</span>${hid}`}<b>${pl.fame}</b><small>/ ${goal}</small></span>
       </div>
-      <div class="p-race" title="${pl.fame} of 10 fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
+      <div class="p-race" title="${pl.fame} of ${goal} fame${pl.bot ? " (hidden landmarks not shown)" : ""}">${race}</div>
       <div class="p-stats">
         <span class="st-cards ${pl.cards > 7 ? "warn" : ""}" title="Resource cards in hand${pl.cards > 7 ? " — over 7, exposed to a 7" : ""}"><b>${pl.cards}</b><small>${kid && pl.cards === 1 ? "card" : "cards"}</small></span>
         <span title="Ventures held"><b>${pl.ventures}</b><small>vent</small></span>
@@ -322,7 +323,11 @@ export function renderStatus(thinker) {
       case "pre_roll": { const vs = playableVentures(); text = kid ? (vs.length ? "Your turn! Tap Roll dice, or play a golden card!" : "Your turn! Tap Roll dice!") : (vs.length ? `Roll the dice${TOUCH ? "" : " <kbd>R</kbd>"} — or play ${vs.map((d) => `${d.name}${TOUCH ? "" : ` <kbd>${d.hot}</kbd>`}`).join(" · ")} first` : "Roll the dice"); break; }
       case "main": text = G.mode ? (kid ? `Tap a spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot · tap again to cancel" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`) : mainStatus(); break;
       case "discard": text = kid ? `A 7! Pick ${S.discard_owed} cards to give back` : `Discard ${S.discard_owed} cards`; break;
-      case "move_bandit": text = kid ? "A 7! Tap a land tile to move the bandit!" : `Move the bandit · ${TOUCH ? "tap a hex" : coachEnabled() ? "click a hex or press <kbd>Space</kbd>" : "click a hex or press <kbd>Space</kbd> for letters"}`; break;
+      case "move_bandit": {
+        const fbNote = S.friendly_bandit ? (kid ? " (≤2 ★ players are safe)" : " · friendly bandit (≤2 fame safe)") : "";
+        text = kid ? `A 7! Tap a land tile to move the bandit!${fbNote}` : `Move the bandit · ${TOUCH ? "tap a hex" : coachEnabled() ? "click a hex or press <kbd>Space</kbd>" : "click a hex or press <kbd>Space</kbd> for letters"}${fbNote}`;
+        break;
+      }
       case "free_trails": text = kid ? `Tap a path for a free trail! (${S.free_trails} left)` : `Place a free trail (${S.free_trails} left)`; break;
       case "special_build": text = G.mode ? (kid ? `Tap a spot to build your ${BUILD_NAMES[G.mode]}!` : `${BUILD_NAMES[G.mode]}: ${TOUCH ? "tap a spot" : "click a spot · <kbd>Space</kbd> for letters · <kbd>Esc</kbd> cancels"}`)
         : (kid ? `Bonus build! Build something, or tap Pass` : `Special build after ${name(S.current)}'s turn — build, or pass${TOUCH ? "" : " <kbd>E</kbd>"}`); break;

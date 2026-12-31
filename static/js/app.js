@@ -727,7 +727,7 @@ export function wireUI() {
   $("#over-replay").onclick = async () => {
     $("#dlg-over").close();
     const bots = S.players.filter((pl) => pl.bot).length;
-    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, review: coachEnabled() };
+    const opts = { mode: S.mode, opponents: bots, level: S.level, seed: S.seed, dice: S.options.dice, layout: S.options.layout, win_fame: S.win_fame || 10, friendly_bandit: !!S.friendly_bandit, review: coachEnabled() };
     if (S.mode === "solo") Object.assign(opts, { seat: S.human + 1, name: S.players[S.human].name });
     else Object.assign(opts, { humans: S.n - bots, names: S.players.filter((pl) => !pl.bot).map((pl) => pl.name) });
     try { await newGame(opts); } catch (e) { toast("Couldn't start", e.message, "var(--worst)"); }

@@ -599,7 +599,8 @@ export function showGameOver() {
   $("#over-watch").hidden = kid || S.own === false; // a game you were invited to is saved by its host
   $("#over-new").firstChild.nodeValue = kid ? "Play again!" : "New game";
   const won = S.winner === S.human;
-  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? "🏆 You win! 10 ★" : "♛ You win!") : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
+  const goal = S.win_fame || 10;
+  $("#over-title").innerHTML = `<div class="over-banner ${won ? "win" : ""}">${won ? (kid ? `🏆 You win! ${goal} ★` : "♛ You win!") : `${esc(S.players[S.winner].name)} wins${kid ? "!" : ""}`}</div>`;
   $("#toasts").replaceChildren(); // news of the last moves would sit on the result
   if (kid) {
     const myRow = sm.rows.find((r) => r.p === S.human);
@@ -608,14 +609,14 @@ export function showGameOver() {
       ? "Amazing job! You built the greatest island!"
       : `Great game! You earned ${myRow?.fame ?? 0} ★ — want to play again?`;
     const list = sorted.map((r) => {
-      const stars = Array.from({ length: 10 }, (_, k) => `<i class="${k < r.fame ? "on" : ""}">★</i>`).join("");
+      const stars = Array.from({ length: goal }, (_, k) => `<i class="${k < r.fame ? "on" : ""}">★</i>`).join("");
       const awards = [r.longest ? "Great Trail" : "", r.patrol ? "Great Patrol" : ""].filter(Boolean)
         .map((a) => `<span class="badge">${a}</span>`).join("");
       return `<div class="kid-row ${r.p === S.winner ? "winner" : ""} ${r.p === S.human ? "me" : ""}" style="--pc:${pc(r.p)}">
         <span class="dot"></span>
         <div class="kr-main">
           <div class="kr-top"><b>${esc(S.players[r.p].name)}</b>${awards}</div>
-          <div class="kr-stars" aria-label="${r.fame} of 10 stars">${stars}</div>
+          <div class="kr-stars" aria-label="${r.fame} of ${goal} stars">${stars}</div>
         </div>
         <span class="kr-score">${r.fame} <small>★</small></span>
       </div>`;
@@ -737,13 +738,22 @@ export function syncNewGame(e) {
     : onThisComputer() && !G.me?.lan ? "You get a link to send the others. They need to reach this computer: start the server with --lan on a shared network."
     : "You get a link to send the others.";
   // Keep preset cards synced with current form choices
-  const cur = { mode, opp: f.elements.opponents.value, level: f.elements.level.value, dice: f.elements.dice.value, layout: f.elements.layout.value, exp: f.elements.experience?.value || "full" };
+  const cur = {
+    mode,
+    opp: f.elements.opponents.value,
+    level: f.elements.level.value,
+    dice: f.elements.dice.value,
+    layout: f.elements.layout.value,
+    win: f.elements.win_fame?.value || "10",
+    fb: f.elements.friendly_bandit?.value || "false",
+    exp: f.elements.experience?.value || "full",
+  };
   for (const b of $$("#new-presets .preset")) {
     const p = b.dataset.preset;
-    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.exp !== "minimal")
-      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.exp !== "minimal")
-      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.exp !== "minimal")
-      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.exp === "minimal");
+    const match = (p === "classic" && cur.mode === "solo" && cur.opp === "3" && cur.level === "hard" && cur.dice === "random" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
+      || (p === "practice" && cur.mode === "solo" && cur.opp === "3" && cur.level === "medium" && cur.dice === "balanced" && cur.layout === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
+      || (p === "grand" && cur.mode === "solo" && cur.opp === "5" && cur.level === "hard" && cur.dice === "random" && cur.win === "10" && cur.fb === "false" && cur.exp !== "minimal")
+      || (p === "kid" && cur.mode === "solo" && cur.opp === "3" && cur.level === "easy" && cur.dice === "balanced" && cur.layout === "beginner" && cur.fb === "true" && cur.exp === "minimal");
     b.classList.toggle("on", match);
     b.setAttribute("aria-pressed", String(match));
   }
@@ -752,10 +762,10 @@ export function syncNewGame(e) {
 export function applyPreset(name) {
   const f = $("#form-new");
   const sets = {
-    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random" },
-    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random" },
-    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", layout: "random" },
-    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", experience: "minimal" },
+    classic: { mode: "solo", opponents: "3", level: "hard", dice: "random", layout: "random", win_fame: "10", friendly_bandit: "false" },
+    practice: { mode: "solo", opponents: "3", level: "medium", dice: "balanced", layout: "random", win_fame: "10", friendly_bandit: "false" },
+    grand: { mode: "solo", opponents: "5", level: "hard", dice: "random", win_fame: "10", friendly_bandit: "false" },
+    kid: { mode: "solo", opponents: "3", level: "easy", dice: "balanced", layout: "beginner", win_fame: "10", friendly_bandit: "true", experience: "minimal" },
   }[name];
   if (!sets) return;
   if (name !== "kid" && f.elements.experience?.value === "minimal") sets.experience = "full";
@@ -780,9 +790,11 @@ export function newGameOptions() {
   save("minimal", prefs.minimal);
   save("coach", prefs.coach);
   syncExperienceUI(false);
+  const winFame = Number(f.elements.win_fame?.value || 10);
+  const friendlyBandit = f.elements.friendly_bandit?.value === "true";
   const opts = { mode, opponents: Number(f.elements.opponents.value), level: f.elements.level.value, name: f.elements.name.value,
     seed: f.elements.seed.value, styles: f.elements.styles.value, dice: f.elements.dice.value, layout: f.elements.layout.value,
-    review: coachEnabled() };
+    win_fame: winFame, friendly_bandit: friendlyBandit, review: coachEnabled() };
   // on other people's screens "You" would be somebody else: the default name becomes "Host"
   const typed = opts.name; // (what is remembered for next time is what you typed)
   if (mode === "online" && /^you$/i.test(typed.trim())) opts.name = "Host";
@@ -793,6 +805,6 @@ export function newGameOptions() {
   }
   const name = G.me?.user ? store("newgame", {})?.name : typed; // remember the name you typed, not your account's
   save("newgame", { mode, opponents: opts.opponents, level: opts.level, seat: opts.seat ?? "", name, humans: opts.humans ?? 2,
-    styles: opts.styles, dice: opts.dice, layout: opts.layout, names: opts.names ?? [] });
+    styles: opts.styles, dice: opts.dice, layout: opts.layout, win_fame: String(winFame), friendly_bandit: String(friendlyBandit), names: opts.names ?? [] });
   return opts;
 }

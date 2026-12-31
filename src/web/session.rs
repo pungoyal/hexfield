@@ -26,7 +26,10 @@ use crate::ai::{
     describe_action, verdict_name,
 };
 use crate::board::Board;
-use crate::constants::{BADLANDS, DockKind, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, RES_NAMES};
+use crate::constants::{
+    BADLANDS, DockKind, MAX_TOWNS, MAX_TRAILS, MAX_VILLAGES, MAX_WIN_FAME, MIN_WIN_FAME, RES_NAMES,
+    WIN_FAME,
+};
 use crate::game::{
     Action, DiceMode, EventPlayer, GameState, IllegalAction, Layout, Phase, fmt_cards,
 };
@@ -958,6 +961,8 @@ impl TableCore {
         out.insert("n".to_string(), json!(s.n));
         out.insert("mode".to_string(), json!(self.mode));
         out.insert("options".to_string(), json!(self.rec.options));
+        out.insert("win_fame".to_string(), json!(s.win_fame));
+        out.insert("friendly_bandit".to_string(), json!(s.friendly_bandit));
         out.insert("large".to_string(), json!(s.board.large));
         out.insert("special_build".to_string(), json!(s.special_build));
         out.insert("version".to_string(), json!(self.version));
@@ -1389,6 +1394,8 @@ pub struct NewGameOptions {
     pub styles: String,
     pub dice: String,
     pub layout: String,
+    pub win_fame: i32,
+    pub friendly_bandit: bool,
     pub humans: Option<Vec<String>>,
     pub mode: String,
     pub persist: bool,
@@ -1409,6 +1416,8 @@ impl Default for NewGameOptions {
             styles: "mixed".to_string(),
             dice: "random".to_string(),
             layout: "random".to_string(),
+            win_fame: WIN_FAME,
+            friendly_bandit: false,
             humans: None,
             mode: "solo".to_string(),
             persist: true,
@@ -1515,6 +1524,15 @@ impl NewGameOptions {
         let layout = body
             .get_str("layout")
             .unwrap_or_else(|| "random".to_string());
+        let win_fame = body
+            .get_num("win_fame", Some(WIN_FAME as i64))?
+            .unwrap_or(WIN_FAME as i64) as i32;
+        if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&win_fame) {
+            return Err(IllegalAction::new(format!(
+                "victory target must be {MIN_WIN_FAME} to {MAX_WIN_FAME} fame"
+            )));
+        }
+        let friendly_bandit = body.get_truthy("friendly_bandit");
 
         Ok(Self {
             opponents: opp as usize,
@@ -1526,6 +1544,8 @@ impl NewGameOptions {
             styles,
             dice,
             layout,
+            win_fame,
+            friendly_bandit,
             humans,
             mode,
             ..Self::default()
@@ -1568,10 +1588,18 @@ pub(crate) fn build_new_record(opts: &NewGameOptions) -> Result<Record, IllegalA
     rotate_bot_names(&mut seats);
     let mut meta = Map::new();
     meta.insert("mode".to_string(), Value::String(opts.mode.clone()));
+    if !(MIN_WIN_FAME..=MAX_WIN_FAME).contains(&opts.win_fame) {
+        return Err(IllegalAction::new("unknown game option"));
+    }
     Ok(Record::new(
         seed,
         seats,
-        RecordOptions { dice, layout },
+        RecordOptions {
+            dice,
+            layout,
+            win_fame: opts.win_fame,
+            friendly_bandit: opts.friendly_bandit,
+        },
         meta,
         true,
     ))

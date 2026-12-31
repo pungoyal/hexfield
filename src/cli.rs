@@ -198,6 +198,14 @@ pub struct CliArgs {
     #[arg(long, default_value = "random", value_parser = ["random", "beginner"])]
     pub layout: String,
 
+    /// fame needed to win (6 to 15; default 10)
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(i32).range(6..=15))]
+    pub target: i32,
+
+    /// friendly bandit: players at 2 or fewer public fame cannot be blocked or stolen from
+    #[arg(long = "friendly-bandit")]
+    pub friendly_bandit: bool,
+
     /// deals the same board and table again (the dice are always new)
     #[arg(long, allow_hyphen_values = true, value_parser = parse_seed)]
     pub seed: Option<Seed>,
@@ -263,6 +271,8 @@ impl Default for CliArgs {
             styles: "mixed".to_string(),
             dice: "random".to_string(),
             layout: "random".to_string(),
+            target: 10,
+            friendly_bandit: false,
             seed: None,
             seat: None,
             resume: None,
@@ -555,6 +565,8 @@ impl Game {
                     RecordOptions {
                         dice: args.dice_mode(),
                         layout,
+                        win_fame: args.target,
+                        friendly_bandit: args.friendly_bandit,
                     },
                     meta,
                     true,
