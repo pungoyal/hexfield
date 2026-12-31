@@ -115,6 +115,18 @@ try {
   step = "undo in the trade dialog";
   await page.key("t");
   await page.waitFor(`document.querySelector("#dlg-trade").open`, 6000, "the trade dialog");
+  await wait(260);
+  const splitStage = await page.eval(`(() => {
+    const left = document.querySelector(".left").getBoundingClientRect();
+    const dlg = document.querySelector("#dlg-trade").getBoundingClientRect();
+    const rs = getComputedStyle(document.documentElement);
+    const stageR = parseFloat(rs.getPropertyValue("--stage-right")) || 0;
+    const names = [...document.querySelectorAll("#dlg-trade .pick-name")].map((el) => el.textContent);
+    return { drawerOpen: document.body.classList.contains("drawer-open"), leftW: left.width, stageR, dlgW: dlg.width, allTitleCase: names.every((n) => /^[A-Z][a-z]+$/.test(n)) };
+  })()`);
+  check(splitStage.drawerOpen && splitStage.leftW < 100, `trade drawer did not compact left rail (${JSON.stringify(splitStage)})`);
+  check(splitStage.stageR >= splitStage.dlgW, `board stage did not clear open trade drawer (${JSON.stringify(splitStage)})`);
+  check(splitStage.allTitleCase, `trade picker labels were not consistent Title Case (${JSON.stringify(splitStage)})`);
   check(await page.eval(`!!document.querySelector("#dlg-trade .dlg-undo:not([hidden])")`), "the trade dialog has no Undo button");
   const evs0 = await page.eval(`(async () => (await import("/js/state.js")).S.ev_total)()`);
   await page.key("u");

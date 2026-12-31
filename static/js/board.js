@@ -117,8 +117,15 @@ export function buildBoard() {
 // User-initiated zoom (wheel / + / -) and drag-to-pan (when zoomed) stay strictly opt-in.
 const cam = { zoom: 1, panX: 0, panY: 0, cur: null, anim: 0, lastPads: { top: 0, right: 0, bottom: 0, left: 0 }, dragged: false };
 
+function floatingDrawerEl() {
+  if (!DESKTOP_MQ.matches) return null;
+  return [...document.querySelectorAll("dialog[open].trade, dialog[open].botoffer")]
+    .filter((d) => !d.closest("#desk-slot"))
+    .find((d) => getComputedStyle(d).display !== "none") || null;
+}
+
 function measureStagePads() {
-  if (!DESKTOP_MQ.matches) return { top: 0, right: 0, bottom: 0, left: 0, trayBottom: 0 };
+  if (!DESKTOP_MQ.matches) return { top: 0, right: 0, bottom: 0, left: 0, trayBottom: 0, drawerTop: 62 };
   const W = innerWidth, H = innerHeight;
   const vis = (el) => {
     if (!el || el.hidden) return null;
@@ -134,29 +141,33 @@ function measureStagePads() {
   const replayEl = vis($("#replay-bar"));
   const fs = document.body.classList.contains("fullscreen");
   const left = leftEl ? Math.ceil(leftEl.right) + 10 : 12;
-  const right = rightEl ? Math.ceil(W - rightEl.left) + 10 : 12;
+  const drawerEl = floatingDrawerEl();
+  let drawerRight = 0;
+  if (drawerEl) {
+    const dr = drawerEl.getBoundingClientRect();
+    // Use layout width + margin as floor so @starting-style translate(24px) never under-measures
+    if (dr.width > 0) drawerRight = Math.ceil(Math.max(W - dr.left, dr.width + 14)) + 14;
+  }
+  const right = Math.max(rightEl ? Math.ceil(W - rightEl.left) + 10 : 12, drawerRight);
   const trayBottom = trayEl ? Math.ceil(H - trayEl.top) + (fs ? 2 : 6) : 12;
   const bottom = trayBottom + (replayEl ? Math.ceil(replayEl.height) + 14 : 0);
-  // With no top-center bar, the island rises right to the top edge whenever the top-right
+  const drawerTop = topEl ? Math.ceil(topEl.bottom) + 10 : 62;
+  // With no top-center bar, the island rises right to the safe top edge whenever the top-right
   // utility capsule clears the island's narrower hexagonal peak (freeing ~56px of vertical height).
+  const safeTop = topEl ? Math.max(fs ? 8 : 12, Math.floor(topEl.top)) : (fs ? 8 : 12);
   const stageCx = left + (W - left - right) / 2;
-  const maxStageH = Math.max(240, H - 14 - bottom);
+  const maxStageH = Math.max(240, H - safeTop - bottom);
   const topClear = !topActs || topActs.left >= stageCx + maxStageH * 0.27;
-  const top = topClear ? (fs ? 8 : 12) : (topEl ? Math.ceil(topEl.bottom) + (fs ? 2 : 6) : 12);
-  return { top, right, bottom, left, trayBottom };
+  const top = topClear ? safeTop : (topEl ? Math.ceil(topEl.bottom) + (fs ? 2 : 6) : safeTop);
+  return { top, right, bottom, left, trayBottom, drawerTop };
 }
 
-// Keep transient desktop Trade / Bot-Offer drawers from covering the dice or zoom pill
-// without shifting or jumping the island itself.
+// Keep transient desktop/tablet Trade / Bot-Offer drawers clear of dice/zoom HUD
 export function syncDrawerClearance() {
   const root = document.documentElement.style;
-  if (!DESKTOP_MQ.matches) { root.setProperty("--drawer-right", "0px"); return; }
-  const drawerEl = [...document.querySelectorAll("dialog[open].trade, dialog[open].botoffer")]
-    .filter((d) => !d.closest("#desk-slot"))
-    .find((d) => getComputedStyle(d).display !== "none");
+  const drawerEl = floatingDrawerEl();
   if (!drawerEl) { root.setProperty("--drawer-right", "0px"); return; }
   const r = drawerEl.getBoundingClientRect();
-  // Use layout width + 14px margin as floor so @starting-style translate(24px) never under-measures
   root.setProperty("--drawer-right", r.width > 0 ? `${Math.ceil(Math.max(innerWidth - r.left, r.width + 14)) + 12}px` : "0px");
 }
 
@@ -167,6 +178,7 @@ function applyStageVars(pads) {
   root.setProperty("--stage-bottom", `${pads.bottom}px`);
   root.setProperty("--stage-left", `${pads.left}px`);
   root.setProperty("--tray-bottom", `${pads.trayBottom ?? pads.bottom}px`);
+  root.setProperty("--drawer-top", `${pads.drawerTop ?? 62}px`);
 }
 
 function syncCameraUI() {
