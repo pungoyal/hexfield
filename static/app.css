@@ -1476,6 +1476,65 @@ body.spectating .craft-stage { opacity: .45; pointer-events: none; }
 }
 .pv-name { font: 700 16px/1.1 var(--font); color: var(--text); margin-top: 6px; }
 
+.profile-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+@media (max-width: 660px) { .profile-cards { grid-template-columns: 1fr; } }
+.exp-card-kid.on { border-color: var(--brass); background: rgb(240 190 89 / .12); }
+.exp-card-kid.on .ec-check { border-color: var(--brass); background: var(--brass); }
+.kid-coach-toggle { align-items: center; }
+.kid-coach-toggle small { display: block; font-size: 11.5px; font-weight: 500; margin-top: 2px; line-height: 1.35; }
+.voice-studio {
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 11px 13px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line);
+}
+.vs-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.vs-lbl { font: 700 11.5px/1 var(--font); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.voice-styles { display: flex; flex-wrap: wrap; gap: 6px; }
+.vs-pill {
+  padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--bg); color: var(--text); font: 700 12px/1 var(--font); cursor: pointer;
+  transition: border-color .14s, background-color .14s, color .14s;
+}
+.vs-pill:hover { border-color: var(--accent); }
+.vs-pill.on { border-color: var(--accent); background: rgb(239 179 110 / .2); color: var(--accent); }
+.vs-pick { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; justify-content: flex-end; }
+.vs-pick select {
+  flex: 1 1 160px; max-width: 280px; min-width: 0; padding: 6px 10px; border-radius: 9px;
+  border: 1px solid var(--line-2); background: var(--bg); color: var(--text); font: 600 12.5px var(--font);
+}
+.vs-test { padding: 6px 11px; font-size: 12px; border: 1px solid var(--line-2); border-radius: 999px; }
+
+.kid-coach-btn {
+  background: linear-gradient(180deg, rgb(240 190 89 / .24), rgb(240 190 89 / .12));
+  border-color: rgb(240 190 89 / .55) !important;
+  color: var(--brass-hi) !important;
+  font-weight: 800;
+}
+.kid-coach-btn:hover:not(:disabled) { background: var(--brass); color: var(--accent-ink) !important; }
+.kid-coach-card {
+  position: absolute; z-index: 9; left: 50%; top: calc(var(--stage-top, 64px) + 6px); translate: -50% 0;
+  width: min(410px, calc(100% - 28px)); padding: 12px 14px; border-radius: 18px;
+  background: rgb(16 30 37 / .95); backdrop-filter: blur(18px) saturate(1.2);
+  border: 1.5px solid var(--brass); box-shadow: 0 18px 46px rgb(2 9 13 / .55), 0 0 0 3px rgb(240 190 89 / .16);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.kid-coach-card[hidden] { display: none; }
+.kc-row { display: flex; align-items: flex-start; gap: 10px; }
+.kc-owl { font-size: 30px; line-height: 1; flex: none; filter: drop-shadow(0 2px 6px rgb(0 0 0 / .35)); }
+.kc-txt { flex: 1; min-width: 0; }
+.kc-txt b { display: block; font-size: 14.5px; color: var(--brass-hi); margin-bottom: 2px; }
+.kc-txt p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text); }
+.kc-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.kc-acts .btn { border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+.kid-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }
+@media (max-width: 560px) { .kid-presets { grid-template-columns: 1fr; } }
+body.kid-profile #btn-minimal { display: none !important; }
+body.kid-profile #dlg-new :is(.adult-only, .more-opts, #new-drill, #new-seat, .kid-seat-toggle) { display: none !important; }
+body.kid-profile #dlg-new .setup-bento { display: none !important; }
+body.kid-profile #dlg-new #form-new[data-mode="hotseat"] .setup-bento { display: block !important; }
+body.kid-profile #dlg-new #form-new[data-mode="hotseat"] .setup-card:last-child,
+body.kid-profile #dlg-new #form-new[data-mode="hotseat"] .setup-card > fieldset:first-child { display: none !important; }
+body.kid-profile #dlg-new #kid-new-panel { display: block; }
+
 .exp-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 @media (max-width: 660px) { .exp-cards { grid-template-columns: 1fr; } }
 .exp-card {
@@ -2509,7 +2568,8 @@ body.marks .piece .seat-mark { display: block; }
 }
 
 /* ---- Coach Off & Kid Mode (Zero Hints & Unified Tabletop) ---- */
-body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-hint, #bo-alt, .near-badge, #quick-unlock, .bt-unlock, #offer-presets, #board .v-target .halo, #board .v-pips, #board .rb-chip) { display: none !important; }
+body.coach-off:not(.replaying) :is(#btn-study, .eval-bar, .coach, #btn-hint-tray, #discard-hint, #bo-alt, .near-badge, #quick-unlock, .bt-unlock, #offer-presets, #board .v-target .halo, #board .v-pips, #board .rb-chip) { display: none !important; }
+body.coach-off:not(.replaying):not(.kid-coach-on) #bo-hint { display: none !important; }
 body.minimal:not(.replaying) :is(.brand-sub, #seed, #btn-speed, #btn-stats, #btn-log, #btn-games, #btn-help, .econ, .bank, .log-card, .camera-hud, .recap, .kb, .pill kbd, #board .key-tag) { display: none !important; }
 
 /* Zero spot ratings, heat shading, or bandit hints on raw boards (before Space) and whenever coaching is off */

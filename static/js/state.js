@@ -33,11 +33,145 @@ export const G = {
   wasMineOnline: false,
   rematchFollowed: null,
 };
-export const prefs = { speed: store("speed", "normal"), autoroll: store("autoroll", true), reasons: store("reasons", true),
-  marks: store("marks", false), mute: store("mute", false), sound: store("sound", true),
-  coach: store("coach", true), minimal: store("minimal", false), notify: store("notify", false),
-  color: store("color", -1), emblem: store("emblem", ""), voice: store("voice", false) };
+const DEFAULT_PREFS = Object.freeze({
+  speed: "normal",
+  autoroll: true,
+  reasons: true,
+  marks: false,
+  mute: false,
+  sound: true,
+  coach: true,
+  minimal: false,
+  kidProfile: false,
+  kidCoach: false,
+  notify: false,
+  color: -1,
+  emblem: "",
+  voice: false,
+  voiceStyle: "cheerful",
+  voiceName: "",
+});
+const PREF_KEYS = Object.keys(DEFAULT_PREFS);
+
+export const prefs = Object.fromEntries(PREF_KEYS.map((k) => [k, store(k, DEFAULT_PREFS[k])]));
+if (prefs.kidProfile) prefs.minimal = true;
 export const coachEnabled = () => prefs.coach && !prefs.minimal;
+export const kidCoachEnabled = () => prefs.minimal && !!prefs.kidCoach;
+
+let prefsSyncTimer = null;
+let onPrefsHydrated = null;
+export function setPrefsHydratedHandler(fn) { onPrefsHydrated = fn; }
+
+export function snapshotAllPrefs() {
+  const out = {};
+  for (const k of PREF_KEYS) out[k] = prefs[k];
+  const ng = store("newgame", null);
+  if (ng && typeof ng === "object") out.newgame = ng;
+  return out;
+}
+
+export function flushPrefsSync({ keepalive = false } = {}) {
+  if (!prefsSyncTimer) return;
+  clearTimeout(prefsSyncTimer);
+  prefsSyncTimer = null;
+  if (offline.active || !G.me?.accounts || !G.me?.user) return;
+  const payload = JSON.stringify(snapshotAllPrefs());
+  if (keepalive && typeof fetch === "function") {
+    fetch("/api/prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload, keepalive: true }).catch(() => {});
+  } else {
+    api("prefs", snapshotAllPrefs()).catch(() => {});
+  }
+}
+
+export function syncPrefsToAccount() {
+  if (offline.active || !G.me?.accounts || !G.me?.user) return;
+  clearTimeout(prefsSyncTimer);
+  prefsSyncTimer = setTimeout(() => {
+    prefsSyncTimer = null;
+    if (offline.active || !G.me?.accounts || !G.me?.user) return;
+    api("prefs", snapshotAllPrefs()).catch(() => {});
+  }, 350);
+}
+
+export function savePref(key, value) {
+  prefs[key] = value;
+  save(key, value);
+  if (key === "kidProfile" && value) {
+    prefs.minimal = true;
+    save("minimal", true);
+  }
+  syncPrefsToAccount();
+}
+
+export function saveNewGamePrefs(obj) {
+  save("newgame", obj);
+  syncPrefsToAccount();
+}
+
+export function resetLocalPrefs() {
+  clearTimeout(prefsSyncTimer);
+  prefsSyncTimer = null;
+  for (const k of PREF_KEYS) {
+    prefs[k] = DEFAULT_PREFS[k];
+    try { localStorage.removeItem("hexfield." + k); } catch { /* ignore */ }
+  }
+  try {
+    localStorage.removeItem("hexfield.newgame");
+    localStorage.removeItem("hexfield.prefsOwner");
+  } catch { /* ignore */ }
+}
+
+export function hydrateAccountPrefs(serverPrefs, userName = null) {
+  if (!serverPrefs || typeof serverPrefs !== "object" || Array.isArray(serverPrefs)) return false;
+  // Don't let a mid-session /api/me check clobber pending local edits still waiting to flush.
+  if (prefsSyncTimer) return false;
+  const prevOwner = store("prefsOwner", null);
+  const switchedAccount = !!(userName && prevOwner && prevOwner !== userName);
+  const keys = Object.keys(serverPrefs);
+  if (userName) save("prefsOwner", userName);
+  if (!keys.length) {
+    if (switchedAccount) {
+      resetLocalPrefs();
+      if (userName) save("prefsOwner", userName);
+      onPrefsHydrated?.();
+      return true;
+    }
+    // Same user (or first sign-in on an unowned browser): back up current local preferences.
+    if (!prevOwner || prevOwner === userName) syncPrefsToAccount();
+    return false;
+  }
+  let changed = false;
+  if (switchedAccount) {
+    for (const k of PREF_KEYS) {
+      if (!(k in serverPrefs) && prefs[k] !== DEFAULT_PREFS[k]) {
+        prefs[k] = DEFAULT_PREFS[k];
+        save(k, DEFAULT_PREFS[k]);
+        changed = true;
+      }
+    }
+    if (!serverPrefs.newgame) {
+      try { localStorage.removeItem("hexfield.newgame"); } catch { /* ignore */ }
+    }
+  }
+  for (const k of PREF_KEYS) {
+    if (k in serverPrefs && serverPrefs[k] !== undefined) {
+      if (prefs[k] !== serverPrefs[k]) changed = true;
+      prefs[k] = serverPrefs[k];
+      save(k, serverPrefs[k]);
+    }
+  }
+  if (prefs.kidProfile && !prefs.minimal) {
+    prefs.minimal = true;
+    save("minimal", true);
+    changed = true;
+  }
+  if (serverPrefs.newgame && typeof serverPrefs.newgame === "object" && !Array.isArray(serverPrefs.newgame)) {
+    save("newgame", serverPrefs.newgame);
+    changed = true;
+  }
+  if (changed) onPrefsHydrated?.();
+  return changed;
+}
 
 // Which game this browser is in, and the seats it may act for. A solo game has one
 // token; pass-and-play holds one per human and `seat` says whose turn the screen shows.

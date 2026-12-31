@@ -491,7 +491,7 @@ export async function passDevice(seat) {
   await new Promise((resolve) => { $("#pass-ok").onclick = resolve; });
   setSession(session.gid, session.tokens, seat);
   // Family Table: switch automatically between Kid Mode and Full Mode per human seat when configured
-  const fam = store("familySeats", {})?.[session.gid];
+  const fam = !prefs.kidProfile ? store("familySeats", {})?.[session.gid] : null;
   if (fam && typeof fam[seat] === "boolean") {
     prefs.minimal = fam[seat];
     save("minimal", prefs.minimal);

@@ -92,8 +92,9 @@ const HOST_ONLY: [&str; 10] = [
     "branch",
 ];
 
-const ACCOUNT_ROUTES: [&str; 7] = [
+const ACCOUNT_ROUTES: [&str; 8] = [
     "me",
+    "prefs",
     "signup-options",
     "signup",
     "signin-options",
@@ -1458,18 +1459,24 @@ fn handle_me(ctx: &ReqCtx) -> Response {
         .account
         .as_ref()
         .map(|u| json!({ "name": u.name, "host": u.host }));
-    send_json(
-        &ctx.method,
-        StatusCode::OK,
-        &json!({
-            "accounts": accounts_enabled,
-            "admin": accounts_enabled && ctx.local(),
-            "lan": ctx.app.lan(),
-            "host": ctx.owner().is_some(),
-            "user": user,
-        }),
-        &[],
-    )
+    let prefs = ctx.account.as_ref().and_then(|u| {
+        ctx.app
+            .accounts
+            .as_deref()
+            .and_then(|acc| acc.get_prefs(&u.id).ok())
+            .map(|opt| opt.unwrap_or_else(|| json!({})))
+    });
+    let mut out = json!({
+        "accounts": accounts_enabled,
+        "admin": accounts_enabled && ctx.local(),
+        "lan": ctx.app.lan(),
+        "host": ctx.owner().is_some(),
+        "user": user,
+    });
+    if let (Some(obj), Some(p)) = (out.as_object_mut(), prefs) {
+        obj.insert("prefs".to_string(), p);
+    }
+    send_json(&ctx.method, StatusCode::OK, &out, &[])
 }
 
 fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
@@ -1493,6 +1500,36 @@ fn handle_auth(ctx: &ReqCtx, route: &str, body: &JsonBody) -> Response {
         };
         send_error(&ctx.method, StatusCode::INTERNAL_SERVER_ERROR, msg, &[])
     };
+
+    if route == "prefs" {
+        if ctx.method != Method::POST {
+            return send_error(
+                &ctx.method,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "use POST to save preferences",
+                &[("Allow".to_string(), "POST".to_string())],
+            );
+        }
+        let Some(ref user) = ctx.account else {
+            return send_error(
+                &ctx.method,
+                StatusCode::UNAUTHORIZED,
+                "sign in to save preferences",
+                &[],
+            );
+        };
+        let val = body.to_value();
+        return match acc.set_prefs(&user.id, &val) {
+            Ok(true) => send_json(&ctx.method, StatusCode::OK, &json!({ "ok": true }), &[]),
+            Ok(false) => send_error(
+                &ctx.method,
+                StatusCode::BAD_REQUEST,
+                "invalid or oversized preferences",
+                &[],
+            ),
+            Err(e) => internal_err(&e),
+        };
+    }
 
     if route == "accounts" {
         if !ctx.local() {
@@ -2395,9 +2432,8 @@ async fn handle_request(
 }
 
 async fn dispatch_account_route(mut ctx: ReqCtx, route: &str, body: JsonBody) -> Response {
-    if route == "me" {
+    if route == "me" || (route == "prefs" && ctx.method == Method::POST) {
         ctx.load_account().await;
-        return handle_me(&ctx);
     }
     let route_owned = route.to_string();
     let method = ctx.method.clone();

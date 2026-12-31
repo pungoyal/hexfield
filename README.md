@@ -12,7 +12,7 @@ A hex-board settling and trading strategy game for 3–6 players with tough bots
 ## Highlights
 
 - **Strong, varied bots** — Beam search with multi-trade macros, exact bounded win-now search, counter-offers, five distinct play styles, and a rotating 24-name roster.
-- **Optional coach & Kid Mode** — Hints with board highlights, per-move reviews in fame-equivalents, and cross-game progress stats — or switch coaching off completely (`Shift+K`) or play **Kid Mode** (`Shift+X`).
+- **Optional coach, Kid Profile & Fun Kid Coach** — Hints with board highlights, per-move reviews in fame-equivalents, and cross-game progress stats — or switch coaching off completely (`Shift+K`), choose **🌟 Kid Profile** in Preferences (`Shift+P`) for a kid-only experience with expressive narrator voices and an optional **🦉 Fun Kid Coach** helper, and sync all preferences & game defaults automatically to your account.
 - **Offline bot play & PWA** — The exact same Rust engine compiles to WebAssembly (`hexfield.wasm`) with zero extra dependencies and runs in a Web Worker backed by IndexedDB and a Service Worker, including airplane mode.
 - **Fair dice, fair bots** — Rolls, steals, and venture draws come from the OS/browser CSPRNG on the fly; bots and the coach evaluate strictly from public card trackers.
 - **Saves, undo & replays** — Auto-saved after every decision (lossless v3 JSON shared across browser, offline, and terminal), with free solo undo, move-by-move replay, and branching from any position.

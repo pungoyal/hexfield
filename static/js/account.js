@@ -4,7 +4,7 @@
 import { openNewGame } from "./dialogs.js";
 import { modal, toast } from "./effects.js";
 import { offline, setOfflineMode, wantManualOffline } from "./offline.js";
-import { G, S, api, useOfflineSession } from "./state.js";
+import { G, S, api, flushPrefsSync, hydrateAccountPrefs, resetLocalPrefs, useOfflineSession } from "./state.js";
 import { $, esc } from "./util.js";
 
 let onPlayOffline = null;
@@ -57,6 +57,7 @@ export async function loadMe() {
   }
   try {
     G.me = await api("me");
+    if (G.me?.user && G.me?.prefs) hydrateAccountPrefs(G.me.prefs, G.me.user.name);
   } catch (e) {
     if (G.me) throw e;
     if (!e.status || e.status >= 502) return activateOffline("network");
@@ -104,6 +105,8 @@ async function checkAgain() {
 }
 
 async function signOut() {
+  flushPrefsSync({ keepalive: true });
+  resetLocalPrefs();
   try { await api("signout", {}); } catch { /* the cookie goes either way on reload */ }
   location.reload();
 }

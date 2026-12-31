@@ -2,12 +2,12 @@
 
 import { act, render, toggleCoach, toggleFullscreen, toggleMinimal, undo } from "./app.js";
 import { moveBandit, banditHits, resetBoardCamera, targetsNow, zoomBoard } from "./board.js";
-import { clearPinnedReview, closeCoach, setStudy } from "./coach.js";
+import { clearPinnedReview, closeCoach, closeKidCoach, setStudy, showKidHint } from "./coach.js";
 import { openNewGame, openPrefs, showHelp, showStats } from "./dialogs.js";
 import { activeDialog, passivateTrade, toast } from "./effects.js";
 import { openGames, replayKey } from "./games.js";
 import { assignCodes, keyLabel } from "./logic.js";
-import { B, G, S, coachEnabled, els, myDecision, session } from "./state.js";
+import { B, G, S, coachEnabled, els, kidCoachEnabled, myDecision, session } from "./state.js";
 import { $, $$, svg } from "./util.js";
 
 // ---- keyboard: every control that has a key carries data-key="<label>" and shows it
@@ -323,6 +323,7 @@ export function onKey(e) {
   if (label === "Esc") {
     if (keyBuf) { keyBuf = ""; renderKeys(); }
     else if (G.mode) { G.mode = null; render(); }
+    else if (!$("#kid-coach-card")?.hidden) { closeKidCoach(); }
     else if ($("#coach-out").children.length) closeCoach();
     else if (clearPinnedReview()) { /* unpinned board comparison */ }
     else if ($("#recap").classList.contains("show")) $("#recap").classList.remove("show");
@@ -336,6 +337,11 @@ export function onKey(e) {
   if (label === "T" && $("#dlg-trade").closest("#desk-slot") && !$("#btn-trade").disabled) {
     e.preventDefault();
     $("#btn-trade").click();
+    return;
+  }
+  if (label === "H" && kidCoachEnabled() && !dlg) {
+    e.preventDefault();
+    showKidHint();
     return;
   }
   const el = keyTarget(document, label);

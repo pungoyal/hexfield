@@ -889,3 +889,40 @@ fn test_python_accounts_db_schema_and_data_compatibility() {
         .unwrap();
     assert_eq!(session_uid, rust_uid);
 }
+
+#[test]
+fn test_user_prefs_persistence_limits_and_cascade_delete() {
+    let dir = TempDir::new("prefs");
+    let acc = Accounts::open_in_home(dir.path()).unwrap();
+    let (_, uid) = generate_user_handle().unwrap();
+    acc.create(&uid, "Amaira", b"cred-pref", &[7u8; 64], 0)
+        .unwrap();
+
+    assert_eq!(acc.get_prefs(&uid).unwrap(), None);
+
+    let p1 = serde_json::json!({
+        "kidProfile": true,
+        "kidCoach": true,
+        "voice": true,
+        "voiceStyle": "captain",
+        "color": 3,
+        "emblem": "🚀",
+        "newgame": { "mode": "solo", "win_fame": "8" }
+    });
+    assert!(acc.set_prefs(&uid, &p1).unwrap());
+    assert_eq!(acc.get_prefs(&uid).unwrap(), Some(p1));
+
+    // Upsert overwrites cleanly; non-objects and oversized payloads are rejected.
+    let p2 = serde_json::json!({ "kidProfile": false, "voiceStyle": "robot" });
+    assert!(acc.set_prefs(&uid, &p2).unwrap());
+    assert_eq!(acc.get_prefs(&uid).unwrap(), Some(p2.clone()));
+
+    assert!(!acc.set_prefs(&uid, &serde_json::json!([1, 2, 3])).unwrap());
+    let huge = serde_json::json!({ "pad": "x".repeat(9000) });
+    assert!(!acc.set_prefs(&uid, &huge).unwrap());
+    assert_eq!(acc.get_prefs(&uid).unwrap(), Some(p2));
+
+    // Deleting the user cascades to user_prefs.
+    assert!(acc.delete(&uid).unwrap());
+    assert_eq!(acc.get_prefs(&uid).unwrap(), None);
+}
