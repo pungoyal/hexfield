@@ -378,7 +378,7 @@ export function renderTrade() {
       const c = r.counter;
       const can2 = c && c.give.every((n, k) => n <= S.hand[k]);
       const pName = S.players[r.p].name;
-      const pInit = playerInitial(pName, r.p);
+      const pInit = playerAvatar(pName, r.p);
       const stateCls = r.ok ? "is-yes" : c ? "is-counter" : r.ok === null ? "" : "is-no";
       const ans = r.ok === null ? `<span class="ans muted">thinking…</span>`
         : c ? `<span class="ans counter" title="Their counter-offer">wants ${fmtMini(c.give)} <span class="muted">→</span> ${fmtMini(c.get)}</span>`
